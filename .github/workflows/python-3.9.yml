@@ -12,7 +12,8 @@ on:
 jobs:
   build:
 
-    runs-on: ubuntu-latest
+    # Python 3.9 builds are available for this image; ubuntu-latest can move.
+    runs-on: ubuntu-24.04
 
     steps:
     - uses: actions/checkout@v2
@@ -27,7 +28,7 @@ jobs:
     - name: Setup RabbitMQ
       uses: nijel/rabbitmq-action@v1.0.0
     - name: Set up Python 3.9
-      uses: actions/setup-python@v2
+      uses: actions/setup-python@v6
       with:
         python-version: 3.9
     - name: Upgrade pip
