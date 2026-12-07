@@ -49,11 +49,12 @@ jobs:
       run: |
         pip install flake8 pytest
         if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-    - name: Test
+    - name: Run Bird tests
+      run: python -m unittest discover -s utils/bird -p 'test_*.py'
+    - name: Run Django tests
       run: |
         mv FFXIV/settings_example.py FFXIV/settings.py
         python manage.py makemigrations ffxivbot
         python manage.py makemigrations
         python manage.py migrate
         python manage.py test
-        python -m unittest discover -s utils/bird -p 'test_*.py'
