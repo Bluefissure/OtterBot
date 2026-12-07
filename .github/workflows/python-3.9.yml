@@ -55,3 +55,4 @@ jobs:
         python manage.py makemigrations
         python manage.py migrate
         python manage.py test
+        python -m unittest discover -s utils/bird -p 'test_*.py'
