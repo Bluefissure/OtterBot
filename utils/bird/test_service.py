@@ -2,6 +2,7 @@ import hashlib
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -85,3 +86,12 @@ class ServiceTests(unittest.TestCase):
         self.repo.record.assert_not_called()
         self.guild.send.assert_called_once()
         self.assertEqual(list(self.redis.values.values()), ["GUILD:1044_13150_0"])
+
+    def test_special_fate_uses_sonar_group_key_and_never_writes_a_hunt_log(self):
+        event = replace(self.event, kind="fate", monster_key=1922, x=None, y=None)
+        self.service(event)
+        self.service(event)
+        self.group.send.assert_called_once()
+        self.guild.send.assert_not_called()
+        self.repo.record.assert_not_called()
+        self.assertEqual(list(self.redis.values.values()), ["1044_1922_0"])

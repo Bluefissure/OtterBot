@@ -56,7 +56,8 @@ def main(argv=None):
             return 0
         service = BirdService(repository, redis_client, group_sender=group_sender,
                               guild_sender=guild_sender, dry_run=args.dry_run)
-        listener = MqttListener(**settings.mqtt, handler=service)
+        listener = MqttListener(**settings.mqtt, handler=service,
+                                include_fates=group_sender is not None)
 
         def stop(signum, frame):
             LOGGER.info("Stopping Bird worker: signal=%s", signum)

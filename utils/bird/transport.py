@@ -7,17 +7,19 @@ from concurrent.futures import ThreadPoolExecutor
 import paho.mqtt.client as mqtt
 
 from .protocol import HUNT_TOPIC, parse_message
+from .special_fates import FATE_TOPICS
 
 LOGGER = logging.getLogger(__name__)
 
 
 class MqttListener:
     def __init__(self, *, host, port, username, password, handler,
-                 websocket_path="/mqtt", workers=16):
+                 websocket_path="/mqtt", workers=16, include_fates=False):
         self.host = host
         self.port = port
         self.handler = handler
         self.workers = workers
+        self.topics = ((HUNT_TOPIC, 0),) + (FATE_TOPICS if include_fates else ())
         self.client = mqtt.Client(transport="websockets")
         self.client.username_pw_set(username, password)
         self.client.tls_set()
@@ -43,19 +45,19 @@ class MqttListener:
         if self._stopped.is_set():
             client.disconnect()
             return
-        result, self._subscription_mid = client.subscribe(HUNT_TOPIC)
+        subscription = list(self.topics) if len(self.topics) > 1 else HUNT_TOPIC
+        result, self._subscription_mid = client.subscribe(subscription)
         if result != mqtt.MQTT_ERR_SUCCESS:
-            self._fail("MQTT subscribe failed: topic=%s rc=%s", HUNT_TOPIC, result)
+            self._fail("MQTT subscribe failed: filters=%s rc=%s", subscription, result)
 
     def _on_subscribe(self, client, userdata, mid, granted_qos):
         if mid != self._subscription_mid:
             return
-        if not granted_qos or any(qos not in (0, 1, 2) for qos in granted_qos):
-            self._fail("MQTT subscription rejected: topic=%s SUBACK=%s",
-                       HUNT_TOPIC, granted_qos)
+        if len(granted_qos) != len(self.topics) or any(qos not in (0, 1, 2) for qos in granted_qos):
+            self._fail("MQTT subscription rejected: filters=%s SUBACK=%s",
+                       self.topics, granted_qos)
             return
-        LOGGER.info("MQTT subscription confirmed: topic=%s SUBACK=%s",
-                    HUNT_TOPIC, granted_qos)
+        LOGGER.info("MQTT subscription confirmed: %s filters", len(self.topics))
 
     def _on_message(self, client, userdata, message):
         if not self._stopped.is_set() and self._pool is not None:

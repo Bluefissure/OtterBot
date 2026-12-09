@@ -72,6 +72,30 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(sender.send(hunt()), 0)
         image.assert_not_called()
 
+    def test_special_fate_uses_sonar_zone_map_and_can_send_without_coordinates(self):
+        from utils.bird.legacy import DjangoRepository
+
+        event = HuntEvent(101, 1042, 1922, 0, 2070, 1840, 1192, "fate")
+        server = Mock()
+        server.objects.filter.return_value.first.return_value = SimpleNamespace(pk=1, areaId=1)
+        monster = Mock()
+        with patch.dict(sys.modules, {"ffxivbot.models": SimpleNamespace(Server=server, Monster=monster)}):
+            report = DjangoRepository().resolve(event)
+        self.assertEqual(report.rank, "松鼠")
+        self.assertEqual(report.image_url, "https://api.ffxivsonar.com/render/map?"
+                                          "zoneid=1192&flagx=20.7&flagy=18.4")
+        self.assertIn("mapid=818", hunt().image_url)
+        monster.objects.assert_not_called()
+        without_coords = replace(report, event=replace(event, x=None, y=None))
+        sender = GroupSender.__new__(GroupSender)
+        sender.channel_layer = SimpleNamespace(send=AsyncMock())
+        sender._recipients = Mock(return_value=iter((("a", 10),)))
+        with patch("utils.bird.legacy.requests.get") as get:
+            self.assertEqual(sender.send(without_coords), 1)
+            get.assert_not_called()
+        request = json.loads(sender.channel_layer.send.await_args.args[1]["text"])
+        self.assertEqual(request["params"]["message"], format_message(without_coords))
+
 
 class GuildDeliveryTests(unittest.TestCase):
     def setUp(self):

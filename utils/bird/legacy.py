@@ -9,11 +9,13 @@ import time
 from concurrent.futures import Future, TimeoutError
 from dataclasses import dataclass
 from itertools import chain
+from typing import Optional
 
 import requests
 import yaml
 
 from .protocol import HuntEvent
+from .special_fates import SPECIAL_FATES
 
 LOGGER = logging.getLogger(__name__)
 DC_LABELS = {"1": "鸟", "6": "猪", "7": "猫", "8": "狗"}
@@ -24,7 +26,7 @@ INSTANCE_LABELS = {0: "", 1: "①", 2: "②", 3: "③"}
 class HuntDetails:
     event: HuntEvent
     server_pk: int
-    monster_pk: int
+    monster_pk: Optional[int]
     server_name: str
     monster_name: str
     territory_name: str
@@ -34,20 +36,32 @@ class HuntDetails:
 
     @property
     def image_url(self):
+        selector = "mapid"
+        if self.event.kind == "fate":
+            if not self.map_id or self.event.map_x is None or self.event.map_y is None:
+                return None
+            selector = "zoneid"
         return ("https://api.ffxivsonar.com/render/map?"
-                f"mapid={self.map_id}&flagx={self.event.map_x:.1f}&flagy={self.event.map_y:.1f}")
+                f"{selector}={self.map_id}&flagx={self.event.map_x:.1f}&flagy={self.event.map_y:.1f}")
 
 
 def format_message(hunt, *, guild=False):
     dc = DC_LABELS.get(str(hunt.area_id), str(hunt.area_id))
-    tag = f"雀-{dc}-{hunt.server_name}-S" if guild else f"雀-S-{dc}-{hunt.server_name}"
+    kind = "FATE" if hunt.event.kind == "fate" else "S"
+    tag = f"雀-{dc}-{hunt.server_name}-{kind}" if guild else f"雀-{kind}-{dc}-{hunt.server_name}"
     instance = INSTANCE_LABELS.get(hunt.event.instance_id, str(hunt.event.instance_id))
-    return (f"[{tag}] {hunt.monster_name} {hunt.territory_name} "
-            f"({hunt.event.map_x:.1f}, {hunt.event.map_y:.1f}) {instance}\n")
+    coordinates = ""
+    if hunt.event.map_x is not None and hunt.event.map_y is not None:
+        coordinates = f" ({hunt.event.map_x:.1f}, {hunt.event.map_y:.1f})"
+    subject = f"{hunt.monster_name} {hunt.territory_name}" if hunt.territory_name else hunt.monster_name
+    return f"[{tag}] {subject}{coordinates} {instance}\n"
 
 
 def _image_bytes(hunt):
-    response = requests.get(hunt.image_url, timeout=15)
+    url = hunt.image_url
+    if url is None:
+        return None
+    response = requests.get(url, timeout=15)
     response.raise_for_status()
     return response.content
 
@@ -59,13 +73,17 @@ class DjangoRepository:
 
     def resolve(self, event):
         from ffxivbot.models import Monster, Server
-        monster = Monster.objects.select_related("territory").filter(key=event.monster_key).first()
-        if monster is None:
-            LOGGER.info("Monster %s not found; skipping", event.monster_key)
-            return None
         world = Server.objects.filter(worldId=event.world_id).first()
         if world is None:
             LOGGER.warning("World %s not found; skipping", event.world_id)
+            return None
+        if event.kind == "fate":
+            rank, name = SPECIAL_FATES[event.monster_key]
+            return HuntDetails(event, world.pk, None, str(world), name, "",
+                               event.territory_id, rank, str(world.areaId))
+        monster = Monster.objects.select_related("territory").filter(key=event.monster_key).first()
+        if monster is None:
+            LOGGER.info("Monster %s not found; skipping", event.monster_key)
             return None
         return HuntDetails(
             event=event, server_pk=world.pk, monster_pk=monster.pk,
@@ -111,8 +129,11 @@ class GroupSender:
         first = next(recipients, None)
         if first is None:
             return 0
-        image = base64.b64encode(_image_bytes(hunt)).decode("ascii")
-        message = format_message(hunt) + f"[CQ:image,file=base64://{image}]"
+        message = format_message(hunt)
+        image = _image_bytes(hunt)
+        if image:
+            encoded = base64.b64encode(image).decode("ascii")
+            message += f"[CQ:image,file=base64://{encoded}]"
         count = 0
         for channel, group_id in chain((first,), recipients):
             try:
