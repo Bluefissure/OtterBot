@@ -1,4 +1,4 @@
-"""Bird's wire protocol, independent of storage and delivery frameworks."""
+"""Shared hunt event and Bird's MQTT wire decoder."""
 
 import json
 import math
@@ -14,26 +14,20 @@ _ID = re.compile(r"[0-9]+\Z")
 
 @dataclass(frozen=True)
 class HuntEvent:
-    datacenter_id: int
     world_id: int
-    monster_key: int
+    target_id: int
     instance_id: int
-    x: Optional[float]
-    y: Optional[float]
-    territory_id: int = 0
+    map_x: Optional[float]
+    map_y: Optional[float]
+    source: str = "bird"
     kind: str = "hunt"
-
-    @property
-    def map_x(self) -> Optional[float]:
-        return self.x / 100.0 if self.x is not None else None
-
-    @property
-    def map_y(self) -> Optional[float]:
-        return self.y / 100.0 if self.y is not None else None
+    datacenter_id: Optional[int] = None
+    zone_id: Optional[int] = None
+    full_health: bool = False
 
     @property
     def relay_key(self) -> str:
-        return f"{self.world_id}_{self.monster_key}_{self.instance_id}"
+        return f"{self.world_id}_{self.target_id}_{self.instance_id}"
 
 
 def _integer(value, name: str, minimum: int = 0) -> int:
@@ -57,6 +51,16 @@ def _coordinate(value) -> float:
     return result
 
 
+def _hunt_object(raw) -> dict:
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Invalid hunt JSON") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Expected hunt object")
+    return data
+
+
 def parse_message(topic: str, payload: bytes) -> Optional[HuntEvent]:
     parts = topic.split("/")
     if parts[0] not in ("h", "f"):
@@ -66,15 +70,10 @@ def parse_message(topic: str, payload: bytes) -> Optional[HuntEvent]:
         raise ValueError("Expected h|f/datacenter_id/world_id/target_id")
     datacenter_id = _integer(parts[1], "datacenter", 1)
     world_id = _integer(parts[2], "world", 0 if is_fate else 1)
-    monster_key = _integer(parts[3], "target", 1)
-    if is_fate and (world_id == 0 or monster_key not in SPECIAL_FATES):
+    target_id = _integer(parts[3], "target", 1)
+    if is_fate and (world_id == 0 or target_id not in SPECIAL_FATES):
         return None
-    try:
-        data = json.loads(payload)
-    except (ValueError, UnicodeError) as exc:
-        raise ValueError("Invalid hunt JSON") from exc
-    if not isinstance(data, dict):
-        raise ValueError("Expected hunt object")
+    data = _hunt_object(payload)
     if _integer(data.get("hp", 0 if is_fate else 100), "HP") == 0:
         return None  # Hunt kills and completed FATEs are not new sightings.
     coordinates = data.get("c")
@@ -85,12 +84,12 @@ def parse_message(topic: str, payload: bytes) -> Optional[HuntEvent]:
     ):
         raise ValueError("Expected c.x and c.y")
     return HuntEvent(
-        datacenter_id=datacenter_id,
         world_id=world_id,
-        monster_key=monster_key,
+        target_id=target_id,
         instance_id=_integer(data.get("i", 0), "instance"),
-        x=_coordinate(coordinates["x"]) if coordinates is not None else None,
-        y=_coordinate(coordinates["y"]) if coordinates is not None else None,
-        territory_id=_integer(data.get("m", 0), "territory"),
+        map_x=_coordinate(coordinates["x"]) / 100.0 if coordinates is not None else None,
+        map_y=_coordinate(coordinates["y"]) / 100.0 if coordinates is not None else None,
         kind="fate" if is_fate else "hunt",
+        datacenter_id=datacenter_id,
+        zone_id=_integer(data.get("m", 0), "territory") or None,
     )

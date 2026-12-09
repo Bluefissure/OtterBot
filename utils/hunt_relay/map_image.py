@@ -116,9 +116,9 @@ class HuntMapRenderer:
         return rows or {}
 
     def render(self, event):
-        if not event.territory_id:
+        if not event.zone_id:
             return None, None
-        territory = self._catalog("territory", "id").get(event.territory_id, {})
+        territory = self._catalog("territory", "id").get(event.zone_id, {})
         territory_name = _name(territory.get("name") or {})
         zone = territory.get("map") or {}
         map_image = zone.get("image") or ""
@@ -127,9 +127,9 @@ class HuntMapRenderer:
         size_factor = zone.get("sizeFactor")
         coords = event.map_x, event.map_y
         if event.kind == "fate" and None in coords:
-            fate = self._catalog("fate", "id").get(event.monster_key, {})
+            fate = self._catalog("fate", "id").get(event.target_id, {})
             positions = {(row["x"], row["y"]) for row in fate.get("positions", [])
-                         if row.get("territory") == event.territory_id
+                         if row.get("territory") == event.zone_id
                          and row.get("mapImage") == map_image}
             if len(positions) == 1:
                 coords = positions.pop()

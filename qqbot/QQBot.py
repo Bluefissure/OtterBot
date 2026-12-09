@@ -7,7 +7,10 @@ import requests
 import websockets
 import inspect
 from collections import defaultdict
-from consts import EVENT_INTENT, ClientState
+if __package__:
+    from .consts import EVENT_INTENT, ClientState
+else:
+    from consts import EVENT_INTENT, ClientState
 
 class QQBot(object):
     def __init__(self, config) -> None:
@@ -61,12 +64,13 @@ class QQBot(object):
         response = requests.post(token_url, json={
             "appId": str(self.config['app_id']),
             "clientSecret": str(self.config['app_secret']),
-        }, timeout=5)
-        self._log.info(response.json())
-        self.token = response.json()['access_token']
-        self.expiration = time.time() + int(response.json()['expires_in'])
-        self._log.info('Token refreshed, expires in %s seconds',
-                       response.json()['expires_in'])
+        }, timeout=5, allow_redirects=False)
+        response.raise_for_status()
+        data = response.json()
+        self.token = data['access_token']
+        expires_in = int(data['expires_in'])
+        self.expiration = time.time() + expires_in
+        self._log.info('Token refreshed, expires in %s seconds', expires_in)
 
     @property
     def intents(self) -> list:
@@ -166,20 +170,14 @@ class QQBot(object):
         )
         self._log.debug('HTTP response: %s', response.text)
 
-    def send_group_message(self, group_id: str, content: str = None, reply_msg_id: str = "", image: str = None, markdown: dict = None):
-        self._log.debug('Sending message %s to group %s...', content, group_id)
-        post_data = {
-            "content": content,
-            "msg_type": 0,
-        }
-        if image:
-            post_data['image'] = image
+    def send_group_message(self, group_id: str, content: str = None, reply_msg_id: str = "", image: str = None, markdown: dict = None) -> requests.Response:
+        self._log.debug('Sending message to group %s...', group_id)
         if markdown:
-            post_data = markdown
-            if 'content' not in post_data:
-                post_data['content'] = content or ''
-            if 'msg_type' not in post_data:
-                post_data['msg_type'] = 2
+            post_data = {"msg_type": 2, **markdown}
+        else:
+            post_data = {"msg_type": 0, "content": content}
+            if image:
+                post_data["image"] = image
         if reply_msg_id:
             post_data['msg_id'] = reply_msg_id
         self._log.debug(f"Post data to group: {json.dumps(post_data, indent=2)}")
@@ -187,9 +185,11 @@ class QQBot(object):
             f'{self.base_url}/v2/groups/{group_id}/messages',
             headers=self.headers,
             json=post_data,
-            timeout=5,
+            timeout=5 if reply_msg_id else (4, 15),
+            allow_redirects=False,
         )
         self._log.debug('HTTP response: %s', response.text)
+        return response
 
     def reply_group_message(self, message:dict, content: str = None, image: str = None, markdown: dict = None):
         data = message['d']

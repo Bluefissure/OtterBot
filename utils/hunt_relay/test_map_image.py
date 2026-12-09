@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from utils.bird.map_image import HuntMapRenderer, _pixel
-from utils.bird.protocol import parse_message
+from utils.hunt_relay.map_image import HuntMapRenderer, _pixel
+from utils.hunt_relay.protocol import parse_message
 
 
 def png(color, size):
@@ -60,14 +60,51 @@ class HuntMapTests(unittest.TestCase):
 
             restarted = HuntMapRenderer("https://example.invalid/catalog", directory)
             with patch.object(restarted, "_download", side_effect=OSError) as download:
-                moved, _ = restarted.render(replace(event, x=1325))
+                moved, _ = restarted.render(replace(event, map_x=13.25))
                 self.assertNotEqual(moved, data)
                 download.assert_not_called()
 
             os.utime(Path(directory) / "territory.json", (0, 0))
             offline = HuntMapRenderer("https://example.invalid/catalog", directory)
             with patch.object(offline, "_download", side_effect=OSError) as download:
-                with self.assertLogs("utils.bird.map_image", "WARNING"):
+                with self.assertLogs("utils.hunt_relay.map_image", "WARNING"):
                     self.assertEqual(offline.render(event), (data, name))
                 self.assertEqual(offline.render(event), (data, name))
                 download.assert_called_once_with("territory.json")
+
+    def test_fate_without_coordinates_uses_unambiguous_catalog_position(self):
+        event = parse_message("f/101/1042/1763", b'{"m":813,"hp":99}')
+        positions = [
+            {"territory": 813, "mapImage": "map", "x": 15, "y": 25},
+            {"territory": 999, "mapImage": "map", "x": 5, "y": 5},
+            {"territory": 813, "mapImage": "other", "x": 5, "y": 5},
+        ]
+        catalog = {
+            "territory": [{"id": 813, "name": {"chs": "报告区域"}, "map": {"image": "map"}}],
+            "fate": [{"id": 1763, "positions": positions}],
+            "mapmarker": [],
+        }
+        assets = {
+            "maps/1024/map.png": png("black", (128, 128)),
+            "mapicons/ori/60561.png": png("red", (32, 32)),
+        }
+
+        def download(path):
+            if path.endswith(".json"):
+                return json.dumps({"data": catalog[path.removesuffix(".json")]}).encode()
+            return assets[path]
+
+        with tempfile.TemporaryDirectory() as directory:
+            renderer = HuntMapRenderer("https://example.invalid/catalog", directory)
+            with patch.object(renderer, "_download", side_effect=download):
+                data, territory = renderer.render(event)
+        self.assertEqual(territory, "报告区域")
+        with Image.open(BytesIO(data)) as image:
+            red, green, blue = image.getpixel(_pixel(15, 25, 100))
+        self.assertGreater(red, green + blue)
+
+        positions.append({"territory": 813, "mapImage": "map", "x": 9, "y": 9})
+        with tempfile.TemporaryDirectory() as directory:
+            renderer = HuntMapRenderer("https://example.invalid/catalog", directory)
+            with patch.object(renderer, "_download", side_effect=download):
+                self.assertEqual(renderer.render(event), (None, "报告区域"))

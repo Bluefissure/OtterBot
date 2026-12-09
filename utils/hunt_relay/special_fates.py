@@ -1,4 +1,4 @@
-"""World FATEs forwarded by OtterBot's Sonar relay and their /sonar categories."""
+"""Special world FATEs forwarded by the Bird and Sonar relays."""
 
 FATE_GROUPS = (
     ("奥丁", "上古斗神——奥丁", range(196, 208)),
@@ -19,4 +19,5 @@ FATE_GROUPS = (
 )
 
 SPECIAL_FATES = {fate_id: (category, name) for category, name, ids in FATE_GROUPS for fate_id in ids}
+FATE_NAMES = {fate_id: name for fate_id, (_, name) in SPECIAL_FATES.items()}
 FATE_TOPICS = tuple((f"f/+/+/{fate_id}", 0) for fate_id in SPECIAL_FATES)
