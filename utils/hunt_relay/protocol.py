@@ -1,4 +1,4 @@
-"""Bird's wire protocol, independent of storage and delivery frameworks."""
+"""Shared hunt event and Bird's MQTT wire decoder."""
 
 import json
 import math
@@ -12,24 +12,20 @@ _ID = re.compile(r"[0-9]+\Z")
 
 @dataclass(frozen=True)
 class HuntEvent:
-    datacenter_id: int
     world_id: int
-    monster_key: int
+    target_id: int
     instance_id: int
-    x: float
-    y: float
-
-    @property
-    def map_x(self) -> float:
-        return self.x / 100.0
-
-    @property
-    def map_y(self) -> float:
-        return self.y / 100.0
+    map_x: float
+    map_y: float
+    source: str = "bird"
+    kind: str = "hunt"
+    datacenter_id: Optional[int] = None
+    zone_id: Optional[int] = None
+    full_health: bool = False
 
     @property
     def relay_key(self) -> str:
-        return f"{self.world_id}_{self.monster_key}_{self.instance_id}"
+        return f"{self.world_id}_{self.target_id}_{self.instance_id}"
 
 
 def _integer(value, name: str, minimum: int = 0) -> int:
@@ -53,32 +49,37 @@ def _coordinate(value) -> float:
     return result
 
 
+def _hunt_object(raw) -> dict:
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Invalid hunt JSON") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Expected hunt object")
+    return data
+
+
 def parse_message(topic: str, payload: bytes) -> Optional[HuntEvent]:
     parts = topic.split("/")
     if parts[0] != "h":
         return None
     if len(parts) != 4:
         raise ValueError("Expected h/datacenter_id/world_id/monster_id")
-    datacenter_id, world_id, monster_key = (
+    datacenter_id, world_id, target_id = (
         _integer(value, name, 1)
         for value, name in zip(parts[1:], ("datacenter", "world", "monster"))
     )
-    try:
-        data = json.loads(payload)
-    except (ValueError, UnicodeError) as exc:
-        raise ValueError("Invalid hunt JSON") from exc
-    if not isinstance(data, dict):
-        raise ValueError("Expected hunt object")
+    data = _hunt_object(payload)
     coordinates = data.get("c")
     if coordinates is None:
         return None  # HP-only updates do not locate a hunt.
     if not isinstance(coordinates, dict) or not {"x", "y"} <= coordinates.keys():
         raise ValueError("Expected c.x and c.y")
     return HuntEvent(
-        datacenter_id=datacenter_id,
         world_id=world_id,
-        monster_key=monster_key,
+        target_id=target_id,
         instance_id=_integer(data.get("i", 0), "instance"),
-        x=_coordinate(coordinates["x"]),
-        y=_coordinate(coordinates["y"]),
+        map_x=_coordinate(coordinates["x"]) / 100.0,
+        map_y=_coordinate(coordinates["y"]) / 100.0,
+        datacenter_id=datacenter_id,
     )

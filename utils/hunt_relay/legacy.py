@@ -8,12 +8,15 @@ import threading
 import time
 from concurrent.futures import Future, TimeoutError
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import chain
+from typing import Optional
 
 import requests
 import yaml
 
 from .protocol import HuntEvent
+from .sonar_catalog import FATE_NAMES, FATE_NICKNAMES
 
 LOGGER = logging.getLogger(__name__)
 DC_LABELS = {"1": "鸟", "6": "猪", "7": "猫", "8": "狗"}
@@ -24,9 +27,9 @@ INSTANCE_LABELS = {0: "", 1: "①", 2: "②", 3: "③"}
 class HuntDetails:
     event: HuntEvent
     server_pk: int
-    monster_pk: int
+    monster_pk: Optional[int]
     server_name: str
-    monster_name: str
+    name: str
     territory_name: str
     map_id: int
     rank: str
@@ -34,22 +37,33 @@ class HuntDetails:
 
     @property
     def image_url(self):
+        selector = "zoneid" if self.event.kind == "fate" else "mapid"
         return ("https://api.ffxivsonar.com/render/map?"
-                f"mapid={self.map_id}&flagx={self.event.map_x:.1f}&flagy={self.event.map_y:.1f}")
+                f"{selector}={self.map_id}&flagx={self.event.map_x:.1f}&flagy={self.event.map_y:.1f}")
+
+    @cached_property
+    def image_bytes(self):
+        response = requests.get(self.image_url, timeout=15)
+        response.raise_for_status()
+        return response.content
 
 
 def format_message(hunt, *, guild=False):
+    event = hunt.event
     dc = DC_LABELS.get(str(hunt.area_id), str(hunt.area_id))
-    tag = f"雀-{dc}-{hunt.server_name}-S" if guild else f"雀-S-{dc}-{hunt.server_name}"
-    instance = INSTANCE_LABELS.get(hunt.event.instance_id, str(hunt.event.instance_id))
-    return (f"[{tag}] {hunt.monster_name} {hunt.territory_name} "
-            f"({hunt.event.map_x:.1f}, {hunt.event.map_y:.1f}) {instance}\n")
-
-
-def _image_bytes(hunt):
-    response = requests.get(hunt.image_url, timeout=15)
-    response.raise_for_status()
-    return response.content
+    location = f"{dc}-{hunt.server_name}"
+    source = "雀" if event.source == "bird" else "Sonar"
+    is_fate = event.kind == "fate"
+    label = "Fate" if is_fate else "S"
+    if guild:
+        tag = f"{location}-{label}"
+        if event.source == "bird":
+            tag = f"{source}-{tag}"
+    else:
+        tag = f"{source}-{label}-{location}"
+    subject = hunt.name if is_fate else f"{hunt.name} {hunt.territory_name}"
+    instance = INSTANCE_LABELS.get(event.instance_id, str(event.instance_id))
+    return f"[{tag}] {subject} ({event.map_x:.1f}, {event.map_y:.1f}) {instance}\n"
 
 
 class DjangoRepository:
@@ -58,28 +72,43 @@ class DjangoRepository:
         close_old_connections()
 
     def resolve(self, event):
-        from ffxivbot.models import Monster, Server
-        monster = Monster.objects.select_related("territory").filter(key=event.monster_key).first()
-        if monster is None:
-            LOGGER.info("Monster %s not found; skipping", event.monster_key)
-            return None
+        from ffxivbot.models import Server
+        if event.kind == "fate":
+            monster_pk = None
+            name = FATE_NAMES.get(event.target_id, f"Unknown_Fate: {event.target_id}")
+            territory_name = ""
+            map_id = event.zone_id
+            rank = ""
+        else:
+            from ffxivbot.models import Monster
+            monster = Monster.objects.select_related("territory").filter(key=event.target_id).first()
+            if monster is None:
+                LOGGER.info("Monster %s not found; skipping", event.target_id)
+                return None
+            monster_pk = monster.pk
+            name = str(monster)
+            territory_name = str(monster.territory)
+            map_id = monster.territory.mapid
+            rank = monster.rank
         world = Server.objects.filter(worldId=event.world_id).first()
         if world is None:
             LOGGER.warning("World %s not found; skipping", event.world_id)
             return None
         return HuntDetails(
-            event=event, server_pk=world.pk, monster_pk=monster.pk,
-            server_name=str(world), monster_name=str(monster),
-            territory_name=str(monster.territory), map_id=monster.territory.mapid,
-            rank=monster.rank, area_id=str(world.areaId),
+            event=event, server_pk=world.pk, monster_pk=monster_pk,
+            server_name=str(world), name=name, territory_name=territory_name,
+            map_id=map_id, rank=rank, area_id=str(world.areaId),
         )
 
     def record(self, hunt):
+        if hunt.event.kind == "fate":
+            return
         from ffxivbot.models import HuntLog
         log = HuntLog.objects.create(server_id=hunt.server_pk, monster_id=hunt.monster_pk,
-                                     instance_id=hunt.event.instance_id, log_type="bird",
+                                     instance_id=hunt.event.instance_id, log_type=hunt.event.source,
                                      time=int(time.time()))
-        LOGGER.info("Recorded Bird hunt: id=%s key=%s", log.pk, hunt.event.relay_key)
+        LOGGER.info("Recorded %s hunt: id=%s key=%s",
+                    hunt.event.source, log.pk, hunt.event.relay_key)
 
 
 class GroupSender:
@@ -92,7 +121,11 @@ class GroupSender:
         world = Server.objects.get(pk=hunt.server_pk)
         for group in world.sonar_sub_by_groups.all():
             try:
-                if hunt.rank not in json.loads(group.sonar_sub_ranks):
+                subscriptions = json.loads(group.sonar_sub_ranks)
+                if hunt.event.kind == "fate":
+                    if not any(FATE_NICKNAMES.get(sub, sub) in hunt.name for sub in subscriptions):
+                        continue
+                elif hunt.rank not in subscriptions:
                     continue
                 bots = json.loads(group.bots)
                 if not bots:
@@ -111,7 +144,7 @@ class GroupSender:
         first = next(recipients, None)
         if first is None:
             return 0
-        image = base64.b64encode(_image_bytes(hunt)).decode("ascii")
+        image = base64.b64encode(hunt.image_bytes).decode("ascii")
         message = format_message(hunt) + f"[CQ:image,file=base64://{image}]"
         count = 0
         for channel, group_id in chain((first,), recipients):
@@ -127,7 +160,8 @@ class GroupSender:
 
 
 class GuildSender:
-    def __init__(self, config_path, area_channels, world_channels):
+    def __init__(self, config_path, area_channels, world_channels, *,
+                 fate_area_channels=None, fate_world_channels=None):
         with open(config_path) as stream:
             credentials = yaml.safe_load(stream)
         if not isinstance(credentials, dict) or not all(
@@ -137,6 +171,8 @@ class GuildSender:
         self._credentials = credentials
         self.area_channels = area_channels
         self.world_channels = world_channels
+        self.fate_area_channels = fate_area_channels if fate_area_channels is not None else {}
+        self.fate_world_channels = fate_world_channels if fate_world_channels is not None else {}
         self._ready = Future()
         self._thread = None
         self._loop = None
@@ -144,13 +180,17 @@ class GuildSender:
         self._client = None
 
     def channels_for(self, hunt):
+        if hunt.event.kind == "fate":
+            area_channels, world_channels = self.fate_area_channels, self.fate_world_channels
+        else:
+            area_channels, world_channels = self.area_channels, self.world_channels
         return tuple(dict.fromkeys(chain(
-            self.area_channels.get(str(hunt.area_id), ()),
-            self.world_channels.get(str(hunt.event.world_id), ()),
+            area_channels.get(str(hunt.area_id), ()),
+            world_channels.get(str(hunt.event.world_id), ()),
         )))
 
     def start(self, timeout=30):
-        self._thread = threading.Thread(target=self._run, name="bird-guild", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="hunt-relay-guild", daemon=True)
         self._thread.start()
         try:
             self._ready.result(timeout=timeout)
@@ -206,7 +246,7 @@ class GuildSender:
             return 0
         if self._thread is None or not self._thread.is_alive() or not self._ready.done():
             raise RuntimeError("QQ Guild client is not ready")
-        image = _image_bytes(hunt)  # Called in a worker, never on the SDK event loop.
+        image = hunt.image_bytes  # Called in a worker, never on the SDK event loop.
         future = asyncio.run_coroutine_threadsafe(
             self._send_channels(channels, format_message(hunt, guild=True).strip(), image),
             self._loop,

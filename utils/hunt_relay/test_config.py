@@ -2,10 +2,13 @@ import json
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from utils.bird.config import load_settings
+from utils.hunt_relay.__main__ import main
+from utils.hunt_relay.config import load_settings
 
 
 class ConfigTests(unittest.TestCase):
@@ -36,3 +39,29 @@ class ConfigTests(unittest.TestCase):
                                         "guild": {"area_channels": {"1": "100"}}}))
             with self.assertRaisesRegex(ValueError, "Channel routes"):
                 load_settings(path)
+
+    def test_sonar_uses_separate_hunt_and_fate_routes_without_mqtt_credentials(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
+            path = Path(directory) / "sonar.json"
+            path.write_text(json.dumps({
+                "sonar_url": "wss://example.invalid/feed",
+                "guild": {
+                    "area_channels": {"1": ["100"]},
+                    "fate_world_channels": {"1042": ["200"]},
+                },
+            }))
+            settings = load_settings(path, source="sonar")
+            self.assertEqual(settings.sonar_url, "wss://example.invalid/feed")
+            self.assertIsNone(settings.mqtt)
+            self.assertEqual(settings.area_channels, {"1": ("100",)})
+            self.assertEqual(settings.fate_world_channels, {"1042": ("200",)})
+
+    def test_modes_and_official_scope_must_be_explicit(self):
+        for args in (
+            ["--source", "sonar", "--target", "both"],
+            ["--source", "sonar", "--target", "official", "--send"],
+            ["--source", "bird", "--target", "official", "--group", "test", "--world", "1044", "--dry-run"],
+        ):
+            with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as stopped:
+                main(args)
+            self.assertEqual(stopped.exception.code, 2)

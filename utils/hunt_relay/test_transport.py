@@ -1,17 +1,20 @@
+import asyncio
 import threading
 import unittest
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
-from utils.bird.protocol import HuntEvent
-from utils.bird.transport import MqttListener
+from utils.hunt_relay.protocol import HuntEvent
+from utils.hunt_relay.sonar import SonarListener
+from utils.hunt_relay.transport import MqttListener
 
 
 class TransportTests(unittest.TestCase):
     def listener(self, handler=None):
         client = Mock()
         client.subscribe.return_value = (0, 7)
-        with patch("utils.bird.transport.mqtt.Client", return_value=client):
+        with patch("utils.hunt_relay.transport.mqtt.Client", return_value=client):
             listener = MqttListener(host="broker", port=443, username="user",
                                     password="test-password", handler=handler or Mock())
         return listener, client
@@ -29,7 +32,7 @@ class TransportTests(unittest.TestCase):
                         topic="h/101/1044/13150", payload=b'{"c":{"x":100,"y":200}}'))
 
                 client.loop_forever.side_effect = receive
-                with self.assertLogs("utils.bird.transport", level="ERROR"):
+                with self.assertLogs("utils.hunt_relay.transport", level="ERROR"):
                     self.assertEqual(listener.run(), 1)
                 handler.assert_not_called()
                 client.disconnect.assert_called()
@@ -40,7 +43,7 @@ class TransportTests(unittest.TestCase):
                 listener, client = self.listener()
                 client.subscribe.return_value = (subscribe_rc, 7)
                 client.loop_forever.side_effect = lambda: listener._on_connect(client, None, {}, connection_rc)
-                with self.assertLogs("utils.bird.transport", level="ERROR"):
+                with self.assertLogs("utils.hunt_relay.transport", level="ERROR"):
                     self.assertEqual(listener.run(), 1)
 
     def test_reconnect_resubscribes_and_delivers_numeric_events(self):
@@ -56,7 +59,7 @@ class TransportTests(unittest.TestCase):
 
         client.loop_forever.side_effect = receive
         self.assertEqual(listener.run(), 0)
-        self.assertCountEqual(events, [HuntEvent(101, world, 13150, 0, 100, 200)
+        self.assertCountEqual(events, [HuntEvent(world, 13150, 0, 1, 2, datacenter_id=101)
                                        for world in (1044, 1042)])
         self.assertEqual(client.subscribe.call_args_list,
                          [unittest.mock.call("h/+/+/+"), unittest.mock.call("h/+/+/+")])
@@ -79,6 +82,70 @@ class TransportTests(unittest.TestCase):
                 topic="h/101/1044/13150", payload=b'{"c":{"x":100,"y":200}}'))
 
         client.loop_forever.side_effect = receive
-        with self.assertLogs("utils.bird.transport", level="WARNING"):
+        with self.assertLogs("utils.hunt_relay.transport", level="WARNING"):
             self.assertEqual(listener.run(), 0)
-        self.assertEqual(events, [HuntEvent(101, 1044, 13150, 0, 100, 200)])
+        self.assertEqual(events, [HuntEvent(1044, 13150, 0, 1, 2, datacenter_id=101)])
+
+
+class SonarTransportTests(unittest.TestCase):
+    def test_reconnect_skips_malformed_frame_and_handles_fate_off_loop(self):
+        events = []
+        handler_threads = []
+        connections = 0
+        closed = threading.Event()
+
+        def handle(event):
+            events.append(event)
+            handler_threads.append(threading.get_ident())
+            listener.stop()
+
+        async def frames():
+            yield '{"Type":"Hunt","WorldId":1044,"Id":8895,"Coords":null}'
+            yield ('{"Type":"Fate","WorldId":1044,"Id":1432,"InstanceId":2,'
+                   '"Coords":{"X":-250,"Y":600},"ZoneId":814}')
+
+        @asynccontextmanager
+        async def connect(*args, **kwargs):
+            nonlocal connections
+            connections += 1
+            if connections == 1:
+                raise OSError("offline")
+            try:
+                yield frames()
+            finally:
+                closed.set()
+
+        listener = SonarListener("wss://sonar.example", handle)
+        with patch("utils.hunt_relay.sonar.websockets.connect", connect), patch(
+                "utils.hunt_relay.sonar.asyncio.sleep", new_callable=AsyncMock):
+            with self.assertLogs("utils.hunt_relay.sonar", level="WARNING") as logs:
+                self.assertEqual(listener.run(duration=1), 0)
+        self.assertGreaterEqual(connections, 2)
+        self.assertTrue(any("Skipping malformed Sonar message" in log for log in logs.output))
+        self.assertEqual(events, [HuntEvent(1044, 1432, 2, 16.5, 33.5, source="sonar",
+                                            kind="fate", zone_id=814)])
+        self.assertNotIn(threading.get_ident(), handler_threads)
+        self.assertTrue(closed.is_set())
+
+    def test_deadline_closes_idle_socket_without_waiting_for_a_frame(self):
+        closed = threading.Event()
+
+        async def frames():
+            try:
+                yield await asyncio.wait_for(asyncio.Future(), 0.5)
+            except asyncio.TimeoutError:
+                self.fail("Listener deadline did not interrupt the receive")
+
+        @asynccontextmanager
+        async def connect(*args, **kwargs):
+            try:
+                yield frames()
+            finally:
+                closed.set()
+
+        handler = Mock()
+        listener = SonarListener("wss://sonar.example", handler)
+        with patch("utils.hunt_relay.sonar.websockets.connect", connect):
+            self.assertEqual(listener.run(duration=0.02), 0)
+        self.assertTrue(closed.is_set())
+        handler.assert_not_called()
