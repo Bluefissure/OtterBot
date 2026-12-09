@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from itertools import chain
 from typing import Optional
 
-import requests
 import yaml
 
 from .protocol import HuntEvent
@@ -30,22 +29,11 @@ class HuntDetails:
     server_name: str
     monster_name: str
     territory_name: str
-    map_id: int
     rank: str
     area_id: str
 
-    @property
-    def image_url(self):
-        selector = "mapid"
-        if self.event.kind == "fate":
-            if not self.map_id or self.event.map_x is None or self.event.map_y is None:
-                return None
-            selector = "zoneid"
-        return ("https://api.ffxivsonar.com/render/map?"
-                f"{selector}={self.map_id}&flagx={self.event.map_x:.1f}&flagy={self.event.map_y:.1f}")
 
-
-def format_message(hunt, *, guild=False):
+def format_message(hunt, *, guild=False, territory_name=None):
     dc = DC_LABELS.get(str(hunt.area_id), str(hunt.area_id))
     kind = "FATE" if hunt.event.kind == "fate" else "S"
     tag = f"雀-{dc}-{hunt.server_name}-{kind}" if guild else f"雀-{kind}-{dc}-{hunt.server_name}"
@@ -53,17 +41,18 @@ def format_message(hunt, *, guild=False):
     coordinates = ""
     if hunt.event.map_x is not None and hunt.event.map_y is not None:
         coordinates = f" ({hunt.event.map_x:.1f}, {hunt.event.map_y:.1f})"
-    subject = f"{hunt.monster_name} {hunt.territory_name}" if hunt.territory_name else hunt.monster_name
+    territory = territory_name or hunt.territory_name
+    subject = f"{hunt.monster_name} {territory}" if territory else hunt.monster_name
     return f"[{tag}] {subject}{coordinates} {instance}\n"
 
 
-def _image_bytes(hunt):
-    url = hunt.image_url
-    if url is None:
-        return None
-    response = requests.get(url, timeout=15)
-    response.raise_for_status()
-    return response.content
+def _render_map(renderer, hunt):
+    try:
+        return renderer.render(hunt.event)
+    except (OSError, ValueError, OverflowError):
+        LOGGER.warning("Bird map unavailable: territory=%s", hunt.event.territory_id,
+                       exc_info=True)
+        return None, None
 
 
 class DjangoRepository:
@@ -79,18 +68,13 @@ class DjangoRepository:
             return None
         if event.kind == "fate":
             rank, name = SPECIAL_FATES[event.monster_key]
-            return HuntDetails(event, world.pk, None, str(world), name, "",
-                               event.territory_id, rank, str(world.areaId))
+            return HuntDetails(event, world.pk, None, str(world), name, "", rank, str(world.areaId))
         monster = Monster.objects.select_related("territory").filter(key=event.monster_key).first()
         if monster is None:
             LOGGER.info("Monster %s not found; skipping", event.monster_key)
             return None
-        return HuntDetails(
-            event=event, server_pk=world.pk, monster_pk=monster.pk,
-            server_name=str(world), monster_name=str(monster),
-            territory_name=str(monster.territory), map_id=monster.territory.mapid,
-            rank=monster.rank, area_id=str(world.areaId),
-        )
+        return HuntDetails(event, world.pk, monster.pk, str(world), str(monster),
+                           str(monster.territory), monster.rank, str(world.areaId))
 
     def record(self, hunt):
         from ffxivbot.models import HuntLog
@@ -101,9 +85,10 @@ class DjangoRepository:
 
 
 class GroupSender:
-    def __init__(self):
+    def __init__(self, renderer):
         from channels.layers import get_channel_layer
         self.channel_layer = get_channel_layer()
+        self.renderer = renderer
 
     def _recipients(self, hunt):
         from ffxivbot.models import QQBot, Server
@@ -129,8 +114,8 @@ class GroupSender:
         first = next(recipients, None)
         if first is None:
             return 0
-        message = format_message(hunt)
-        image = _image_bytes(hunt)
+        image, territory_name = _render_map(self.renderer, hunt)
+        message = format_message(hunt, territory_name=territory_name)
         if image:
             encoded = base64.b64encode(image).decode("ascii")
             message += f"[CQ:image,file=base64://{encoded}]"
@@ -148,7 +133,7 @@ class GroupSender:
 
 
 class GuildSender:
-    def __init__(self, config_path, area_channels, world_channels):
+    def __init__(self, config_path, area_channels, world_channels, renderer):
         with open(config_path) as stream:
             credentials = yaml.safe_load(stream)
         if not isinstance(credentials, dict) or not all(
@@ -158,6 +143,7 @@ class GuildSender:
         self._credentials = credentials
         self.area_channels = area_channels
         self.world_channels = world_channels
+        self.renderer = renderer
         self._ready = Future()
         self._thread = None
         self._loop = None
@@ -227,9 +213,10 @@ class GuildSender:
             return 0
         if self._thread is None or not self._thread.is_alive() or not self._ready.done():
             raise RuntimeError("QQ Guild client is not ready")
-        image = _image_bytes(hunt)  # Called in a worker, never on the SDK event loop.
+        image, territory_name = _render_map(self.renderer, hunt)
         future = asyncio.run_coroutine_threadsafe(
-            self._send_channels(channels, format_message(hunt, guild=True).strip(), image),
+            self._send_channels(channels, format_message(
+                hunt, guild=True, territory_name=territory_name).strip(), image),
             self._loop,
         )
         try:
@@ -240,10 +227,11 @@ class GuildSender:
 
     async def _send_channels(self, channels, message, image):
         count = 0
+        attachment = {"file_image": image} if image else {}
         for channel_id in channels:
             try:
                 await self._client.api.post_message(channel_id=channel_id, content=message,
-                                                    file_image=image)
+                                                    **attachment)
                 count += 1
                 LOGGER.info("QQ Guild message sent: channel=%s message=%s", channel_id, message)
             except Exception:

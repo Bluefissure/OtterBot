@@ -14,7 +14,7 @@ from utils.bird.protocol import HuntEvent
 
 def hunt():
     return HuntDetails(HuntEvent(101, 1042, 8895, 1, 2860, 869), 10, 20,
-                       "拉诺西亚", "咕噜", "珂露西亚岛", 818, "80S", "1")
+                       "拉诺西亚", "咕噜", "珂露西亚岛", "80S", "1")
 
 
 class DeliveryTests(unittest.TestCase):
@@ -51,9 +51,10 @@ class DeliveryTests(unittest.TestCase):
         sender = GroupSender.__new__(GroupSender)
         sender.channel_layer = SimpleNamespace(send=AsyncMock())
         sender._recipients = Mock(return_value=iter((("a", 10), ("b", 20))))
-        with patch("utils.bird.legacy._image_bytes", return_value=b"image") as image:
-            self.assertEqual(sender.send(hunt()), 2)
-        image.assert_called_once()
+        sender.renderer = Mock()
+        sender.renderer.render.return_value = b"image", None
+        self.assertEqual(sender.send(hunt()), 2)
+        sender.renderer.render.assert_called_once()
         sent = sender.channel_layer.send.await_args_list
         self.assertEqual([call.args[0] for call in sent], ["a", "b"])
         for call, group_id in zip(sent, (10, 20)):
@@ -68,38 +69,41 @@ class DeliveryTests(unittest.TestCase):
     def test_no_group_recipients_does_not_download_image(self):
         sender = GroupSender.__new__(GroupSender)
         sender._recipients = Mock(return_value=iter(()))
-        with patch("utils.bird.legacy._image_bytes") as image:
-            self.assertEqual(sender.send(hunt()), 0)
-        image.assert_not_called()
+        sender.renderer = Mock()
+        self.assertEqual(sender.send(hunt()), 0)
+        sender.renderer.render.assert_not_called()
 
-    def test_special_fate_uses_sonar_zone_map_and_can_send_without_coordinates(self):
+    def test_group_sends_text_when_the_map_is_unavailable(self):
+        sender = GroupSender.__new__(GroupSender)
+        sender.channel_layer = SimpleNamespace(send=AsyncMock())
+        sender._recipients = Mock(return_value=iter((("a", 10),)))
+        sender.renderer = Mock()
+        sender.renderer.render.return_value = None, "Reported territory"
+        self.assertEqual(sender.send(hunt()), 1)
+        request = json.loads(sender.channel_layer.send.await_args.args[1]["text"])
+        self.assertEqual(request["params"]["message"],
+                         format_message(hunt(), territory_name="Reported territory"))
+
+    def test_fate_message_without_coordinates_has_the_sonar_category(self):
         from utils.bird.legacy import DjangoRepository
 
-        event = HuntEvent(101, 1042, 1922, 0, 2070, 1840, 1192, "fate")
+        event = HuntEvent(101, 1042, 1922, 0, None, None, 1192, "fate")
         server = Mock()
         server.objects.filter.return_value.first.return_value = SimpleNamespace(pk=1, areaId=1)
         monster = Mock()
         with patch.dict(sys.modules, {"ffxivbot.models": SimpleNamespace(Server=server, Monster=monster)}):
             report = DjangoRepository().resolve(event)
         self.assertEqual(report.rank, "松鼠")
-        self.assertEqual(report.image_url, "https://api.ffxivsonar.com/render/map?"
-                                          "zoneid=1192&flagx=20.7&flagy=18.4")
-        self.assertIn("mapid=818", hunt().image_url)
+        self.assertIn("亩鼠米卡", format_message(report))
+        self.assertIn("-FATE-", format_message(report))
+        self.assertNotIn("(0.0, 0.0)", format_message(report))
         monster.objects.assert_not_called()
-        without_coords = replace(report, event=replace(event, x=None, y=None))
-        sender = GroupSender.__new__(GroupSender)
-        sender.channel_layer = SimpleNamespace(send=AsyncMock())
-        sender._recipients = Mock(return_value=iter((("a", 10),)))
-        with patch("utils.bird.legacy.requests.get") as get:
-            self.assertEqual(sender.send(without_coords), 1)
-            get.assert_not_called()
-        request = json.loads(sender.channel_layer.send.await_args.args[1]["text"])
-        self.assertEqual(request["params"]["message"], format_message(without_coords))
 
 
 class GuildDeliveryTests(unittest.TestCase):
     def setUp(self):
         self.sender = GuildSender.__new__(GuildSender)
+        self.sender.renderer = Mock()
         self.sender.area_channels = {"1": ("100", "200")}
         self.sender.world_channels = {"1042": ("200", "300")}
         self.sender._ready = Future()
@@ -125,12 +129,12 @@ class GuildDeliveryTests(unittest.TestCase):
     def test_routing_and_image_reuse_with_download_off_event_loop(self):
         threads = []
 
-        def image(hunt):
+        def image(event):
             threads.append(threading.get_ident())
-            return b"image"
+            return b"image", None
 
-        with patch("utils.bird.legacy._image_bytes", side_effect=image):
-            self.assertEqual(self.sender.send(hunt()), 3)
+        self.sender.renderer.render.side_effect = image
+        self.assertEqual(self.sender.send(hunt()), 3)
         self.assertEqual(threads, [threading.get_ident()])
         calls = self.sender._client.api.post_message.await_args_list
         self.assertEqual([call.kwargs["channel_id"] for call in calls], ["100", "200", "300"])
@@ -140,15 +144,15 @@ class GuildDeliveryTests(unittest.TestCase):
 
     def test_one_channel_failure_does_not_block_other_channels(self):
         self.sender._client.api.post_message.side_effect = [RuntimeError("channel gone"), None, None]
-        with patch("utils.bird.legacy._image_bytes", return_value=b"image"), self.assertLogs(
-            "utils.bird.legacy", level="ERROR"
-        ):
+        self.sender.renderer.render.return_value = b"image", None
+        with self.assertLogs("utils.bird.legacy", level="ERROR"):
             self.assertEqual(self.sender.send(hunt()), 2)
         self.assertEqual(self.sender._client.api.post_message.await_count, 3)
 
-    def test_download_failure_does_not_send_corrupt_image(self):
-        with patch("utils.bird.legacy.requests.get") as get:
-            get.return_value.raise_for_status.side_effect = RuntimeError("HTTP 503")
-            with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
-                self.sender.send(hunt())
-        self.sender._client.api.post_message.assert_not_awaited()
+    def test_map_failure_sends_text_without_an_attachment(self):
+        self.sender.renderer.render.side_effect = OSError("map unavailable")
+        with self.assertLogs("utils.bird.legacy", level="WARNING"):
+            self.assertEqual(self.sender.send(hunt()), 3)
+        for call in self.sender._client.api.post_message.await_args_list:
+            self.assertEqual(call.kwargs["content"], format_message(hunt(), guild=True).strip())
+            self.assertNotIn("file_image", call.kwargs)

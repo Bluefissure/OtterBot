@@ -7,6 +7,7 @@ from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = APP_ROOT / "utils" / "secret" / "bird_config.json"
+DEFAULT_CATALOG_URL = "https://nest.garlandtools.cn/catalog"
 
 
 def _routes(value):
@@ -31,11 +32,13 @@ class Settings:
     guild_config: Path
     area_channels: dict
     world_channels: dict
+    catalog_url: str
+    map_cache_dir: Path
 
 
 def load_settings(path=DEFAULT_CONFIG):
     path = Path(path).expanduser().resolve()
-    data = json.loads(path.read_text()) if path.exists() else {}
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     mqtt = data.get("mqtt", {})
     username = os.environ.get("BIRD_MQTT_USERNAME", mqtt.get("username"))
     password = os.environ.get("BIRD_MQTT_PASSWORD", mqtt.get("password"))
@@ -48,6 +51,10 @@ def load_settings(path=DEFAULT_CONFIG):
     if not guild_config.is_absolute():
         guild_config = path.parent / guild_config
     redis = data.get("redis", {})
+    maps = data.get("maps", {})
+    cache_dir = Path(maps.get("cache_dir", "bird-map-cache")).expanduser()
+    if not cache_dir.is_absolute():
+        cache_dir = path.parent / cache_dir
     return Settings(
         mqtt={
             "host": mqtt.get("host", "tree.garlandtools.cn"),
@@ -62,4 +69,6 @@ def load_settings(path=DEFAULT_CONFIG):
         guild_config=guild_config.resolve(),
         area_channels=_routes(guild.get("area_channels", {})),
         world_channels=_routes(guild.get("world_channels", {})),
+        catalog_url=maps.get("catalog_url", DEFAULT_CATALOG_URL),
+        map_cache_dir=cache_dir.resolve(),
     )

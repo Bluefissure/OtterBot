@@ -38,6 +38,7 @@ def main(argv=None):
         from django.db import connection, connections
         import redis
         from .legacy import DjangoRepository, GroupSender, GuildSender
+        from .map_image import HuntMapRenderer
         from .service import BirdService
         from .transport import MqttListener
 
@@ -47,10 +48,11 @@ def main(argv=None):
                                    socket_connect_timeout=5, socket_timeout=5)
         redis_client.ping()
         repository = DjangoRepository()
-        group_sender = GroupSender() if args.target in ("group", "both") else None
+        renderer = HuntMapRenderer(settings.catalog_url, settings.map_cache_dir)
+        group_sender = GroupSender(renderer) if args.target in ("group", "both") else None
         if args.target in ("guild", "both"):
             guild_sender = GuildSender(settings.guild_config, settings.area_channels,
-                                       settings.world_channels)
+                                       settings.world_channels, renderer)
         if args.check:
             LOGGER.info("Configuration, database and Redis checked: target=%s", args.target)
             return 0
