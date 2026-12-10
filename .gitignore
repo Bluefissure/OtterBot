@@ -4,6 +4,7 @@
 *.sqlite3
 config.json
 venv/
+/dist/
 __pycache__/
 ffxivbot/migrations/
 .vscode/

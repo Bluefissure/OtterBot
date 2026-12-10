@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling==1.27.0", "hatch-requirements-txt==0.4.1"]
+build-backend = "hatchling.build"
+
+[project]
+name = "otterbot"
+version = "2.0.0.dev0"
+description = "OtterBot for Final Fantasy XIV"
+requires-python = ">=3.9"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+dynamic = ["dependencies"]
+
+[tool.hatch.metadata.hooks.requirements_txt]
+files = ["requirements.txt"]
+
+[tool.hatch.build]
+exclude = [
+    "**/.env*",
+    "**/.push.env",
+    "**/__pycache__",
+    "/FFXIV/settings.py",
+    "/ffxivbot/config.json",
+    "/qqbot/config.yaml",
+    "/qqbot/push_targets.yaml",
+    "/utils/secret",
+]
+
+[tool.hatch.build.targets.wheel]
+only-include = ["FFXIV", "ffxivbot", "manage.py", "qqbot", "templates", "db", "utils/hunt_relay"]
+
+[tool.hatch.env]
+requires = ["hatch-requirements-txt==0.4.1"]
+
+[tool.hatch.envs.default]
+python = "3.9"
+installer = "uv"
+locked = true
+dependencies = ["ty"]
+
+[tool.hatch.envs.default.scripts]
+test = [
+    "python -m unittest discover -s utils/hunt_relay -p 'test_*.py'",
+    "python -m unittest discover -s qqbot -p 'test_push_group.py'",
+]
+typecheck = "ty check --python-version 3.9 utils/hunt_relay/config.py utils/hunt_relay/protocol.py"

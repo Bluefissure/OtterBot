@@ -5,9 +5,9 @@ name: Python 3.9
 
 on:
   push:
-    branches: [ master ]
+    branches: [v2, 'build/**']
   pull_request:
-    branches: [ master ]
+    branches: [v2]
 
 jobs:
   build:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v6
     - name: Setup Redis
       uses: zhulik/redis-action@1.1.0
     - name: Setup MySQL
@@ -30,33 +30,23 @@ jobs:
     - name: Set up Python 3.9
       uses: actions/setup-python@v6
       with:
-        python-version: 3.9
-    - name: Upgrade pip
-      run: |
-        python -m pip install --upgrade pip
-    - name: Get pip cache dir
-      id: pip-cache
-      run: |
-        echo "::set-output name=dir::$(pip cache dir)"
-    - name: pip cache
-      uses: actions/cache@v4
+        python-version: '3.9'
+    - uses: astral-sh/setup-uv@v7
       with:
-        path: ${{ steps.pip-cache.outputs.dir }}
-        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
-        restore-keys: |
-          ${{ runner.os }}-pip-
-    - name: Install dependencies
+        version: '0.13.13'
+    - name: Install Hatch
+      run: uv tool install --python 3.14 hatch==1.18.2
+    - name: Check the lockfile, typecheck, and test
       run: |
-        pip install flake8 pytest
-        if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-    - name: Run hunt relay and official QQ sender tests
-      run: |
-        python -m unittest discover -s utils/hunt_relay -p 'test_*.py'
-        (cd qqbot && python -m unittest test_push_group)
+        hatch env lock --check
+        hatch run typecheck
+        hatch run test
+    - name: Build Python distributions
+      run: hatch build
     - name: Run Django tests
       run: |
         mv FFXIV/settings_example.py FFXIV/settings.py
-        python manage.py makemigrations ffxivbot
-        python manage.py makemigrations
-        python manage.py migrate
-        python manage.py test
+        hatch run python manage.py makemigrations ffxivbot
+        hatch run python manage.py makemigrations
+        hatch run python manage.py migrate
+        hatch run python manage.py test

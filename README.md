@@ -13,6 +13,19 @@ Please read [wiki](https://github.com/Bluefissure/OtterBot/wiki/%E5%BC%80%E5%8F%
 - django, channels and so on (see [requirements.txt](https://github.com/Bluefissure/OtterBot/blob/master/requirements.txt) for details)
 - [adminLTE](https://github.com/almasaeed2010/AdminLTE) for the front-end
 
+For development checks, install [uv](https://docs.astral.sh/uv/) and run:
+
+```sh
+uv python install 3.9
+uv tool install --python 3.14 hatch==1.18.2
+hatch run test
+hatch run typecheck
+```
+
+Hatch uses uv and the committed `pylock.toml` for the Python 3.9 test environment.
+After changing dependencies, run `hatch env lock`; CI checks it with
+`hatch env lock --check`.
+
 ## Use
 
 Please read [wiki](https://github.com/Bluefissure/OtterBot/wiki/%E4%BD%BF%E7%94%A8%E6%96%87%E6%A1%A3) for more details.
@@ -41,7 +54,7 @@ From the repository root, with the project Python environment:
 ```sh
 python -m utils.hunt_relay --source bird --target both --check
 python -m utils.hunt_relay --source sonar --target group --dry-run --duration 15
-python -m unittest discover -s utils/hunt_relay -p 'test_*.py'
+hatch run test
 ```
 
 Choose `--check`, `--dry-run`, or `--send` explicitly. `--check` validates the
