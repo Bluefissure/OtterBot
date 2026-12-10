@@ -8,13 +8,25 @@ from utils.bird.transport import MqttListener
 
 
 class TransportTests(unittest.TestCase):
-    def listener(self, handler=None):
+    def listener(self, handler=None, **kwargs):
         client = Mock()
         client.subscribe.return_value = (0, 7)
         with patch("utils.bird.transport.mqtt.Client", return_value=client):
             listener = MqttListener(host="broker", port=443, username="user",
-                                    password="test-password", handler=handler or Mock())
+                                    password="test-password", handler=handler or Mock(), **kwargs)
         return listener, client
+
+    def test_group_worker_subscribes_to_the_sonar_fate_ids(self):
+        listener, client = self.listener(include_fates=True)
+        listener._on_connect(client, None, {}, 0)
+        filters = client.subscribe.call_args.args[0]
+        self.assertEqual(len(filters), 36)
+        self.assertIn(("h/+/+/+", 0), filters)
+        self.assertIn(("f/+/+/1103", 0), filters)
+        self.assertIn(("f/+/+/1922", 0), filters)
+        self.assertNotIn(("f/+/+/+", 0), filters)
+        listener._on_subscribe(client, None, 7, (0,) * len(filters))
+        self.assertFalse(listener._failed)
 
     def test_rejected_subscription_exits_nonzero_and_drops_messages(self):
         for grant in ((128,), ()):

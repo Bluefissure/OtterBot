@@ -27,16 +27,17 @@ class BirdService:
     def __call__(self, event):
         self.repository.close_connections()
         try:
-            LOGGER.info("Received hunt: world=%s monster=%s instance=%s",
-                        event.world_id, event.monster_key, event.instance_id)
+            LOGGER.info("Received %s: world=%s target=%s instance=%s",
+                        event.kind, event.world_id, event.monster_key, event.instance_id)
             hunt = self.repository.resolve(event)
             if hunt is None:
                 return
             if self.dry_run:
-                LOGGER.info("Dry run: %s %s (%.1f, %.1f); no writes or sends",
-                            hunt.server_name, hunt.monster_name, event.map_x, event.map_y)
+                LOGGER.info("Dry run: %s %s %s (%s, %s); no writes or sends",
+                            event.kind, hunt.server_name, hunt.monster_name,
+                            event.map_x, event.map_y)
                 return
-            if self.group_sender is not None:
+            if self.group_sender is not None and event.kind == "hunt":
                 try:
                     if self.dedup.claim("BIRD:" + event.relay_key):
                         self.repository.record(hunt)
@@ -46,7 +47,7 @@ class BirdService:
                 ("group", "", self.group_sender),
                 ("guild", "GUILD:", self.guild_sender),
             ):
-                if sender is None:
+                if sender is None or (target == "guild" and event.kind == "fate"):
                     continue
                 try:
                     if self.dedup.claim(prefix + event.relay_key):

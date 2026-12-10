@@ -15,7 +15,7 @@ class ProtocolTests(unittest.TestCase):
         for dc in (101, 102, 999):
             with self.subTest(dc=dc):
                 self.assertEqual(parse_message(f"h/{dc}/1044/13150", payload()),
-                                 HuntEvent(dc, 1044, 13150, 0, 2198.0, 3334.0))
+                                 HuntEvent(dc, 1044, 13150, 0, 2198.0, 3334.0, 1190))
 
     def test_string_coordinates_instances_and_higher_instances(self):
         event = parse_message("h/101/1044/13150",
@@ -31,9 +31,22 @@ class ProtocolTests(unittest.TestCase):
         for data in (b'{"hp":20}', b'{"hp":0,"c":null}'):
             self.assertIsNone(parse_message("h/101/1044/13150", data))
 
-    def test_hp_does_not_change_existing_coordinate_event_contract(self):
-        self.assertEqual(parse_message("h/101/1044/13150", payload(hp=0)),
-                         parse_message("h/101/1044/13150", payload(hp=100)))
+    def test_kills_with_coordinates_do_not_notify(self):
+        for hp in (0, "0"):
+            self.assertIsNone(parse_message("h/101/1044/13150", payload(hp=hp)))
+
+    def test_unknown_territory_keeps_the_sighting(self):
+        for data in (payload(m=0), b'{"c":{"x":100,"y":200}}'):
+            self.assertEqual(parse_message("h/101/1044/13150", data).territory_id, 0)
+
+    def test_only_active_world_specific_special_fates_are_relayed(self):
+        data = b'{"i":2,"hp":90,"m":1192}'
+        event = parse_message("f/101/1044/1922", data)
+        self.assertEqual(event, HuntEvent(101, 1044, 1922, 2, None, None, 1192, "fate"))
+        self.assertEqual(event.relay_key, "1044_1922_2")
+        self.assertIsNone(parse_message("f/101/1044/123", data))
+        self.assertIsNone(parse_message("f/101/0/1922", data))
+        self.assertIsNone(parse_message("f/101/1044/1922", b'{"m":1192,"hp":0}'))
 
     def test_malformed_topics_and_json_are_rejected(self):
         for topic in ("h/101/1044", "h/101/1044/13150/extra", "h/a/1044/13150",
