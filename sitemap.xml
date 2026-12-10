@@ -1,99 +1,123 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/act/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/act/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/adopt/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/adopt/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/commands/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/commands/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/deploy/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/deploy/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/develop/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/develop/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/docker/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/docker/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/go-cqhttp/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/go-cqhttp/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/group-commands/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/group-commands/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/hunt-clock/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/hunt-clock/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/hunt-relay/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/hunt-relay/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/ifttt/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/ifttt/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/logic/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/logic/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/mirai/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/mirai/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/novelai/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/novelai/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/official-hook/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/official-hook/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/official-qq/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/official-qq/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/oicq/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/oicq/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/setup-windows/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/setup-windows/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/setup/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/setup/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/use/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/use/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/webapi/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/webapi/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/webhook/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/webhook/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
     <url>
-         <loc>https://bluefissure.github.io/OtterBot/xianqu/</loc>
-         <lastmod>2026-12-10</lastmod>
+        <loc>https://bluefissure.github.io/OtterBot/xianqu/</loc>
+        <lastmod>2026-12-10</lastmod>
+        <changefreq>daily</changefreq>
     </url>
 </urlset>
