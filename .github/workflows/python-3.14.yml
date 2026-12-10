@@ -54,6 +54,8 @@ jobs:
         hatch run test
     - name: Build Python distributions
       run: hatch build
+    - name: Build documentation
+      run: hatch run docs:build
     - name: Run Django tests
       run: |
         cp FFXIV/settings_example.py FFXIV/settings.py

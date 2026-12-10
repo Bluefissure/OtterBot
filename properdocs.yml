@@ -1,0 +1,40 @@
+site_name: OtterBot
+site_description: Final Fantasy XIV 的 QQ 机器人
+repo_url: https://github.com/Bluefissure/OtterBot
+repo_name: Bluefissure/OtterBot
+docs_dir: docs
+markdown_extensions:
+  - toc:
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+      permalink: true
+theme:
+  name: mkdocs
+  locale: zh
+nav:
+  - 首页: index.md
+  - 使用:
+      - 使用文档: use.md
+      - 基本命令: commands.md
+      - 群聊命令: group-commands.md
+      - ACT 联动: act.md
+      - 狩猎时钟: hunt-clock.md
+      - NovelAI: novelai.md
+      - IFTTT: ifttt.md
+      - Webhook: webhook.md
+  - 狩猎转发: hunt-relay.md
+  - 官方 QQ 群: official-qq.md
+  - 领养:
+      - 领养文档: adopt.md
+      - Mirai: mirai.md
+      - OICQ: oicq.md
+      - Go-cqhttp: go-cqhttp.md
+      - 先驱: xianqu.md
+      - 官方 Hook（历史）: official-hook.md
+  - 开发:
+      - 开发文档: develop.md
+      - 环境配置: setup.md
+      - Windows（历史）: setup-windows.md
+      - 测试部署: deploy.md
+      - 功能逻辑: logic.md
+      - WebAPI: webapi.md
+      - Docker: docker.md

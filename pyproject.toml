@@ -55,6 +55,17 @@ exclude = [
 [tool.hatch.build.targets.wheel]
 only-include = ["FFXIV", "ffxivbot", "manage.py", "qqbot", "templates", "db", "utils/hunt_relay"]
 
+[tool.hatch.env]
+requires = ["hatch-properdocs==0.2.0"]
+
+[tool.hatch.env.collectors.properdocs.docs]
+path = "properdocs.yml"
+
+[tool.hatch.envs.docs]
+python = "3.14"
+installer = "uv"
+locked = true
+
 [tool.hatch.envs.default]
 python = "3.14"
 installer = "uv"

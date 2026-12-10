@@ -14,3 +14,4 @@ qqbot/push_targets.yaml
 utils/secret
 docker/mysql-data
 collectstatic
+site

@@ -20,3 +20,4 @@ utils/secret/
 *.swp
 lib/
 collectstatic/
+/site/
