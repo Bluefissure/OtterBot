@@ -51,9 +51,9 @@ class LiveUser(models.Model):
             }
         else:
             res_data = {
-                "url": "https://jq.qq.com/?_wv=1027&k=5L3hY4w",
+                "url": "https://qm.qq.com/q/aHiuHAboeQ",
                 "title": "NotImplementedPlatform",
-                "content": "欢迎加群660557003反映问题",
+                "content": "欢迎加群906759656反映问题",
                 "image": "https://xn--v9x.net/static/dist/img/tata.jpg",
             }
         if mode == "text":

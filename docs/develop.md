@@ -10,4 +10,4 @@
 - [狩猎转发](hunt-relay.md)
 - [官方 QQ 群](official-qq.md)
 
-交流群：620196400。
+交流群：[艾欧泽亚水獭重生计划](https://qm.qq.com/q/aHiuHAboeQ)（906759656）。

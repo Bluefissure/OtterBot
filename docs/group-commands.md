@@ -156,4 +156,4 @@ PS：自定义命令可以添加图片回复，但是存储在腾讯服务器上
 
 请注意，由于主动推送功能的特殊性。除了本群的设置外，机器人领养者同样需要进行**机器人**的 [Sonar中继设置](commands.md#bot-sonar机器人声纳中继系统管理命令仅领养者可用)。如果使用对应命令后没有成功的添加对应的服务器、狩猎怪类别，则说明该机器人的作者并不希望自己的机器人参与推送对应消息，可以尝试更换机器人，或自行领养。
 
-如果发现虚假数据，请 [提交表格](https://docs.qq.com/form/page/DUW1wWHNjSWRRTkZR) 或 [入群反馈](https://jq.qq.com/?_wv=1027&k=ZfmfAHPm)。
+如果发现虚假数据，请 [提交表格](https://docs.qq.com/form/page/DUW1wWHNjSWRRTkZR) 或 [入群反馈](https://qm.qq.com/q/aHiuHAboeQ)。
