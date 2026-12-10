@@ -11,16 +11,15 @@ jobs:
 
     runs-on: ubuntu-24.04
     services:
-      mysql:
-        image: mysql:8.4
+      postgres:
+        image: postgres:18-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
         env:
-          MYSQL_DATABASE: FFXIV_DEV
-          MYSQL_USER: FFXIV_DEV
-          MYSQL_PASSWORD: PASSWORD
-          MYSQL_ROOT_PASSWORD: ci-root-password
-        ports: ["3306:3306"]
+          POSTGRES_DB: otterbot
+          POSTGRES_USER: otterbot
+          POSTGRES_PASSWORD: ci-postgres-password
+        ports: ["5432:5432"]
         options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-cmd "pg_isready -h 127.0.0.1 -U otterbot -d otterbot"
           --health-interval 5s --health-timeout 5s --health-retries 20
       redis:
         image: redis:8.4-bookworm
@@ -42,11 +41,8 @@ jobs:
     - uses: astral-sh/setup-uv@v7
       with:
         version: '0.13.13'
-    - name: Install Hatch and MySQL build dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends default-libmysqlclient-dev pkg-config
-        uv tool install --python 3.14 hatch==1.18.2
+    - name: Install Hatch
+      run: uv tool install --python 3.14 hatch==1.18.2
     - name: Check the lockfile, typecheck, and test
       run: |
         hatch env lock --check
@@ -57,6 +53,8 @@ jobs:
     - name: Build documentation
       run: hatch run docs:build
     - name: Run Django tests
+      env:
+        POSTGRES_PASSWORD: ci-postgres-password
       run: |
         cp FFXIV/settings_example.py FFXIV/settings.py
         cp ffxivbot/config_example.json ffxivbot/config.json

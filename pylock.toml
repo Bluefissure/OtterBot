@@ -261,11 +261,6 @@ wheels = [
 ]
 
 [[packages]]
-name = "mysqlclient"
-version = "2.3.2"
-sdist = { url = "https://files.pythonhosted.org/packages/68/f3/386809ab30cfbb44a8f87f9341dae5f703090761953e06a7308b7150310e/mysqlclient-2.3.2.tar.gz", upload-time = 2026-11-18T10:16:02Z, size = 104570, hashes = { sha256 = "d8921cc2e8aa0e7f7c1c0b69b17e3a6f370dae235c7e7716938959dac84de4eb" } }
-
-[[packages]]
 name = "numpy"
 version = "2.5.5"
 sdist = { url = "https://files.pythonhosted.org/packages/4e/3a/8770c288c47f0b5c2a786d3c20e79f66fd245f2d42cd232d7cd5e00e83e5/numpy-2.5.5.tar.gz", upload-time = 2026-11-15T21:32:28Z, size = 20873892, hashes = { sha256 = "5cddc243c75114ba845f01b1f87aca1572dbf7b6c2d88636ed3e1d2bccd7f1bf" } }
@@ -308,6 +303,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/96/d3/e97cd6f5de2176bd90ed4076c7a9b5e09d0f0b9687d00a576507988bb62c/propcache-0.5.4-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", upload-time = 2026-09-16T00:15:24Z, size = 232757, hashes = { sha256 = "cc07876cfb079b6f6f36d21ce75784ad6c2c6b563eeac0ed26c2fa2669b85df9" } },
     { url = "https://files.pythonhosted.org/packages/f5/cd/785c64ed382f3f04201870267b02783f63b4678c2acfddc177a3ebcc2727/propcache-0.5.4-py3-none-any.whl", upload-time = 2026-09-16T00:17:13Z, size = 16338, hashes = { sha256 = "62c60aec739ed00124573cce1178138fd690c7676352d67a37328c1cf51d7468" } },
 ]
+
+[[packages]]
+name = "psycopg"
+version = "3.3.10"
+sdist = { url = "https://files.pythonhosted.org/packages/ec/4b/efb6c1e76188dac8eae5cf0f097eac7fc0af28691225bb673e3a19804a30/psycopg-3.3.10.tar.gz", upload-time = 2026-12-08T10:27:06Z, size = 179912, hashes = { sha256 = "29583a16c32c3472839df753e4297ce1b02511b3b0204d7f8e90c53de6a1d972" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/1d/e2/120aaa052dc648146e36ff001181b0611d15bd5b8121b16a510cf5b37b84/psycopg-3.3.10-py3-none-any.whl", upload-time = 2026-12-08T10:21:42Z, size = 228268, hashes = { sha256 = "a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440" } }]
+
+[[packages]]
+name = "psycopg-binary"
+version = "3.3.10"
+marker = "implementation_name != 'pypy'"
+wheels = [{ url = "https://files.pythonhosted.org/packages/26/77/e021ba1692e739c60993682821ce666ae7fa09cbe4c6bbdf07d51568130f/psycopg_binary-3.3.10-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", upload-time = 2026-12-08T10:25:37Z, size = 3924666, hashes = { sha256 = "0ab32f513244d792440112e7b3b43e75de9acfb04cd2c2b6e590aaafe6530e92" } }]
 
 [[packages]]
 name = "pycparser"

@@ -1,24 +1,34 @@
 services:
   db:
-    image: mysql:8.4
+    image: postgres:18-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
     container_name : otterbot-db
     restart: always
-    environment:
-      MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: FFXIV_DEV
+    environment: &postgres
+      POSTGRES_DB: ${POSTGRES_DB:-otterbot}
+      POSTGRES_USER: ${POSTGRES_USER:-otterbot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD for the development database}
     volumes:
-      - mysql84-data:/var/lib/mysql
-    command: ['mysqld', '--character-set-server=utf8mb4', '--collation-server=utf8mb4_unicode_ci']
+      - postgres18-data:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
     networks:
       - otterbot_network
   web:
     container_name : otterbot-web
     build: .
     depends_on:
-      - db
-      - redis
-      - rabbit
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      rabbit:
+        condition: service_started
     environment:
+      <<: *postgres
+      POSTGRES_HOST: db
       IS_DOCKER: Docker
       FFXIVBOT_ROOT: /FFXIVBOT/
       TULING_API_KEY: 123
@@ -55,4 +65,4 @@ services:
 networks:
   otterbot_network:
 volumes:
-  mysql84-data:
+  postgres18-data:

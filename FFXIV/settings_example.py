@@ -13,9 +13,6 @@ https://docs.djangoproject.com/en/2.0/ref/settings/
 import os
 import re
 
-#import pymysql
-#pymysql.version_info = (1, 3, 13, "final", 0)
-#pymysql.install_as_MySQLdb()
 
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -119,17 +116,15 @@ TEMPLATES = [
 WSGI_APPLICATION = 'FFXIV.wsgi.application'
 ASGI_APPLICATION = 'FFXIV.routing.application'
 
-# Database
-# https://docs.djangoproject.com/en/2.0/ref/settings/#databases
+# Development PostgreSQL. Production settings stay outside the repository.
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.mysql',
-        'NAME': 'FFXIV_DEV',
-        'USER': 'FFXIV_DEV',
-        'PASSWORD': 'PASSWORD',
-        'HOST': '127.0.0.1',
-        'PORT': '3306',
-        'OPTIONS': {'charset': 'utf8mb4'},
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.environ.get('POSTGRES_DB', 'otterbot'),
+        'USER': os.environ.get('POSTGRES_USER', 'otterbot'),
+        'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
+        'HOST': os.environ.get('POSTGRES_HOST', '127.0.0.1'),
+        'PORT': os.environ.get('POSTGRES_PORT', '5432'),
         'CONN_HEALTH_CHECKS': True,
     }
 }

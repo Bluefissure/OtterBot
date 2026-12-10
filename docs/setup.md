@@ -18,11 +18,11 @@ hatch run docs:build
 
 ## 容器
 
-开发栈是 MySQL 8.4、Redis 和 RabbitMQ 4.2，见 [Docker](docker.md)。不要把 MySQL 5.7 的数据目录直接挂进 8.4；先导出再导入。
+开发栈是 PostgreSQL 18、Redis 和 RabbitMQ 4.2，见 [Docker](docker.md)。这是空库，不导入线上 MySQL。
 
 ## 手动运行
 
-需要本机能编译 `mysqlclient`：安装 `build-essential`、`default-libmysqlclient-dev` 和 `pkg-config`。找不到客户端库时，把 `mysql_config --cflags` 和 `mysql_config --libs` 分别设到 `MYSQLCLIENT_CFLAGS`、`MYSQLCLIENT_LDFLAGS`。
+不需要编译数据库客户端。`psycopg` 使用二进制轮子。
 
 ```sh
 hatch shell runtime
@@ -30,27 +30,10 @@ cp FFXIV/settings_example.py FFXIV/settings.py
 cp ffxivbot/config_example.json ffxivbot/config.json
 ```
 
-`settings.py` 至少要能连上 MySQL，并允许访问来源：
-
-```python
-ALLOWED_HOSTS = ["127.0.0.1", "*"]
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.mysql",
-        "NAME": "FFXIV",
-        "USER": "root",
-        "PASSWORD": "PASSWORD",
-        "HOST": "127.0.0.1",
-        "PORT": "3306",
-        "OPTIONS": {"charset": "utf8mb4"},
-    }
-}
-```
-
-数据库名、用户和密码按实际服务修改。字符集保持 `utf8mb4`。
+`settings.py` 从 `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_HOST` 和 `POSTGRES_PORT` 读取连接。默认库名和用户是 `otterbot`，主机是 `127.0.0.1:5432`。
 
 ```sh
-mysql -uroot -p -e "CREATE DATABASE FFXIV CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+export POSTGRES_PASSWORD=dev
 python manage.py makemigrations ffxivbot
 python manage.py migrate
 python manage.py loaddata db/*.json

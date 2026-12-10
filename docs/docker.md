@@ -3,19 +3,19 @@
 开发镜像用仓库里的 `Dockerfile` 构建，运行依赖来自 `pylock.runtime.toml`，不包含 `ty`。Compose 文件在仓库根目录，不要再从 `master` 下载旧的 `docker-compose.yml`。
 
 ```sh
-docker compose up --build
+POSTGRES_PASSWORD=dev docker compose up --build
 ```
+
+`POSTGRES_PASSWORD` 必须在环境变量或未入库的 `.env` 里。这会新建一个空的 PostgreSQL 18 数据卷，不读取、不修改线上的 MySQL 5.7。
 
 服务：
 
 | 服务 | 容器 | 说明 |
 | --- | --- | --- |
 | web | otterbot-web | 宿主 `8000` 转发到容器 `8002` |
-| db | otterbot-db | MySQL 8.4，数据卷 `mysql84-data` |
+| db | otterbot-db | PostgreSQL 18，数据卷 `postgres18-data` |
 | redis | otterbot-redis | Redis |
 | rabbit | otterbot-rbq | RabbitMQ 4.2，管理端口 `15672` |
-
-MySQL 8.4 使用新卷。要从 MySQL 5.7 开发库搬数据，先导出再导入，不要把旧数据目录挂进 8.4。
 
 ## 初始化
 

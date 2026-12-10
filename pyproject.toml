@@ -22,7 +22,7 @@ dependencies = [
     "feedparser>=6.0.14,<7",
     "jieba>=0.42.1,<0.43",
     "lxml>=6.2.1,<7",
-    "mysqlclient>=2.3.2,<3",
+    "psycopg[binary]>=3.3.9,<4",
     # Bird uses the 1.x MQTT callbacks.
     "paho-mqtt>=1.6.1,<2",
     "pika>=1.5.1,<2",
