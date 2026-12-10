@@ -1177,8 +1177,9 @@
 
 <h1 id="docker">Docker<a class="headerlink" href="#docker" title="Permanent link">&para;</a></h1>
 <p>开发镜像用仓库里的 <code>Dockerfile</code> 构建，运行依赖来自 <code>pylock.runtime.toml</code>，不包含 <code>ty</code>。Compose 文件在仓库根目录，不要再从 <code>master</code> 下载旧的 <code>docker-compose.yml</code>。</p>
-<pre><code class="language-sh">docker compose up --build
+<pre><code class="language-sh">POSTGRES_PASSWORD=dev docker compose up --build
 </code></pre>
+<p><code>POSTGRES_PASSWORD</code> 必须在环境变量或未入库的 <code>.env</code> 里。这会新建一个空的 PostgreSQL 18 数据卷，不读取、不修改线上的 MySQL 5.7。</p>
 <p>服务：</p>
 <table>
 <thead>
@@ -1197,7 +1198,7 @@
 <tr>
 <td>db</td>
 <td>otterbot-db</td>
-<td>MySQL 8.4，数据卷 <code>mysql84-data</code></td>
+<td>PostgreSQL 18，数据卷 <code>postgres18-data</code></td>
 </tr>
 <tr>
 <td>redis</td>
@@ -1211,7 +1212,6 @@
 </tr>
 </tbody>
 </table>
-<p>MySQL 8.4 使用新卷。要从 MySQL 5.7 开发库搬数据，先导出再导入，不要把旧数据目录挂进 8.4。</p>
 <h2 id="初始化">初始化<a class="headerlink" href="#初始化" title="Permanent link">&para;</a></h2>
 <pre><code class="language-sh">docker exec -it otterbot-web bash
 python manage.py loaddata db/*.json

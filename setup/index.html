@@ -1255,29 +1255,15 @@ hatch run docs:build
 </code></pre>
 <p><code>pylock.toml</code> 锁定测试环境，<code>pylock.runtime.toml</code> 锁定 Docker 运行环境，<code>pylock.docs.toml</code> 锁定文档环境。改完 <code>pyproject.toml</code> 或 <code>properdocs.yml</code> 后运行 <code>hatch env lock</code>。CI 用 <code>hatch env lock --check</code> 检查这三份锁。</p>
 <h2 id="容器">容器<a class="headerlink" href="#容器" title="Permanent link">&para;</a></h2>
-<p>开发栈是 MySQL 8.4、Redis 和 RabbitMQ 4.2，见 <a href="../docker/">Docker</a>。不要把 MySQL 5.7 的数据目录直接挂进 8.4；先导出再导入。</p>
+<p>开发栈是 PostgreSQL 18、Redis 和 RabbitMQ 4.2，见 <a href="../docker/">Docker</a>。这是空库，不导入线上 MySQL。</p>
 <h2 id="手动运行">手动运行<a class="headerlink" href="#手动运行" title="Permanent link">&para;</a></h2>
-<p>需要本机能编译 <code>mysqlclient</code>：安装 <code>build-essential</code>、<code>default-libmysqlclient-dev</code> 和 <code>pkg-config</code>。找不到客户端库时，把 <code>mysql_config --cflags</code> 和 <code>mysql_config --libs</code> 分别设到 <code>MYSQLCLIENT_CFLAGS</code>、<code>MYSQLCLIENT_LDFLAGS</code>。</p>
+<p>不需要编译数据库客户端。<code>psycopg</code> 使用二进制轮子。</p>
 <pre><code class="language-sh">hatch shell runtime
 cp FFXIV/settings_example.py FFXIV/settings.py
 cp ffxivbot/config_example.json ffxivbot/config.json
 </code></pre>
-<p><code>settings.py</code> 至少要能连上 MySQL，并允许访问来源：</p>
-<pre><code class="language-python">ALLOWED_HOSTS = [&quot;127.0.0.1&quot;, &quot;*&quot;]
-DATABASES = {
-    &quot;default&quot;: {
-        &quot;ENGINE&quot;: &quot;django.db.backends.mysql&quot;,
-        &quot;NAME&quot;: &quot;FFXIV&quot;,
-        &quot;USER&quot;: &quot;root&quot;,
-        &quot;PASSWORD&quot;: &quot;PASSWORD&quot;,
-        &quot;HOST&quot;: &quot;127.0.0.1&quot;,
-        &quot;PORT&quot;: &quot;3306&quot;,
-        &quot;OPTIONS&quot;: {&quot;charset&quot;: &quot;utf8mb4&quot;},
-    }
-}
-</code></pre>
-<p>数据库名、用户和密码按实际服务修改。字符集保持 <code>utf8mb4</code>。</p>
-<pre><code class="language-sh">mysql -uroot -p -e &quot;CREATE DATABASE FFXIV CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;&quot;
+<p><code>settings.py</code> 从 <code>POSTGRES_DB</code>、<code>POSTGRES_USER</code>、<code>POSTGRES_PASSWORD</code>、<code>POSTGRES_HOST</code> 和 <code>POSTGRES_PORT</code> 读取连接。默认库名和用户是 <code>otterbot</code>，主机是 <code>127.0.0.1:5432</code>。</p>
+<pre><code class="language-sh">export POSTGRES_PASSWORD=dev
 python manage.py makemigrations ffxivbot
 python manage.py migrate
 python manage.py loaddata db/*.json
