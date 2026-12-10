@@ -7,8 +7,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /FFXIVBOT
-COPY requirements.txt ./
-RUN uv pip install --system --no-cache -r requirements.txt
+COPY pylock.runtime.toml ./
+RUN uv pip sync --system --no-cache pylock.runtime.toml
 COPY . .
 RUN cp FFXIV/settings_example.py FFXIV/settings.py \
     && cp ffxivbot/config_example.json ffxivbot/config.json

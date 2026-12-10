@@ -10,7 +10,7 @@ Please read [wiki](https://github.com/Bluefissure/OtterBot/wiki/%E5%BC%80%E5%8F%
 
 - Python 3.14
 - redis-server 4.0+
-- django, channels and so on (see [requirements.txt](https://github.com/Bluefissure/OtterBot/blob/master/requirements.txt) for details)
+- Python dependencies declared in [`pyproject.toml`](pyproject.toml)
 - [adminLTE](https://github.com/almasaeed2010/AdminLTE) for the front-end
 
 For development checks, install [uv](https://docs.astral.sh/uv/) and run:
@@ -23,8 +23,9 @@ hatch run typecheck
 ```
 
 Hatch uses uv and the committed `pylock.toml` for the Python 3.14 test environment.
-After changing dependencies, run `hatch env lock`; CI checks it with
-`hatch env lock --check`.
+Docker installs from `pylock.runtime.toml`, which excludes development tools.
+After changing `pyproject.toml`, run `hatch env lock` to update both lockfiles;
+CI checks them with `hatch env lock --check`.
 
 ## Use
 

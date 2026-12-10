@@ -2,10 +2,13 @@
 
 ## Install
 
-```
-pip install -r requirements.txt
-mv example.env .env
-mv config_example.yaml config.yaml
+From the repository root, follow the [Hatch setup](../README.md#install), then
+run `hatch shell runtime`. In that shell:
+
+```sh
+cd qqbot
+cp example.env .env
+cp config_example.yaml config.yaml
 ```
 
 And change the content in `.env` and `config.yaml`.
