@@ -7,7 +7,7 @@ import threading
 from typing import Optional, Union
 
 import websockets
-from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatusCode, InvalidURI
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus, InvalidURI
 
 from .protocol import HuntEvent, _coordinate, _hunt_object, _integer
 from .sonar_catalog import SONAR_HUNT_IDS, SONAR_WORLD_IDS
@@ -90,23 +90,29 @@ class SonarListener:
 
     async def _listen(self):
         delay = 1
-        while True:
+        while not self._stopped:
             try:
                 async with websockets.connect(self.url, open_timeout=10, close_timeout=1) as socket:
                     LOGGER.info("Sonar WebSocket connected")
                     delay = 1
                     async for raw in socket:
                         await self._handle(raw)
-            except (InvalidURI, InvalidHandshake, ssl.SSLCertVerificationError) as exc:
-                if not (isinstance(exc, InvalidStatusCode)
-                        and (exc.status_code == 429 or 500 <= exc.status_code < 600)):
-                    LOGGER.error("Sonar WebSocket connection rejected: %s", type(exc).__name__)
+            except InvalidStatus as exc:
+                status = exc.response.status_code
+                if status != 429 and not 500 <= status < 600:
+                    LOGGER.error("Sonar WebSocket connection rejected: HTTP %s", status)
                     return 1
-                LOGGER.warning("Sonar WebSocket returned HTTP %s; reconnecting", exc.status_code)
+                LOGGER.warning("Sonar WebSocket returned HTTP %s; reconnecting", status)
+            except (InvalidURI, InvalidHandshake, ssl.SSLCertVerificationError) as exc:
+                LOGGER.error("Sonar WebSocket connection rejected: %s", type(exc).__name__)
+                return 1
             except (ConnectionClosed, OSError, asyncio.TimeoutError) as exc:
                 LOGGER.warning("Sonar WebSocket interrupted; reconnecting: %s", type(exc).__name__)
+            if self._stopped:
+                break
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
+        return 0
 
     async def _handle(self, raw):
         try:

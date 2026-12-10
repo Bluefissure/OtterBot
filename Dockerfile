@@ -1,15 +1,17 @@
-FROM python:3.9
-RUN apt-get update
-ENV PYTHONUNBUFFERED 1
-RUN mkdir /FFXIVBOT
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
+FROM python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d
+
+ENV PYTHONUNBUFFERED=1
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential default-libmysqlclient-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /FFXIVBOT
-ADD  requirements.txt /FFXIVBOT/
-# RUN curl -l https://tuna.moe/oh-my-tuna/oh-my-tuna.py | python  # Remove this line if your server is located outside of mainland China
-RUN pip install -r requirements.txt
-ADD . /FFXIVBOT/
-# change to docker verison
-RUN mv /FFXIVBOT/FFXIV/settings_example.py /FFXIVBOT/FFXIV/settings.py
-RUN mv /FFXIVBOT/ffxivbot/config_example.json /FFXIVBOT/ffxivbot/config.json
+COPY requirements.txt ./
+RUN uv pip install --system --no-cache -r requirements.txt
+COPY . .
+RUN cp FFXIV/settings_example.py FFXIV/settings.py \
+    && cp ffxivbot/config_example.json ffxivbot/config.json
 RUN sed -i 's/("127.0.0.1", 6379)/("redis", 6379)/' /FFXIVBOT/FFXIV/settings.py
 RUN sed -i 's/127.0.0.1/db/' /FFXIVBOT/FFXIV/settings.py
 RUN sed -i "s/'USER': 'FFXIV_DEV'/'USER': 'root'/" /FFXIVBOT/FFXIV/settings.py

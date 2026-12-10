@@ -5,6 +5,10 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from websockets.datastructures import Headers
+from websockets.exceptions import InvalidStatus
+from websockets.http11 import Response
+
 from utils.hunt_relay.protocol import HuntEvent
 from utils.hunt_relay.sonar import SonarListener
 from utils.hunt_relay.transport import MqttListener
@@ -148,6 +152,29 @@ class SonarTransportTests(unittest.TestCase):
                                             kind="fate", zone_id=814)])
         self.assertNotIn(threading.get_ident(), handler_threads)
         self.assertTrue(closed.is_set())
+
+    def test_retries_transient_http_status_but_rejects_auth_failure(self):
+        for status, attempts, exit_code in ((429, 2, 0), (503, 2, 0), (403, 1, 1)):
+            with self.subTest(status=status):
+                connections = 0
+                handler = Mock()
+                listener = SonarListener("wss://sonar.example", handler)
+
+                @asynccontextmanager
+                async def connect(*args, **kwargs):
+                    nonlocal connections
+                    connections += 1
+                    if connections == 1:
+                        raise InvalidStatus(Response(status, "Rejected", Headers()))
+                    listener.stop()
+                    yield AsyncMock()
+
+                with patch("utils.hunt_relay.sonar.websockets.connect", connect), patch(
+                        "utils.hunt_relay.sonar.asyncio.sleep", new_callable=AsyncMock):
+                    with self.assertLogs("utils.hunt_relay.sonar", level="WARNING"):
+                        self.assertEqual(listener.run(duration=1), exit_code)
+                self.assertEqual(connections, attempts)
+                handler.assert_not_called()
 
     def test_deadline_closes_idle_socket_without_waiting_for_a_frame(self):
         closed = threading.Event()

@@ -1,6 +1,6 @@
 # OtterBot
 
-[![ActionsStatus](https://github.com/Bluefissure/OtterBot/workflows/Python%203.9/badge.svg)](https://github.com/Bluefissure/OtterBot/actions?query=workflow%3A%22Python+3.9%22) [![CodeFactor](https://www.codefactor.io/repository/github/bluefissure/otterbot/badge/master)](https://www.codefactor.io/repository/github/bluefissure/otterbot/overview/master) [![license](https://img.shields.io/badge/license-GPL-blue.svg)](https://github.com/Bluefissure/OtterBot/blob/master/LICENSE)
+[![CI](https://github.com/Bluefissure/OtterBot/actions/workflows/python-3.14.yml/badge.svg?branch=v2)](https://github.com/Bluefissure/OtterBot/actions/workflows/python-3.14.yml) [![CodeFactor](https://www.codefactor.io/repository/github/bluefissure/otterbot/badge/master)](https://www.codefactor.io/repository/github/bluefissure/otterbot/overview/master) [![license](https://img.shields.io/badge/license-GPL-blue.svg)](https://github.com/Bluefissure/OtterBot/blob/master/LICENSE)
 
 A QQ bot for Final Fantasy XIV (mostly served for CN server).
 
@@ -8,7 +8,7 @@ A QQ bot for Final Fantasy XIV (mostly served for CN server).
 
 Please read [wiki](https://github.com/Bluefissure/OtterBot/wiki/%E5%BC%80%E5%8F%91%E6%96%87%E6%A1%A3) for more details.
 
-- python 3.9+
+- Python 3.14
 - redis-server 4.0+
 - django, channels and so on (see [requirements.txt](https://github.com/Bluefissure/OtterBot/blob/master/requirements.txt) for details)
 - [adminLTE](https://github.com/almasaeed2010/AdminLTE) for the front-end
@@ -16,13 +16,13 @@ Please read [wiki](https://github.com/Bluefissure/OtterBot/wiki/%E5%BC%80%E5%8F%
 For development checks, install [uv](https://docs.astral.sh/uv/) and run:
 
 ```sh
-uv python install 3.9
+uv python install 3.14
 uv tool install --python 3.14 hatch==1.18.2
 hatch run test
 hatch run typecheck
 ```
 
-Hatch uses uv and the committed `pylock.toml` for the Python 3.9 test environment.
+Hatch uses uv and the committed `pylock.toml` for the Python 3.14 test environment.
 After changing dependencies, run `hatch env lock`; CI checks it with
 `hatch env lock --check`.
 
@@ -40,6 +40,10 @@ Please read [wiki](https://github.com/Bluefissure/OtterBot/wiki/%E4%BD%BF%E7%94%
 ## Docker
 
 Please read [wiki](https://github.com/Bluefissure/OtterBot/wiki/OtterBot-Docker) for more details.
+
+The development stack uses MySQL 8.4 with a new named volume. To reuse data
+from a MySQL 5.7 development volume, dump and restore it; do not mount the old
+data directory into MySQL 8.4.
 
 ## Hunt relay
 

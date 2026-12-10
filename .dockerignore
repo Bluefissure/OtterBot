@@ -1,0 +1,16 @@
+.git
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/.push.env
+.venv
+venv
+dist
+FFXIV/settings.py
+ffxivbot/config.json
+qqbot/config.yaml
+qqbot/push_targets.yaml
+utils/secret
+docker/mysql-data
+collectstatic

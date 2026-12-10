@@ -1,0 +1,63 @@
+name: Python 3.14
+
+on:
+  push:
+    branches: [v2, 'build/**']
+  pull_request:
+    branches: [v2]
+
+jobs:
+  build:
+
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: FFXIV_DEV
+          MYSQL_USER: FFXIV_DEV
+          MYSQL_PASSWORD: PASSWORD
+          MYSQL_ROOT_PASSWORD: ci-root-password
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:8.4-bookworm
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      rabbitmq:
+        image: rabbitmq:4.2-management
+        ports: ["5672:5672"]
+        options: >-
+          --health-cmd "gosu rabbitmq rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.14'
+    - uses: astral-sh/setup-uv@v7
+      with:
+        version: '0.13.13'
+    - name: Install Hatch and MySQL build dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends default-libmysqlclient-dev pkg-config
+        uv tool install --python 3.14 hatch==1.18.2
+    - name: Check the lockfile, typecheck, and test
+      run: |
+        hatch env lock --check
+        hatch run typecheck
+        hatch run test
+    - name: Build Python distributions
+      run: hatch build
+    - name: Run Django tests
+      run: |
+        cp FFXIV/settings_example.py FFXIV/settings.py
+        cp ffxivbot/config_example.json ffxivbot/config.json
+        hatch run python manage.py makemigrations ffxivbot --noinput
+        hatch run python manage.py migrate --noinput
+        hatch run python manage.py test

@@ -1,10 +1,11 @@
 from channels.auth import AuthMiddlewareStack
-from channels.routing import ProtocolTypeRouter, URLRouter, ChannelNameRouter
+from channels.routing import ProtocolTypeRouter, URLRouter
 import ffxivbot.consumers as consumers
+from django.core.asgi import get_asgi_application
 from django.urls import re_path
 
 application = ProtocolTypeRouter({
-    # (http->django views is added by default)
+    'http': get_asgi_application(),
     'websocket': AuthMiddlewareStack(
         URLRouter([
             # url(r'^ws_api', consumers.APIConsumer),
