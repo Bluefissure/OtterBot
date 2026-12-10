@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="zh" data-bs-theme="light">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        
+        
+        <link rel="canonical" href="https://bluefissure.github.io/OtterBot/webapi/">
+        <link rel="shortcut icon" href="../img/favicon.ico">
+        <title>WebAPI - OtterBot</title>
+        <link href="../css/bootstrap.min.css" rel="stylesheet">
+        <link href="../css/fontawesome.min.css" rel="stylesheet">
+        <link href="../css/brands.min.css" rel="stylesheet">
+        <link href="../css/solid.min.css" rel="stylesheet">
+        <link href="../css/v4-font-face.min.css" rel="stylesheet">
+        <link href="../css/base.css" rel="stylesheet">
+        <link id="hljs-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" >
+        <link id="hljs-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github-dark.min.css" disabled>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script>hljs.highlightAll();</script> 
+    </head>
+
+    <body>
+        <div class="navbar fixed-top navbar-expand-lg navbar-dark bg-primary">
+            <div class="container">
+                <a class="navbar-brand" href="..">OtterBot</a>
+                <!-- Expander button -->
+                <button type="button" class="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#navbar-collapse" aria-controls="navbar-collapse" aria-expanded="false" aria-label="Toggle navigation">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+
+                <!-- Expanded navigation -->
+                <div id="navbar-collapse" class="navbar-collapse collapse">
+                        <!-- Main navigation -->
+                        <ul class="nav navbar-nav">
+                            <li class="nav-item">
+                                <a href=".." class="nav-link">首页</a>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle" role="button" data-bs-toggle="dropdown"  aria-expanded="false">使用</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="../use/" class="dropdown-item">使用文档</a>
+</li>
+                                    
+<li>
+    <a href="../commands/" class="dropdown-item">基本命令</a>
+</li>
+                                    
+<li>
+    <a href="../group-commands/" class="dropdown-item">群聊命令</a>
+</li>
+                                    
+<li>
+    <a href="../act/" class="dropdown-item">ACT 联动</a>
+</li>
+                                    
+<li>
+    <a href="../hunt-clock/" class="dropdown-item">狩猎时钟</a>
+</li>
+                                    
+<li>
+    <a href="../novelai/" class="dropdown-item">NovelAI</a>
+</li>
+                                    
+<li>
+    <a href="../ifttt/" class="dropdown-item">IFTTT</a>
+</li>
+                                    
+<li>
+    <a href="../webhook/" class="dropdown-item">Webhook</a>
+</li>
+                                </ul>
+                            </li>
+                            <li class="nav-item">
+                                <a href="../hunt-relay/" class="nav-link">狩猎转发</a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="../official-qq/" class="nav-link">官方 QQ 群</a>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle" role="button" data-bs-toggle="dropdown"  aria-expanded="false">领养</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="../adopt/" class="dropdown-item">领养文档</a>
+</li>
+                                    
+<li>
+    <a href="../mirai/" class="dropdown-item">Mirai</a>
+</li>
+                                    
+<li>
+    <a href="../oicq/" class="dropdown-item">OICQ</a>
+</li>
+                                    
+<li>
+    <a href="../go-cqhttp/" class="dropdown-item">Go-cqhttp</a>
+</li>
+                                    
+<li>
+    <a href="../xianqu/" class="dropdown-item">先驱</a>
+</li>
+                                    
+<li>
+    <a href="../official-hook/" class="dropdown-item">官方 Hook（历史）</a>
+</li>
+                                </ul>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle active" aria-current="page" role="button" data-bs-toggle="dropdown"  aria-expanded="false">开发</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="../develop/" class="dropdown-item">开发文档</a>
+</li>
+                                    
+<li>
+    <a href="../setup/" class="dropdown-item">环境配置</a>
+</li>
+                                    
+<li>
+    <a href="../setup-windows/" class="dropdown-item">Windows（历史）</a>
+</li>
+                                    
+<li>
+    <a href="../deploy/" class="dropdown-item">测试部署</a>
+</li>
+                                    
+<li>
+    <a href="../logic/" class="dropdown-item">功能逻辑</a>
+</li>
+                                    
+<li>
+    <a href="./" class="dropdown-item active" aria-current="page">WebAPI</a>
+</li>
+                                    
+<li>
+    <a href="../docker/" class="dropdown-item">Docker</a>
+</li>
+                                </ul>
+                            </li>
+                        </ul>
+
+                    <ul class="nav navbar-nav ms-md-auto">
+                        <li class="nav-item">
+                            <a href="#" class="nav-link" data-bs-toggle="modal" data-bs-target="#properdocs_search_modal">
+                                <i class="fa fa-search"></i> 搜索
+                            </a>
+                        </li>
+                            <li class="nav-item">
+                                <a rel="prev" href="../logic/" class="nav-link">
+                                    <i class="fa fa-arrow-left"></i> 上一章
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a rel="next" href="../docker/" class="nav-link">
+                                    下一章 <i class="fa fa-arrow-right"></i>
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="https://github.com/Bluefissure/OtterBot/edit/master/docs/webapi.md" class="nav-link">在Bluefissure/OtterBot上编辑
+                                    </a>
+                            </li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="container">
+            <div class="row">
+                    <div class="col-md-3"><div class="navbar-expand-md bs-sidebar hidden-print affix" role="complementary">
+    <div class="navbar-header">
+        <button type="button" class="navbar-toggler collapsed" data-bs-toggle="collapse" data-bs-target="#toc-collapse" title="目录">
+            <span class="fa fa-angle-down"></span>
+        </button>
+    </div>
+
+    
+    <div id="toc-collapse" class="navbar-collapse collapse card bg-body-tertiary">
+        <ul class="nav flex-column">
+            
+            <li class="nav-item" data-bs-level="2"><a href="#请求方式与鉴权" class="nav-link">请求方式与鉴权</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            
+            <li class="nav-item" data-bs-level="2"><a href="#天气" class="nav-link">天气</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            
+            <li class="nav-item" data-bs-level="2"><a href="#dps" class="nav-link">DPS</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            
+            <li class="nav-item" data-bs-level="2"><a href="#物品搜索" class="nav-link">物品搜索</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            
+            <li class="nav-item" data-bs-level="2"><a href="#英雄榜" class="nav-link">英雄榜</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            
+            <li class="nav-item" data-bs-level="2"><a href="#机器人列表" class="nav-link">机器人列表</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+        </ul>
+    </div>
+</div></div>
+                    <div class="col-md-9" role="main">
+
+<h2 id="请求方式与鉴权">请求方式与鉴权<a class="headerlink" href="#请求方式与鉴权" title="Permanent link">&para;</a></h2>
+<p>只接受JSON格式的POST请求，地址为：</p>
+<p><code>/api/?tracker=webapi&amp;qq={0}&amp;token={1}</code></p>
+<p>各个位置参数如下：</p>
+<ul>
+<li><code>{0}</code>：调用API的QQ</li>
+<li><code>{1}</code>：API的Token（通过<code>/bot token $string</code>命令向机器人申请）</li>
+</ul>
+<p>返回值为JSON格式，鉴权过程的错误返回值如下：</p>
+<table>
+<thead>
+<tr>
+<th>response</th>
+<th>rcode</th>
+<th>msg</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>error</td>
+<td>100</td>
+<td>Invalid request</td>
+<td>未提供鉴权参数</td>
+</tr>
+<tr>
+<td>error</td>
+<td>101</td>
+<td>Invalid API token</td>
+<td>API Token认证失败</td>
+</tr>
+</tbody>
+</table>
+<p>如果成功，则根据POST的JSON内容进入对应的API处理，处理过程中错误返回值如下：</p>
+<table>
+<thead>
+<tr>
+<th>response</th>
+<th>rcode</th>
+<th>msg</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>error</td>
+<td>-1</td>
+<td>Unhandled Exception: {}</td>
+<td>未捕捉的错误</td>
+</tr>
+<tr>
+<td>error</td>
+<td>102</td>
+<td>Request not handled</td>
+<td>请求未处理或未实现</td>
+</tr>
+<tr>
+<td>error</td>
+<td>103</td>
+<td>JSON decode error</td>
+<td>JSON请求解码失败</td>
+</tr>
+<tr>
+<td>error</td>
+<td>104</td>
+<td>KeyError</td>
+<td>JSON中必须的key不存在</td>
+</tr>
+<tr>
+<td>error</td>
+<td>105</td>
+<td>Parameter type error</td>
+<td>JSON中参数类型错误</td>
+</tr>
+</tbody>
+</table>
+<h2 id="天气">天气<a class="headerlink" href="#天气" title="Permanent link">&para;</a></h2>
+<h3 id="请求参数">请求参数<a class="headerlink" href="#请求参数" title="Permanent link">&para;</a></h3>
+<p>请求的JSON格式如下：</p>
+<pre><code class="language-json">{
+  &quot;request&quot;: &quot;weather&quot;,
+  &quot;data&quot;: {
+    &quot;territory&quot;: &quot;&quot;,
+    &quot;weather&quot;: &quot;&quot;,
+    &quot;length&quot;: &quot;&quot;
+  }
+}
+</code></pre>
+<p>参数列表为：</p>
+<table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>格式</th>
+<th>是否必须</th>
+<th>默认值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>territory</td>
+<td>str</td>
+<td>是</td>
+<td></td>
+<td>查询的地图名称</td>
+</tr>
+<tr>
+<td>weather</td>
+<td>str</td>
+<td>否</td>
+<td></td>
+<td>查询的特定天气</td>
+</tr>
+<tr>
+<td>length</td>
+<td>int</td>
+<td>否</td>
+<td>10</td>
+<td>查询的天气长度</td>
+</tr>
+</tbody>
+</table>
+<h3 id="返回格式">返回格式<a class="headerlink" href="#返回格式" title="Permanent link">&para;</a></h3>
+<p>错误返回值如下：</p>
+<table>
+<thead>
+<tr>
+<th>response</th>
+<th>rcode</th>
+<th>msg</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>error</td>
+<td>1001</td>
+<td>Territory {} not found</td>
+<td>未找到对应地图</td>
+</tr>
+<tr>
+<td>error</td>
+<td>1002</td>
+<td>Weather {} not found</td>
+<td>未找到对应天气</td>
+</tr>
+</tbody>
+</table>
+<p>请求成功返回值如下：</p>
+<pre><code class="language-json">{
+    &quot;response&quot;: &quot;success&quot;,
+    &quot;msg&quot;: &quot;&quot;,
+    &quot;rcode&quot;: &quot;0&quot;,
+    &quot;data&quot;: [
+        {
+            &quot;pre_name&quot;: &quot;&quot;,
+            &quot;name&quot;: &quot;&quot;,
+            &quot;ET&quot;: &quot;&quot;,
+            &quot;LT&quot;: &quot;&quot;
+        }
+        ...
+    ]
+}
+</code></pre>
+<p><code>data</code>中的参数说明如下：</p>
+<table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>格式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>pre_name</td>
+<td>str</td>
+<td>本天气的前一个天气</td>
+</tr>
+<tr>
+<td>name</td>
+<td>str</td>
+<td>天气名称</td>
+</tr>
+<tr>
+<td>ET</td>
+<td>str</td>
+<td>Eorzea Time</td>
+</tr>
+<tr>
+<td>LT</td>
+<td>str</td>
+<td>Local Time (UTC+8)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="dps">DPS<a class="headerlink" href="#dps" title="Permanent link">&para;</a></h2>
+<h3 id="请求参数_1">请求参数<a class="headerlink" href="#请求参数_1" title="Permanent link">&para;</a></h3>
+<p>请求的JSON格式如下：</p>
+<pre><code class="language-json">{
+  &quot;request&quot;: &quot;dps&quot;,
+  &quot;data&quot;: {
+    &quot;boss&quot;: &quot;&quot;,
+    &quot;job&quot;: &quot;&quot;,
+    &quot;day&quot;: 1,
+    &quot;CN&quot;: true
+  }
+}
+</code></pre>
+<p>参数列表为：</p>
+<table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>格式</th>
+<th>是否必须</th>
+<th>默认值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>boss</td>
+<td>str</td>
+<td>是</td>
+<td></td>
+<td>Boss名称</td>
+</tr>
+<tr>
+<td>job</td>
+<td>str</td>
+<td>是</td>
+<td></td>
+<td>职业名称</td>
+</tr>
+<tr>
+<td>day</td>
+<td>int</td>
+<td>否</td>
+<td>国际服同期</td>
+<td>第几天的数据</td>
+</tr>
+<tr>
+<td>CN</td>
+<td>boolean</td>
+<td>否</td>
+<td>false</td>
+<td>是否采用国服数据</td>
+</tr>
+</tbody>
+</table>
+<h3 id="返回格式_1">返回格式<a class="headerlink" href="#返回格式_1" title="Permanent link">&para;</a></h3>
+<p>错误返回值如下：</p>
+<table>
+<thead>
+<tr>
+<th>response</th>
+<th>rcode</th>
+<th>msg</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>error</td>
+<td>1011</td>
+<td>Boss {} not found</td>
+<td>未找到对应Boss</td>
+</tr>
+<tr>
+<td>error</td>
+<td>1012</td>
+<td>Job {} not found</td>
+<td>未找到对应职业</td>
+</tr>
+<tr>
+<td>error</td>
+<td>1013</td>
+<td>DPS parsing error: {}</td>
+<td>DPS解析错误</td>
+</tr>
+</tbody>
+</table>
+<p>请求成功返回值如下：</p>
+<pre><code class="language-json">{
+    &quot;response&quot;: &quot;success&quot;,
+    &quot;msg&quot;: &quot;&quot;,
+    &quot;rcode&quot;: &quot;0&quot;,
+    &quot;data&quot;: {
+        &quot;day&quot;: 1,
+        &quot;source&quot;: &quot;Intl&quot;,
+        &quot;dps&quot;: {
+            &quot;10&quot;: 2443.418,
+            &quot;25&quot;: 2810.515,
+            &quot;50&quot;: 3246.3,
+            &quot;75&quot;: 3638.97,
+            &quot;95&quot;: 4035.47,
+            &quot;99&quot;: 4233.47,
+            &quot;100&quot;: 4737.87
+        }
+    }
+}
+</code></pre>
+<p><code>data</code>中的参数说明如下：</p>
+<table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>格式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>day</td>
+<td>int</td>
+<td>第几天的数据</td>
+</tr>
+<tr>
+<td>source</td>
+<td>str</td>
+<td>数据来源（“CN”,"Intl"）</td>
+</tr>
+<tr>
+<td>dps</td>
+<td>dict</td>
+<td>对应水平的dps值</td>
+</tr>
+</tbody>
+</table>
+<h2 id="物品搜索">物品搜索<a class="headerlink" href="#物品搜索" title="Permanent link">&para;</a></h2>
+<h3 id="请求参数_2">请求参数<a class="headerlink" href="#请求参数_2" title="Permanent link">&para;</a></h3>
+<p>请求的JSON格式如下：</p>
+<pre><code class="language-json">{
+  &quot;request&quot;: &quot;search&quot;,
+  &quot;data&quot;: {
+    &quot;name&quot;: &quot;&quot;
+  }
+}
+</code></pre>
+<p>参数列表为：</p>
+<table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>格式</th>
+<th>是否必须</th>
+<th>默认值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>name</td>
+<td>str</td>
+<td>是</td>
+<td></td>
+<td>搜索的内容</td>
+</tr>
+</tbody>
+</table>
+<h3 id="返回格式_2">返回格式<a class="headerlink" href="#返回格式_2" title="Permanent link">&para;</a></h3>
+<p>错误返回值如下：</p>
+<table>
+<thead>
+<tr>
+<th>response</th>
+<th>rcode</th>
+<th>msg</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>请求成功返回值如下：</p>
+<pre><code class="language-json">{
+    &quot;response&quot;: &quot;success&quot;,
+    &quot;msg&quot;: &quot;&quot;,
+    &quot;rcode&quot;: &quot;0&quot;,
+    &quot;data&quot;: {
+        &quot;url&quot;: &quot;&quot;,
+        &quot;title&quot;: &quot;&quot;,
+        &quot;content&quot;: &quot;&quot;,
+        &quot;image&quot;: &quot;&quot;
+    }
+}
+</code></pre>
+<p><code>data</code>中的参数说明如下：</p>
+<table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>格式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>url</td>
+<td>str</td>
+<td>对应WIKI网页URL</td>
+</tr>
+<tr>
+<td>title</td>
+<td>str</td>
+<td>查询结果标题</td>
+</tr>
+<tr>
+<td>content</td>
+<td>str</td>
+<td>查询结果内容</td>
+</tr>
+<tr>
+<td>image</td>
+<td>str</td>
+<td>查询结果图片URL</td>
+</tr>
+</tbody>
+</table>
+<h2 id="英雄榜">英雄榜<a class="headerlink" href="#英雄榜" title="Permanent link">&para;</a></h2>
+<h3 id="请求参数_3">请求参数<a class="headerlink" href="#请求参数_3" title="Permanent link">&para;</a></h3>
+<p>请求的JSON格式如下：</p>
+<pre><code class="language-json">{
+  &quot;request&quot;: &quot;raid&quot;,
+  &quot;data&quot;: {
+    &quot;name&quot;: &quot;&quot;,
+    &quot;server&quot;:&quot;&quot;
+  }
+}
+</code></pre>
+<p>参数列表为：</p>
+<table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>格式</th>
+<th>是否必须</th>
+<th>默认值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>name</td>
+<td>str</td>
+<td>是</td>
+<td></td>
+<td>玩家昵称</td>
+</tr>
+<tr>
+<td>server</td>
+<td>str</td>
+<td>是</td>
+<td></td>
+<td>所在服务器</td>
+</tr>
+</tbody>
+</table>
+<h3 id="返回格式_3">返回格式<a class="headerlink" href="#返回格式_3" title="Permanent link">&para;</a></h3>
+<p>错误返回值如下：</p>
+<table>
+<thead>
+<tr>
+<th>response</th>
+<th>rcode</th>
+<th>msg</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>error</td>
+<td>1031</td>
+<td>Server {} not found</td>
+<td>未找到对应服务器</td>
+</tr>
+</tbody>
+</table>
+<p>请求成功返回值如下：</p>
+<pre><code class="language-json">{
+    &quot;response&quot;: &quot;success&quot;,
+    &quot;msg&quot;: &quot;&quot;,
+    &quot;rcode&quot;: &quot;0&quot;,
+    &quot;data&quot;: {
+        &quot;name&quot;: &quot;&quot;,
+        &quot;server&quot;: &quot;&quot;,
+        &quot;raid&quot;: {
+            &quot;sigma&quot;: {
+                &quot;Code&quot;: 0,
+                &quot;Message&quot;: &quot;成功&quot;,
+                &quot;Attach&quot;: {
+                    &quot;Level1&quot;: &quot;20180519&quot;,
+                    &quot;Level2&quot;: &quot;20180519&quot;,
+                    &quot;Level3&quot;: &quot;20180522&quot;,
+                    &quot;Level4&quot;: &quot;20180611&quot;,
+                    &quot;Fpercent&quot;: &quot;&quot;
+                },
+                &quot;Success&quot;: true
+            },
+            &quot;delta&quot;: {
+                &quot;Code&quot;: 0,
+                &quot;Message&quot;: &quot;成功&quot;,
+                &quot;Attach&quot;: {
+                    &quot;Level1&quot;: &quot;20171231&quot;,
+                    &quot;Level2&quot;: &quot;20180107&quot;,
+                    &quot;Level3&quot;: &quot;20180212&quot;,
+                    &quot;Level4&quot;: &quot; &quot;,
+                    &quot;Fpercent&quot;: &quot;&quot;
+                },
+                &quot;Success&quot;: true
+            }
+        }
+    }
+}
+</code></pre>
+<p><code>data</code>中的参数说明如下：</p>
+<table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>格式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>name</td>
+<td>str</td>
+<td>玩家昵称</td>
+</tr>
+<tr>
+<td>server</td>
+<td>str</td>
+<td>所在服务器</td>
+</tr>
+<tr>
+<td>raid</td>
+<td>dict</td>
+<td>raid数据</td>
+</tr>
+</tbody>
+</table>
+<p><code>data["raid"]</code>中的参数说明如下：</p>
+<table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>格式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>sigma</td>
+<td>dict</td>
+<td>西格玛零式通关数据</td>
+</tr>
+<tr>
+<td>delta</td>
+<td>dict</td>
+<td>德尔塔零式通关数据</td>
+</tr>
+</tbody>
+</table>
+<h2 id="机器人列表">机器人列表<a class="headerlink" href="#机器人列表" title="Permanent link">&para;</a></h2>
+<h3 id="请求参数_4">请求参数<a class="headerlink" href="#请求参数_4" title="Permanent link">&para;</a></h3>
+<p>请求的JSON格式如下：</p>
+<pre><code class="language-json">{
+  &quot;request&quot;: &quot;botlist&quot;,
+  &quot;data&quot;: {
+  }
+}
+</code></pre>
+<h3 id="返回格式_4">返回格式<a class="headerlink" href="#返回格式_4" title="Permanent link">&para;</a></h3>
+<p>错误返回值如下：</p>
+<table>
+<thead>
+<tr>
+<th>response</th>
+<th>rcode</th>
+<th>msg</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>请求成功返回值如下：</p>
+<pre><code class="language-json">{
+    &quot;response&quot;: &quot;success&quot;,
+    &quot;msg&quot;: &quot;&quot;,
+    &quot;rcode&quot;: &quot;0&quot;,
+    &quot;data&quot;: [
+        {
+            &quot;name&quot;: &quot;獭獭&quot;,
+            &quot;user_id&quot;: &quot;123****321&quot;,
+            &quot;owner_id&quot;: &quot;123****234&quot;,
+            &quot;group_num&quot;: 100,
+            &quot;friend_num&quot;: 100,
+            &quot;coolq_edition&quot;: &quot;Mirai&quot;,
+            &quot;online&quot;: true,
+            &quot;public&quot;: false,
+            &quot;autoinvite&quot;: false,
+            &quot;autofriend&quot;: false
+        },
+        ...
+    ]
+}
+
+</code></pre>
+<p><code>data</code>中的参数说明如下：</p>
+<table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>格式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>name</td>
+<td>str</td>
+<td>机器人昵称</td>
+</tr>
+<tr>
+<td>user_id</td>
+<td>str</td>
+<td>机器人账号</td>
+</tr>
+<tr>
+<td>owner_id</td>
+<td>str</td>
+<td>领养者账号</td>
+</tr>
+<tr>
+<td>group_num</td>
+<td>int</td>
+<td>群数量</td>
+</tr>
+<tr>
+<td>friend_num</td>
+<td>int</td>
+<td>好友数量</td>
+</tr>
+<tr>
+<td>coolq_edition</td>
+<td>str</td>
+<td>客户端版本</td>
+</tr>
+<tr>
+<td>online</td>
+<td>bool</td>
+<td>是否在线</td>
+</tr>
+<tr>
+<td>public</td>
+<td>bool</td>
+<td>是否公开</td>
+</tr>
+<tr>
+<td>autoinvite</td>
+<td>bool</td>
+<td>是否自动同意邀请</td>
+</tr>
+<tr>
+<td>autofriend</td>
+<td>bool</td>
+<td>是否自动同意好友请求</td>
+</tr>
+</tbody>
+</table></div>
+            </div>
+        </div>
+
+        <footer class="col-md-12">
+            <hr>
+            <p>用<a href="https://properdocs.org/">ProperDocs</a>建立的文档。</p>
+        </footer>
+        <script src="../js/bootstrap.bundle.min.js"></script>
+        <script>
+            var base_url = "..",
+                shortcuts = {"help": 191, "next": 78, "previous": 80, "search": 83};
+        </script>
+        <script src="../js/base.js"></script>
+        <script src="../search/main.js"></script>
+
+        <div class="modal" id="properdocs_search_modal" tabindex="-1" role="dialog" aria-labelledby="searchModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="searchModalLabel">搜索</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <p>从这里您可以搜索这些文档。在下面输入您需要搜索的内容。</p>
+                <form>
+                    <div class="form-group">
+                        <input type="search" class="form-control" placeholder="搜索..." id="properdocs-search-query" title="在此输入搜索内容">
+                    </div>
+                </form>
+                <div id="properdocs-search-results" data-no-results-text="没有搜索到结果"></div>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div><div class="modal" id="properdocs_keyboard_modal" tabindex="-1" role="dialog" aria-labelledby="keyboardModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="keyboardModalLabel">键盘热键</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th style="width: 20%;">键</th>
+                    <th>动作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="help shortcut"><kbd>?</kbd></td>
+                    <td>打开这个帮助</td>
+                  </tr>
+                  <tr>
+                    <td class="next shortcut"><kbd>n</kbd></td>
+                    <td>下一页面</td>
+                  </tr>
+                  <tr>
+                    <td class="prev shortcut"><kbd>p</kbd></td>
+                    <td>上一页面</td>
+                  </tr>
+                  <tr>
+                    <td class="search shortcut"><kbd>s</kbd></td>
+                    <td>搜索</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div>
+
+    </body>
+</html>

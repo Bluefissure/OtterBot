@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh" data-bs-theme="light">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        
+        
+        <link rel="canonical" href="https://bluefissure.github.io/OtterBot/group-commands/">
+        <link rel="shortcut icon" href="../img/favicon.ico">
+        <title>群聊命令 - OtterBot</title>
+        <link href="../css/bootstrap.min.css" rel="stylesheet">
+        <link href="../css/fontawesome.min.css" rel="stylesheet">
+        <link href="../css/brands.min.css" rel="stylesheet">
+        <link href="../css/solid.min.css" rel="stylesheet">
+        <link href="../css/v4-font-face.min.css" rel="stylesheet">
+        <link href="../css/base.css" rel="stylesheet">
+        <link id="hljs-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" >
+        <link id="hljs-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github-dark.min.css" disabled>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script>hljs.highlightAll();</script> 
+    </head>
+
+    <body>
+        <div class="navbar fixed-top navbar-expand-lg navbar-dark bg-primary">
+            <div class="container">
+                <a class="navbar-brand" href="..">OtterBot</a>
+                <!-- Expander button -->
+                <button type="button" class="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#navbar-collapse" aria-controls="navbar-collapse" aria-expanded="false" aria-label="Toggle navigation">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+
+                <!-- Expanded navigation -->
+                <div id="navbar-collapse" class="navbar-collapse collapse">
+                        <!-- Main navigation -->
+                        <ul class="nav navbar-nav">
+                            <li class="nav-item">
+                                <a href=".." class="nav-link">首页</a>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle active" aria-current="page" role="button" data-bs-toggle="dropdown"  aria-expanded="false">使用</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="../use/" class="dropdown-item">使用文档</a>
+</li>
+                                    
+<li>
+    <a href="../commands/" class="dropdown-item">基本命令</a>
+</li>
+                                    
+<li>
+    <a href="./" class="dropdown-item active" aria-current="page">群聊命令</a>
+</li>
+                                    
+<li>
+    <a href="../act/" class="dropdown-item">ACT 联动</a>
+</li>
+                                    
+<li>
+    <a href="../hunt-clock/" class="dropdown-item">狩猎时钟</a>
+</li>
+                                    
+<li>
+    <a href="../novelai/" class="dropdown-item">NovelAI</a>
+</li>
+                                    
+<li>
+    <a href="../ifttt/" class="dropdown-item">IFTTT</a>
+</li>
+                                    
+<li>
+    <a href="../webhook/" class="dropdown-item">Webhook</a>
+</li>
+                                </ul>
+                            </li>
+                            <li class="nav-item">
+                                <a href="../hunt-relay/" class="nav-link">狩猎转发</a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="../official-qq/" class="nav-link">官方 QQ 群</a>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle" role="button" data-bs-toggle="dropdown"  aria-expanded="false">领养</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="../adopt/" class="dropdown-item">领养文档</a>
+</li>
+                                    
+<li>
+    <a href="../mirai/" class="dropdown-item">Mirai</a>
+</li>
+                                    
+<li>
+    <a href="../oicq/" class="dropdown-item">OICQ</a>
+</li>
+                                    
+<li>
+    <a href="../go-cqhttp/" class="dropdown-item">Go-cqhttp</a>
+</li>
+                                    
+<li>
+    <a href="../xianqu/" class="dropdown-item">先驱</a>
+</li>
+                                    
+<li>
+    <a href="../official-hook/" class="dropdown-item">官方 Hook（历史）</a>
+</li>
+                                </ul>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle" role="button" data-bs-toggle="dropdown"  aria-expanded="false">开发</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="../develop/" class="dropdown-item">开发文档</a>
+</li>
+                                    
+<li>
+    <a href="../setup/" class="dropdown-item">环境配置</a>
+</li>
+                                    
+<li>
+    <a href="../setup-windows/" class="dropdown-item">Windows（历史）</a>
+</li>
+                                    
+<li>
+    <a href="../deploy/" class="dropdown-item">测试部署</a>
+</li>
+                                    
+<li>
+    <a href="../logic/" class="dropdown-item">功能逻辑</a>
+</li>
+                                    
+<li>
+    <a href="../webapi/" class="dropdown-item">WebAPI</a>
+</li>
+                                    
+<li>
+    <a href="../docker/" class="dropdown-item">Docker</a>
+</li>
+                                </ul>
+                            </li>
+                        </ul>
+
+                    <ul class="nav navbar-nav ms-md-auto">
+                        <li class="nav-item">
+                            <a href="#" class="nav-link" data-bs-toggle="modal" data-bs-target="#properdocs_search_modal">
+                                <i class="fa fa-search"></i> 搜索
+                            </a>
+                        </li>
+                            <li class="nav-item">
+                                <a rel="prev" href="../commands/" class="nav-link">
+                                    <i class="fa fa-arrow-left"></i> 上一章
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a rel="next" href="../act/" class="nav-link">
+                                    下一章 <i class="fa fa-arrow-right"></i>
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="https://github.com/Bluefissure/OtterBot/edit/master/docs/group-commands.md" class="nav-link">在Bluefissure/OtterBot上编辑
+                                    </a>
+                            </li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="container">
+            <div class="row">
+                    <div class="col-md-3"><div class="navbar-expand-md bs-sidebar hidden-print affix" role="complementary">
+    <div class="navbar-header">
+        <button type="button" class="navbar-toggler collapsed" data-bs-toggle="collapse" data-bs-target="#toc-collapse" title="目录">
+            <span class="fa fa-angle-down"></span>
+        </button>
+    </div>
+
+    
+    <div id="toc-collapse" class="navbar-collapse collapse card bg-body-tertiary">
+        <ul class="nav flex-column">
+            
+        </ul>
+    </div>
+</div></div>
+                    <div class="col-md-9" role="main">
+
+<h3 id="群聊命令">群聊命令<a class="headerlink" href="#群聊命令" title="Permanent link">&para;</a></h3>
+<ul>
+<li>群控命令即只在群聊中才会进行回复的命令。</li>
+<li>由于"/"符号可能在电脑端触发表情快捷键，因此对"\"符号同样做了解析，效果相同。</li>
+<li>群功能需要将群注册后才能使用。</li>
+<li>由于部分命令需要进行群成员的权限检查，而群成员信息变动后更新可能不及时，需要调用/update_group命令刷新群成员信息。</li>
+</ul>
+<p>主要包括：</p>
+<h4 id="update_group-更新群成员信息">/update_group ：更新群成员信息<a class="headerlink" href="#update_group-更新群成员信息" title="Permanent link">&para;</a></h4>
+<p>无二级命令，无参数。</p>
+<p>更新群成员信息。</p>
+<h4 id="group-群相关功能">/group ：群相关功能<a class="headerlink" href="#group-群相关功能" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>register ：注册群，群功能都需要将群进行注册后才能使用，仅群主可以注册。</li>
+<li>bot QQ号 ：将群机器人添加至群机器人白名单，白名单外的机器人不会对群消息作出回复。</li>
+<li>bot_del QQ号 ：将群机器人从群机器人白名单删除。</li>
+<li>info ：显示群信息</li>
+</ul>
+<h4 id="welcome-欢迎语相关设置">/welcome ：欢迎语相关设置<a class="headerlink" href="#welcome-欢迎语相关设置" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>set 消息：将欢迎语设置为消息，当新成员入群时，会进行欢迎。</li>
+<li>test ：测试欢迎语。</li>
+<li>demo ：测试欢迎语。</li>
+</ul>
+<p>仅群主与管理员能设置欢迎语。</p>
+<h4 id="custom_reply自定义回复">/custom_reply：自定义回复<a class="headerlink" href="#custom_reply自定义回复" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>add /命令 回复：添加"/命令"的自定义命令，必须以"/"开头，命令回复为对应回复。</li>
+<li>del /命令 ：删除"/命令"的自定义命令。</li>
+<li>list ：列出群内所有的自定义回复。</li>
+</ul>
+<p>如果对同一命令添加了多个回复，则会随机的返回一个。</p>
+<p>仅群主与管理员能添加删除自定义命令。</p>
+<p>PS：自定义命令可以添加图片回复，但是存储在腾讯服务器上的图片连接会过期，因此一段时间后的图片回复就失效了，建议上传到图床上通过<a href="https://d.cqp.me/Pro/CQ%E7%A0%81">CQ码</a>的格式添加回复。</p>
+<h4 id="repeat_ban复读姬口球系统">/repeat_ban：复读姬口球系统<a class="headerlink" href="#repeat_ban复读姬口球系统" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>set 次数：一分钟内群内同样的话超过"次数"次则会被禁言。</li>
+<li>disable ：停用此系统。</li>
+</ul>
+<p>需要机器人至少有管理员权限。</p>
+<p>仅群主与管理员能对此系统进行设置。</p>
+<h4 id="repeat复读姬系统">/repeat：复读姬系统<a class="headerlink" href="#repeat复读姬系统" title="Permanent link">&para;</a></h4>
+<p>无二级命令，参数为 次数 概率。</p>
+<p>一分钟内如果同样的话超过"次数"次，则会以"概率"%的概率复读一次。</p>
+<p>群主与管理员无法对此系统进行设置。</p>
+<h4 id="left_reply-聊天限额">/left_reply ：聊天限额<a class="headerlink" href="#left_reply-聊天限额" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>set 次数：将聊天限额设置为"次数"次。</li>
+<li>空 ：查询本群的聊天限额。</li>
+</ul>
+<p>仅群主与管理员能使用set二级命令。</p>
+<h4 id="ban投票禁言">/ban：投票禁言<a class="headerlink" href="#ban投票禁言" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>set 次数：将禁言投票基准设置为"次数"次。</li>
+<li>@某人 时间 ：发起对某人长达多少分钟的禁言。</li>
+<li>@某人 ：对某人的禁言投票。</li>
+</ul>
+<p>一小时内，若投票达到禁言投票基准则会被禁言对应时间。</p>
+<p>几点注意事项：</p>
+<ul>
+<li>为避免欺负人，最长时间为2分钟。</li>
+<li>可以禁言自己。</li>
+<li>艾特某人同样可以替换成输入其QQ号。</li>
+</ul>
+<h4 id="revenge-禁言复仇系统">/revenge ：禁言复仇系统<a class="headerlink" href="#revenge-禁言复仇系统" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>空：尝试进行禁言复仇。</li>
+<li>confirm ：展开禁言复仇。</li>
+</ul>
+<p>被禁言者可以通过此功能禁言给自己的禁言投票的人，所有投票的人会被禁言对应时长，而发起复仇的人会被禁言其他人的时间的总和。</p>
+<h4 id="vote-投票系统">/vote ：投票系统<a class="headerlink" href="#vote-投票系统" title="Permanent link">&para;</a></h4>
+<p>已弃用</p>
+<h4 id="weibo-微博订阅系统">/weibo ：微博订阅系统<a class="headerlink" href="#weibo-微博订阅系统" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>add 微博名：为群内添加某人的微博订阅</li>
+<li>del 微博名：为群内删除某人的微博订阅</li>
+<li>list：查看群内的订阅</li>
+</ul>
+<p>被订阅人发微博后会推送微博到群内。</p>
+<p>为了避免侵犯隐私，目前只支持少数官方微博的订阅的订阅。</p>
+<p>仅群主与管理员能使用add与del的二级命令。</p>
+<h4 id="live-直播订阅系统">/live ：直播订阅系统<a class="headerlink" href="#live-直播订阅系统" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>add 平台 房间号：为群内添加某平台的直播开播订阅</li>
+<li>del 平台 房间号：为群内删除某平台的直播开播订阅</li>
+<li>list：查看群内的订阅</li>
+</ul>
+<p>被订阅人开始啵后会推送房间地址到群内。</p>
+<p>仅群主与管理员能使用add与del的二级命令。</p>
+<h4 id="command-群功能停用启用">/command ：群功能停用/启用<a class="headerlink" href="#command-群功能停用启用" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>disable 命令：群内停用某命令</li>
+<li>enable 命令：群内启用某命令</li>
+<li>list：查看群内的命令启用情况</li>
+</ul>
+<p>某些不需要命令的功能关闭方法如下</p>
+<ul>
+<li>聊天功能：关闭/chat功能即可</li>
+<li>复读（禁言）功能：使用相关命令设置阈值为-1</li>
+<li>微博监控功能：清空群内订阅微博用户</li>
+</ul>
+<h4 id="sonar声纳中继系统管理仅群主可用">/sonar：声纳中继系统管理（仅群主可用）<a class="headerlink" href="#sonar声纳中继系统管理仅群主可用" title="Permanent link">&para;</a></h4>
+<p>二级命令及参数有：</p>
+<ul>
+<li>server <name>：将名为“name”的服务器添加到本群推送的服务器。如果使用“国”、“鸟”、“猪”、“猫”、“狗”等简称则会添加对应区服。</li>
+<li>server_del <name>：将名为“name”的服务器从本群推送的服务器中删除。</li>
+<li>rank &lt;50S/60S/70S/80S/90S&gt;：添加本群推送的狩猎怪类别。</li>
+<li>rank_del &lt;50S/60S/70S/80S/90S&gt;：删除本群推送的狩猎怪类别。</li>
+</ul>
+<p>请首先使用 <code>/group bot &lt;bot_id&gt;</code> 给群内设置推送机器人，如未设置则无法推送。</p>
+<p>请注意，由于主动推送功能的特殊性。除了本群的设置外，机器人领养者同样需要进行<strong>机器人</strong>的 <a href="../commands/#bot-sonar机器人声纳中继系统管理命令仅领养者可用">Sonar中继设置</a>。如果使用对应命令后没有成功的添加对应的服务器、狩猎怪类别，则说明该机器人的作者并不希望自己的机器人参与推送对应消息，可以尝试更换机器人，或自行领养。</p>
+<p>如果发现虚假数据，请 <a href="https://docs.qq.com/form/page/DUW1wWHNjSWRRTkZR">提交表格</a> 或 <a href="https://jq.qq.com/?_wv=1027&amp;k=ZfmfAHPm">入群反馈</a>。</p></div>
+            </div>
+        </div>
+
+        <footer class="col-md-12">
+            <hr>
+            <p>用<a href="https://properdocs.org/">ProperDocs</a>建立的文档。</p>
+        </footer>
+        <script src="../js/bootstrap.bundle.min.js"></script>
+        <script>
+            var base_url = "..",
+                shortcuts = {"help": 191, "next": 78, "previous": 80, "search": 83};
+        </script>
+        <script src="../js/base.js"></script>
+        <script src="../search/main.js"></script>
+
+        <div class="modal" id="properdocs_search_modal" tabindex="-1" role="dialog" aria-labelledby="searchModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="searchModalLabel">搜索</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <p>从这里您可以搜索这些文档。在下面输入您需要搜索的内容。</p>
+                <form>
+                    <div class="form-group">
+                        <input type="search" class="form-control" placeholder="搜索..." id="properdocs-search-query" title="在此输入搜索内容">
+                    </div>
+                </form>
+                <div id="properdocs-search-results" data-no-results-text="没有搜索到结果"></div>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div><div class="modal" id="properdocs_keyboard_modal" tabindex="-1" role="dialog" aria-labelledby="keyboardModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="keyboardModalLabel">键盘热键</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th style="width: 20%;">键</th>
+                    <th>动作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="help shortcut"><kbd>?</kbd></td>
+                    <td>打开这个帮助</td>
+                  </tr>
+                  <tr>
+                    <td class="next shortcut"><kbd>n</kbd></td>
+                    <td>下一页面</td>
+                  </tr>
+                  <tr>
+                    <td class="prev shortcut"><kbd>p</kbd></td>
+                    <td>上一页面</td>
+                  </tr>
+                  <tr>
+                    <td class="search shortcut"><kbd>s</kbd></td>
+                    <td>搜索</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div>
+
+    </body>
+</html>

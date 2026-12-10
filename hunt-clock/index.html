@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh" data-bs-theme="light">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        
+        
+        <link rel="canonical" href="https://bluefissure.github.io/OtterBot/hunt-clock/">
+        <link rel="shortcut icon" href="../img/favicon.ico">
+        <title>狩猎时钟 - OtterBot</title>
+        <link href="../css/bootstrap.min.css" rel="stylesheet">
+        <link href="../css/fontawesome.min.css" rel="stylesheet">
+        <link href="../css/brands.min.css" rel="stylesheet">
+        <link href="../css/solid.min.css" rel="stylesheet">
+        <link href="../css/v4-font-face.min.css" rel="stylesheet">
+        <link href="../css/base.css" rel="stylesheet">
+        <link id="hljs-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" >
+        <link id="hljs-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github-dark.min.css" disabled>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script>hljs.highlightAll();</script> 
+    </head>
+
+    <body>
+        <div class="navbar fixed-top navbar-expand-lg navbar-dark bg-primary">
+            <div class="container">
+                <a class="navbar-brand" href="..">OtterBot</a>
+                <!-- Expander button -->
+                <button type="button" class="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#navbar-collapse" aria-controls="navbar-collapse" aria-expanded="false" aria-label="Toggle navigation">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+
+                <!-- Expanded navigation -->
+                <div id="navbar-collapse" class="navbar-collapse collapse">
+                        <!-- Main navigation -->
+                        <ul class="nav navbar-nav">
+                            <li class="nav-item">
+                                <a href=".." class="nav-link">首页</a>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle active" aria-current="page" role="button" data-bs-toggle="dropdown"  aria-expanded="false">使用</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="../use/" class="dropdown-item">使用文档</a>
+</li>
+                                    
+<li>
+    <a href="../commands/" class="dropdown-item">基本命令</a>
+</li>
+                                    
+<li>
+    <a href="../group-commands/" class="dropdown-item">群聊命令</a>
+</li>
+                                    
+<li>
+    <a href="../act/" class="dropdown-item">ACT 联动</a>
+</li>
+                                    
+<li>
+    <a href="./" class="dropdown-item active" aria-current="page">狩猎时钟</a>
+</li>
+                                    
+<li>
+    <a href="../novelai/" class="dropdown-item">NovelAI</a>
+</li>
+                                    
+<li>
+    <a href="../ifttt/" class="dropdown-item">IFTTT</a>
+</li>
+                                    
+<li>
+    <a href="../webhook/" class="dropdown-item">Webhook</a>
+</li>
+                                </ul>
+                            </li>
+                            <li class="nav-item">
+                                <a href="../hunt-relay/" class="nav-link">狩猎转发</a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="../official-qq/" class="nav-link">官方 QQ 群</a>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle" role="button" data-bs-toggle="dropdown"  aria-expanded="false">领养</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="../adopt/" class="dropdown-item">领养文档</a>
+</li>
+                                    
+<li>
+    <a href="../mirai/" class="dropdown-item">Mirai</a>
+</li>
+                                    
+<li>
+    <a href="../oicq/" class="dropdown-item">OICQ</a>
+</li>
+                                    
+<li>
+    <a href="../go-cqhttp/" class="dropdown-item">Go-cqhttp</a>
+</li>
+                                    
+<li>
+    <a href="../xianqu/" class="dropdown-item">先驱</a>
+</li>
+                                    
+<li>
+    <a href="../official-hook/" class="dropdown-item">官方 Hook（历史）</a>
+</li>
+                                </ul>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle" role="button" data-bs-toggle="dropdown"  aria-expanded="false">开发</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="../develop/" class="dropdown-item">开发文档</a>
+</li>
+                                    
+<li>
+    <a href="../setup/" class="dropdown-item">环境配置</a>
+</li>
+                                    
+<li>
+    <a href="../setup-windows/" class="dropdown-item">Windows（历史）</a>
+</li>
+                                    
+<li>
+    <a href="../deploy/" class="dropdown-item">测试部署</a>
+</li>
+                                    
+<li>
+    <a href="../logic/" class="dropdown-item">功能逻辑</a>
+</li>
+                                    
+<li>
+    <a href="../webapi/" class="dropdown-item">WebAPI</a>
+</li>
+                                    
+<li>
+    <a href="../docker/" class="dropdown-item">Docker</a>
+</li>
+                                </ul>
+                            </li>
+                        </ul>
+
+                    <ul class="nav navbar-nav ms-md-auto">
+                        <li class="nav-item">
+                            <a href="#" class="nav-link" data-bs-toggle="modal" data-bs-target="#properdocs_search_modal">
+                                <i class="fa fa-search"></i> 搜索
+                            </a>
+                        </li>
+                            <li class="nav-item">
+                                <a rel="prev" href="../act/" class="nav-link">
+                                    <i class="fa fa-arrow-left"></i> 上一章
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a rel="next" href="../novelai/" class="nav-link">
+                                    下一章 <i class="fa fa-arrow-right"></i>
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="https://github.com/Bluefissure/OtterBot/edit/master/docs/hunt-clock.md" class="nav-link">在Bluefissure/OtterBot上编辑
+                                    </a>
+                            </li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="container">
+            <div class="row">
+                    <div class="col-md-3"><div class="navbar-expand-md bs-sidebar hidden-print affix" role="complementary">
+    <div class="navbar-header">
+        <button type="button" class="navbar-toggler collapsed" data-bs-toggle="collapse" data-bs-target="#toc-collapse" title="目录">
+            <span class="fa fa-angle-down"></span>
+        </button>
+    </div>
+
+    
+    <div id="toc-collapse" class="navbar-collapse collapse card bg-body-tertiary">
+        <ul class="nav flex-column">
+            
+            <li class="nav-item" data-bs-level="2"><a href="#起源" class="nav-link">起源</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            
+            <li class="nav-item" data-bs-level="2"><a href="#简述" class="nav-link">简述</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            
+            <li class="nav-item" data-bs-level="2"><a href="#命令" class="nav-link">命令</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            
+            <li class="nav-item" data-bs-level="2"><a href="#网页" class="nav-link">网页</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            
+            <li class="nav-item" data-bs-level="2"><a href="#触发器" class="nav-link">触发器</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            
+            <li class="nav-item" data-bs-level="2"><a href="#后记" class="nav-link">后记</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+        </ul>
+    </div>
+</div></div>
+                    <div class="col-md-9" role="main">
+
+<p>modified by: Bluefissure</p>
+<ul>
+<li><a href="#起源">起源</a></li>
+<li><a href="#简述">简述</a></li>
+<li><a href="#命令">命令</a></li>
+<li><a href="#网页">网页</a></li>
+<li><a href="#触发器">触发器</a></li>
+<li><a href="#后记">后记</a></li>
+</ul>
+<h2 id="起源">起源<a class="headerlink" href="#起源" title="Permanent link">&para;</a></h2>
+<p>最近回坑了FFXIV，然后发现小牛的狩猎平台居然崩了！让我这个喜欢挖苍白的摸鱼小能手非常苦恼。加上最近开放了跨服，以至于萌发了这个想法。先看了一下素素站，公告上是说国服5.0后再重新开放新的狩猎平台，所以打算先以该项目暂时顶替（用我的粪代码）</p>
+<h2 id="简述">简述<a class="headerlink" href="#简述" title="Permanent link">&para;</a></h2>
+<p>目前，獭獭の狩猎时钟，支持对怪物的击杀时间/触发时间单独查询，并支持天气/月相的辅助运算，并且能够快速查询特定服务器上可触发的狩猎怪（目前只支持s怪查询）</p>
+<p>游戏服务器维护完后只需要一个命令，就可以把触发时长修改为维护后的触发时长（由群内大佬参考wiki后总结提供）</p>
+<p>目前此功能需要通过"/hunt register 服务器"将QQ群注册为狩猎群组，非狩猎群组无法使用</p>
+<p>~~除跨服群外，建议申请狩猎群组须为该服的触发组のQQ群组，避免承包瓜田。~~</p>
+<p>单独查询时附带的触发条件从狩猎平台上获取（如不便小牛大佬可联系我们修改or删除</p>
+<p>獭爹说已经可以用 <a href="#触发器">ACT触发器</a> 来标记击杀了</p>
+<p>目前獭獭の狩猎时钟算法并不完善，但獭獭还在努力的进步当中（doge）</p>
+<p>暂时服务器和怪物名称的输入只支持全称，但以后会支持昵称的（doge）</p>
+<h2 id="命令">命令<a class="headerlink" href="#命令" title="Permanent link">&para;</a></h2>
+<pre><code>/hunt (help)
+列出功能の帮助
+/hunt register [服务器]
+将本群注册为狩猎群组
+/huntc &lt;怪物名称&gt; [服务器] 或 /hunt check &lt;怪物名称&gt; [服务器]
+单独查询怪物的击杀时间、开始触发时间、高几率触发时间、触发条件、[下次可触发时间]
+/huntl [服务器] 或 /hunt list cd [服务器]
+列出可以触发的狩猎怪
+/hunt edit &lt;怪物名称&gt; &lt;1970-01-01 00:00:00&gt; [服务器]
+修改怪物的击杀时间
+/hunt kill &lt;怪物名称&gt; [服务器]
+修改怪物的击杀时间为现在
+/hunt maintain
+设置群组绑定的服务器为维护后状态（适合维护时间和其他服不一致的服使用）
+/hunt maintain global
+设置所有服务器为维护后的状态（该命令虽然开发，但为了统一不发生重复的问题，尽量由我来使用）
+/hunt public
+设置群组记录的击杀日志为公开模式，即所有用户均可见
+</code></pre>
+<h2 id="网页">网页<a class="headerlink" href="#网页" title="Permanent link">&para;</a></h2>
+<p>尽管提供了诸如/huntl一类的命令列出狩猎怪的CD情况，过长的命令会导致群内刷屏&amp;机器人屏蔽，比较建议的方式是通过网页进行查看：</p>
+<ol>
+<li>网页地址为：http://xn--v9x.net/hunt</li>
+<li>如果要求登录，则需要登录獭&amp;网站的账户：</li>
+<li>访问 http://xn--v9x.net/register 进行注册</li>
+<li>注册账户时需要的獭獭认证需要通过私聊獭獭"/bot register"获取</li>
+<li>注册完毕后可以通过右上角的用户中心绑定QQ第三方登录</li>
+</ol>
+<p>几点需要说明的：</p>
+<ul>
+<li>如果存在公开数据与所在群内的记录日志相冲突，则会以群内记录的日志为主</li>
+<li>在左侧可以看到所计算的CD来源是那些群，鼠标移动到进度条上也可以看到本条CD的计算的具体来源</li>
+</ul>
+<h2 id="触发器">触发器<a class="headerlink" href="#触发器" title="Permanent link">&para;</a></h2>
+<p>可以使用 <a href="https://github.com/paissaheavyindustries/Triggernometry/wiki">Triggernometry</a> 导入如下触发器，并修改对应的机器人QQ&amp;自己的QQ&amp;群号&amp;Token，即可实现狩猎怪自动上报。</p>
+<pre><code class="language-xml">&lt;?xml version=&quot;1.0&quot;?&gt;
+&lt;TriggernometryExport Version=&quot;1&quot;&gt;
+  &lt;ExportedFolder Id=&quot;b79b0e84-ee56-4cb9-8192-eed2bdf6470c&quot; Name=&quot;S怪击杀上传-20191227&quot; Enabled=&quot;true&quot;&gt;
+    &lt;Folders /&gt;
+    &lt;Triggers&gt;
+      &lt;Trigger Enabled=&quot;true&quot; Name=&quot;【需要设置机器人QQ自己QQ群号和token】击杀狩猎怪【strict_zone区域检测，verbos错误提示】&quot; Id=&quot;ed50080a-470e-4784-a24f-c16531a468ea&quot; RegularExpression=&quot;Death 19:........:(?&amp;lt;monster&amp;gt;护土精灵|咕尔呱洛斯|伽洛克|火愤牛|南迪|牛头黑神|雷德罗巨蛇|乌尔伽鲁|夺心魔|千竿口花希达|虚无探索者|布隆特斯|巴拉乌尔|努纽努维|蚓螈巨虫|萨法特|阿格里帕|凯撒贝希摩斯|极乐鸟|神穆尔鸟|刚德瑞瓦|苍白骑士|卢克洛塔|优昙婆罗花|爬骨怪龙|盐和光|巨大鳐|伽马|兀鲁忽乃朝鲁|伊休妲|顾尼图|阿格拉俄珀|多智兽|得到宽恕的炫学|戾虫|得到宽恕的叛乱|得到宽恕的流言|沉思之物|阿姆斯特朗|俄菲翁尼厄斯|狭缝):&quot;&gt;
+        &lt;Actions&gt;
+          &lt;Action OrderNumber=&quot;1&quot; UseTTSTextExpression=&quot;${monster}击杀&quot; UseTTSRateExpression=&quot;5&quot; TextAuraFontSize=&quot;9&quot; TextAuraFontName=&quot;SimSun&quot; ActionType=&quot;UseTTS&quot;&gt;
+            &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
+            &lt;Conditions /&gt;
+          &lt;/Action&gt;
+          &lt;Action OrderNumber=&quot;2&quot; JsonEndpointExpression=&quot;https://xn--v9x.net/api/?tracker=hunt&amp;amp;bot_qq=机器人QQ号&amp;amp;qq=你的QQ号&amp;amp;group=群号&amp;amp;token=你的token号&amp;amp;at=false&amp;amp;strict_zone=true&amp;amp;verbose=true&quot; JsonPayloadExpression=&quot;{&amp;quot;monster&amp;quot;:&amp;quot;${monster}&amp;quot;, &amp;quot;zone&amp;quot;:&amp;quot;${_zone}${var:zone}&amp;quot;, &amp;quot;time&amp;quot;: &amp;quot;${_timestamp}&amp;quot;, &amp;quot;worldid&amp;quot;: &amp;quot;${_ffxivparty[1].currentworldid}&amp;quot;}&quot; TextAuraFontSize=&quot;9&quot; TextAuraFontName=&quot;SimSun&quot; ActionType=&quot;GenericJson&quot;&gt;
+            &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
+            &lt;Conditions /&gt;
+          &lt;/Action&gt;
+        &lt;/Actions&gt;
+        &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
+      &lt;/Trigger&gt;
+      &lt;Trigger Enabled=&quot;true&quot; Name=&quot;区域/分线&quot; Id=&quot;c7a35798-45d1-4d39-a91b-082b3fed3085&quot; RegularExpression=&quot;ChatLog 00:0039::当前所在副本区为“.*(?&amp;lt;zone&amp;gt;||)”。&quot;&gt;
+        &lt;Actions&gt;
+          &lt;Action OrderNumber=&quot;1&quot; VariableOp=&quot;SetString&quot; VariableName=&quot;zone&quot; VariableExpression=&quot;${zone}&quot; TextAuraFontSize=&quot;9&quot; TextAuraFontName=&quot;SimSun&quot; ActionType=&quot;Variable&quot;&gt;
+            &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
+          &lt;/Action&gt;
+          &lt;Action OrderNumber=&quot;2&quot; UseTTSTextExpression=&quot;分线地图&quot; UseTTSRateExpression=&quot;5&quot; TextAuraFontSize=&quot;9&quot; TextAuraFontName=&quot;SimSun&quot; Enabled=&quot;False&quot; ActionType=&quot;UseTTS&quot;&gt;
+            &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
+          &lt;/Action&gt;
+        &lt;/Actions&gt;
+        &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
+      &lt;/Trigger&gt;
+    &lt;/Triggers&gt;
+  &lt;/ExportedFolder&gt;
+&lt;/TriggernometryExport&gt;
+</code></pre>
+<p>请注意，本触发器的分线通过匹配日志实现，需要通过游戏内的“/instance”命令或手动经历一次分线才能获取所在分线区域。错误的分线会导致自动上报错误的分线，还望谨慎操作，及时在群内复核。</p>
+<p>另外需要注意的是，陆行鸟的死亡会导致错误的击杀被上报，虽然后台已经屏蔽了上报的狩猎怪与所在地图不符的虚假信息，也可能存在部分误报的情况，还望谨慎操作，及时在群内复核。</p>
+<h2 id="后记">后记<a class="headerlink" href="#后记" title="Permanent link">&para;</a></h2>
+<p>目前獭獭の狩猎时钟可选做为群内私有模式或公开模式，请通过"/hunt public"来进行更改：</p>
+<ul>
+<li>私有模式：非QQ群成员无法查看记录的CD</li>
+<li>公开模式：任何人均可通过网页查看记录的CD</li>
+</ul>
+<p>如有发现恶意上传数据/攻击服务器的群组（包括并不限于通过API和命令进行编辑），我们有权取消狩猎群组。</p></div>
+            </div>
+        </div>
+
+        <footer class="col-md-12">
+            <hr>
+            <p>用<a href="https://properdocs.org/">ProperDocs</a>建立的文档。</p>
+        </footer>
+        <script src="../js/bootstrap.bundle.min.js"></script>
+        <script>
+            var base_url = "..",
+                shortcuts = {"help": 191, "next": 78, "previous": 80, "search": 83};
+        </script>
+        <script src="../js/base.js"></script>
+        <script src="../search/main.js"></script>
+
+        <div class="modal" id="properdocs_search_modal" tabindex="-1" role="dialog" aria-labelledby="searchModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="searchModalLabel">搜索</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <p>从这里您可以搜索这些文档。在下面输入您需要搜索的内容。</p>
+                <form>
+                    <div class="form-group">
+                        <input type="search" class="form-control" placeholder="搜索..." id="properdocs-search-query" title="在此输入搜索内容">
+                    </div>
+                </form>
+                <div id="properdocs-search-results" data-no-results-text="没有搜索到结果"></div>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div><div class="modal" id="properdocs_keyboard_modal" tabindex="-1" role="dialog" aria-labelledby="keyboardModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="keyboardModalLabel">键盘热键</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th style="width: 20%;">键</th>
+                    <th>动作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="help shortcut"><kbd>?</kbd></td>
+                    <td>打开这个帮助</td>
+                  </tr>
+                  <tr>
+                    <td class="next shortcut"><kbd>n</kbd></td>
+                    <td>下一页面</td>
+                  </tr>
+                  <tr>
+                    <td class="prev shortcut"><kbd>p</kbd></td>
+                    <td>上一页面</td>
+                  </tr>
+                  <tr>
+                    <td class="search shortcut"><kbd>s</kbd></td>
+                    <td>搜索</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div>
+
+    </body>
+</html>

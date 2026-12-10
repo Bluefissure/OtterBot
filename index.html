@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh" data-bs-theme="light">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta name="description" content="Final Fantasy XIV 的 QQ 机器人">
+        
+        <link rel="canonical" href="https://bluefissure.github.io/OtterBot/">
+        <link rel="shortcut icon" href="img/favicon.ico">
+        <title>OtterBot</title>
+        <link href="css/bootstrap.min.css" rel="stylesheet">
+        <link href="css/fontawesome.min.css" rel="stylesheet">
+        <link href="css/brands.min.css" rel="stylesheet">
+        <link href="css/solid.min.css" rel="stylesheet">
+        <link href="css/v4-font-face.min.css" rel="stylesheet">
+        <link href="css/base.css" rel="stylesheet">
+        <link id="hljs-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" >
+        <link id="hljs-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github-dark.min.css" disabled>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script>hljs.highlightAll();</script> 
+    </head>
+
+    <body class="homepage">
+        <div class="navbar fixed-top navbar-expand-lg navbar-dark bg-primary">
+            <div class="container">
+                <a class="navbar-brand" href=".">OtterBot</a>
+                <!-- Expander button -->
+                <button type="button" class="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#navbar-collapse" aria-controls="navbar-collapse" aria-expanded="false" aria-label="Toggle navigation">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+
+                <!-- Expanded navigation -->
+                <div id="navbar-collapse" class="navbar-collapse collapse">
+                        <!-- Main navigation -->
+                        <ul class="nav navbar-nav">
+                            <li class="nav-item">
+                                <a href="." class="nav-link active" aria-current="page">首页</a>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle" role="button" data-bs-toggle="dropdown"  aria-expanded="false">使用</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="use/" class="dropdown-item">使用文档</a>
+</li>
+                                    
+<li>
+    <a href="commands/" class="dropdown-item">基本命令</a>
+</li>
+                                    
+<li>
+    <a href="group-commands/" class="dropdown-item">群聊命令</a>
+</li>
+                                    
+<li>
+    <a href="act/" class="dropdown-item">ACT 联动</a>
+</li>
+                                    
+<li>
+    <a href="hunt-clock/" class="dropdown-item">狩猎时钟</a>
+</li>
+                                    
+<li>
+    <a href="novelai/" class="dropdown-item">NovelAI</a>
+</li>
+                                    
+<li>
+    <a href="ifttt/" class="dropdown-item">IFTTT</a>
+</li>
+                                    
+<li>
+    <a href="webhook/" class="dropdown-item">Webhook</a>
+</li>
+                                </ul>
+                            </li>
+                            <li class="nav-item">
+                                <a href="hunt-relay/" class="nav-link">狩猎转发</a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="official-qq/" class="nav-link">官方 QQ 群</a>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle" role="button" data-bs-toggle="dropdown"  aria-expanded="false">领养</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="adopt/" class="dropdown-item">领养文档</a>
+</li>
+                                    
+<li>
+    <a href="mirai/" class="dropdown-item">Mirai</a>
+</li>
+                                    
+<li>
+    <a href="oicq/" class="dropdown-item">OICQ</a>
+</li>
+                                    
+<li>
+    <a href="go-cqhttp/" class="dropdown-item">Go-cqhttp</a>
+</li>
+                                    
+<li>
+    <a href="xianqu/" class="dropdown-item">先驱</a>
+</li>
+                                    
+<li>
+    <a href="official-hook/" class="dropdown-item">官方 Hook（历史）</a>
+</li>
+                                </ul>
+                            </li>
+                            <li class="nav-item dropdown">
+                                <a href="#" class="nav-link dropdown-toggle" role="button" data-bs-toggle="dropdown"  aria-expanded="false">开发</a>
+                                <ul class="dropdown-menu">
+                                    
+<li>
+    <a href="develop/" class="dropdown-item">开发文档</a>
+</li>
+                                    
+<li>
+    <a href="setup/" class="dropdown-item">环境配置</a>
+</li>
+                                    
+<li>
+    <a href="setup-windows/" class="dropdown-item">Windows（历史）</a>
+</li>
+                                    
+<li>
+    <a href="deploy/" class="dropdown-item">测试部署</a>
+</li>
+                                    
+<li>
+    <a href="logic/" class="dropdown-item">功能逻辑</a>
+</li>
+                                    
+<li>
+    <a href="webapi/" class="dropdown-item">WebAPI</a>
+</li>
+                                    
+<li>
+    <a href="docker/" class="dropdown-item">Docker</a>
+</li>
+                                </ul>
+                            </li>
+                        </ul>
+
+                    <ul class="nav navbar-nav ms-md-auto">
+                        <li class="nav-item">
+                            <a href="#" class="nav-link" data-bs-toggle="modal" data-bs-target="#properdocs_search_modal">
+                                <i class="fa fa-search"></i> 搜索
+                            </a>
+                        </li>
+                            <li class="nav-item">
+                                <a rel="prev" class="nav-link disabled">
+                                    <i class="fa fa-arrow-left"></i> 上一章
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a rel="next" href="use/" class="nav-link">
+                                    下一章 <i class="fa fa-arrow-right"></i>
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="https://github.com/Bluefissure/OtterBot/edit/master/docs/index.md" class="nav-link">在Bluefissure/OtterBot上编辑
+                                    </a>
+                            </li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="container">
+            <div class="row">
+                    <div class="col-md-3"><div class="navbar-expand-md bs-sidebar hidden-print affix" role="complementary">
+    <div class="navbar-header">
+        <button type="button" class="navbar-toggler collapsed" data-bs-toggle="collapse" data-bs-target="#toc-collapse" title="目录">
+            <span class="fa fa-angle-down"></span>
+        </button>
+    </div>
+
+    
+    <div id="toc-collapse" class="navbar-collapse collapse card bg-body-tertiary">
+        <ul class="nav flex-column">
+            
+            <li class="nav-item" data-bs-level="1"><a href="#otterbot" class="nav-link">OtterBot</a>
+              <ul class="nav flex-column">
+            <li class="nav-item" data-bs-level="2"><a href="#文档" class="nav-link">文档</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+            <li class="nav-item" data-bs-level="2"><a href="#相关项目" class="nav-link">相关项目</a>
+              <ul class="nav flex-column">
+              </ul>
+            </li>
+              </ul>
+            </li>
+        </ul>
+    </div>
+</div></div>
+                    <div class="col-md-9" role="main">
+
+<h1 id="otterbot">OtterBot<a class="headerlink" href="#otterbot" title="Permanent link">&para;</a></h1>
+<p>国服为主的 Final Fantasy XIV QQ 机器人。</p>
+<p>已发布的文档在 <a href="https://bluefissure.github.io/OtterBot/">https://bluefissure.github.io/OtterBot/</a>。源文件在仓库的 <code>docs/</code>，用 ProperDocs 生成。GitHub Wiki 不再是文档来源。</p>
+<pre><code class="language-sh">uv python install 3.14
+uv tool install --python 3.14 hatch==1.18.2
+hatch run docs:build
+hatch run docs:serve
+</code></pre>
+<p><code>hatch run docs:build</code> 把站点写到 <code>site/</code>。这个目录不入库。</p>
+<h2 id="文档">文档<a class="headerlink" href="#文档" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="use/">使用文档</a>：命令、聊天和联动</li>
+<li><a href="hunt-relay/">狩猎转发</a>：Bird 与 Sonar 的共用转发</li>
+<li><a href="official-qq/">官方 QQ 群</a>：官方机器人的主动推送</li>
+<li><a href="adopt/">领养文档</a>：历史 CoolQ / OneBot 客户端</li>
+<li><a href="develop/">开发文档</a>：安装、部署和接口</li>
+</ul>
+<h2 id="相关项目">相关项目<a class="headerlink" href="#相关项目" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="https://github.com/django/django">Django</a></li>
+<li><a href="https://github.com/django/channels">Channels</a></li>
+<li><a href="https://github.com/django/daphne">Daphne</a></li>
+<li><a href="https://github.com/nginx/nginx">nginx</a></li>
+</ul></div>
+            </div>
+        </div>
+
+        <footer class="col-md-12">
+            <hr>
+            <p>用<a href="https://properdocs.org/">ProperDocs</a>建立的文档。</p>
+        </footer>
+        <script src="js/bootstrap.bundle.min.js"></script>
+        <script>
+            var base_url = ".",
+                shortcuts = {"help": 191, "next": 78, "previous": 80, "search": 83};
+        </script>
+        <script src="js/base.js"></script>
+        <script src="search/main.js"></script>
+
+        <div class="modal" id="properdocs_search_modal" tabindex="-1" role="dialog" aria-labelledby="searchModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="searchModalLabel">搜索</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <p>从这里您可以搜索这些文档。在下面输入您需要搜索的内容。</p>
+                <form>
+                    <div class="form-group">
+                        <input type="search" class="form-control" placeholder="搜索..." id="properdocs-search-query" title="在此输入搜索内容">
+                    </div>
+                </form>
+                <div id="properdocs-search-results" data-no-results-text="没有搜索到结果"></div>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div><div class="modal" id="properdocs_keyboard_modal" tabindex="-1" role="dialog" aria-labelledby="keyboardModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title" id="keyboardModalLabel">键盘热键</h4>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th style="width: 20%;">键</th>
+                    <th>动作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="help shortcut"><kbd>?</kbd></td>
+                    <td>打开这个帮助</td>
+                  </tr>
+                  <tr>
+                    <td class="next shortcut"><kbd>n</kbd></td>
+                    <td>下一页面</td>
+                  </tr>
+                  <tr>
+                    <td class="prev shortcut"><kbd>p</kbd></td>
+                    <td>上一页面</td>
+                  </tr>
+                  <tr>
+                    <td class="search shortcut"><kbd>s</kbd></td>
+                    <td>搜索</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="modal-footer">
+            </div>
+        </div>
+    </div>
+</div>
+
+    </body>
+</html>
+
+<!--
+ProperDocs version : ProperDocs 1.6.7
+Build Date UTC : 2026-12-10 07:09:52.226543+00:00
+-->
