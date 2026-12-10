@@ -65,6 +65,7 @@ path = "properdocs.yml"
 python = "3.14"
 installer = "uv"
 locked = true
+dependencies = ["mkdocs-materialx"]
 
 [tool.hatch.envs.default]
 python = "3.14"

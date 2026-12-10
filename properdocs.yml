@@ -9,8 +9,8 @@ markdown_extensions:
       slugify: !!python/name:markdown.extensions.toc.slugify_unicode
       permalink: true
 theme:
-  name: mkdocs
-  locale: zh
+  name: materialx
+  language: zh
 nav:
   - 首页: index.md
   - 使用:
