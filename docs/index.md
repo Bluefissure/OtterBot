@@ -2,7 +2,7 @@
 
 国服为主的 Final Fantasy XIV QQ 机器人。
 
-文档在仓库里，用 ProperDocs 从 Markdown 生成。GitHub Wiki 不再是文档来源。
+已发布的文档在 <https://bluefissure.github.io/OtterBot/>。源文件在仓库的 `docs/`，用 ProperDocs 生成。GitHub Wiki 不再是文档来源。
 
 ```sh
 uv python install 3.14
