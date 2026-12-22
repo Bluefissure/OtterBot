@@ -19,6 +19,15 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class QQNumberRecord(Base):
+    """Optional third-party metadata, never an authentication identity."""
+
+    __tablename__ = "qq_number_records"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    qq_number: Mapped[str] = mapped_column(String(20))
+
+
 class QQIdentity(Base):
     """A verified binding, scoped to its issuer, not an inferred cross-app match."""
 
@@ -43,6 +52,27 @@ class QQIdentity(Base):
         return select(cls).where(
             cls.kind == "union", cls.issuer == issuer, cls.subject == union_openid,
         )
+
+
+def website_user_for_bot_author(
+    *, linked_connect_app_id: str | None, author: dict[str, str]
+):
+    """Use a server-configured QQ Connect app and a verified bot event, never a client claim."""
+    union_openid = author.get("union_openid")
+    query = select(QQIdentity.user_id)
+    if not linked_connect_app_id or not union_openid:
+        return query.where(false())
+
+    # A conflicting verified union binding must not silently transfer the account.
+    existing = QQIdentity.by_union_openid(linked_connect_app_id, union_openid).with_only_columns(
+        QQIdentity.user_id
+    ).correlate(None).scalar_subquery()
+    return query.where(
+        QQIdentity.kind == "connect",
+        QQIdentity.issuer == linked_connect_app_id,
+        QQIdentity.subject == union_openid,
+        func.coalesce(existing, QQIdentity.user_id) == QQIdentity.user_id,
+    )
 
 
 class OfficialGroup(Base):

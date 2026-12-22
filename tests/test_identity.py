@@ -70,6 +70,37 @@ class IdentityPostgresTests(unittest.TestCase):
         owners = select(group.app_id).where(group.union_issuer == "one", group.owner_union_openid == "U_1")
         self.assertEqual(self.db.scalars(owners).all(), ["a"])
 
+    def test_bot_union_matches_only_linked_website_openid(self):
+        create = insert(identity.User).returning(identity.User.id)
+        first, second = self.db.scalar(create), self.db.scalar(create)
+        link = insert(identity.QQIdentity).values(kind="connect", issuer="web", subject="X", user_id=first)
+        self.db.execute(link)
+        self.db.execute(link.values(issuer="other", user_id=second))
+
+        def resolve(app, **author):
+            return self.db.scalar(identity.website_user_for_bot_author(
+                linked_connect_app_id=app, author=author,
+            ))
+
+        self.assertEqual(resolve("web", union_openid="X", member_openid="Z"), first)
+        self.assertEqual(resolve("other", union_openid="X", user_openid="Z"), second)
+        self.assertIsNone(resolve(None, union_openid="X"))
+        self.assertIsNone(resolve("unknown", union_openid="X"))
+        self.assertIsNone(resolve("web", unionid="X", user_openid="X", member_openid="X"))
+        self.db.execute(link.values(kind="union", user_id=second))
+        self.assertIsNone(resolve("web", union_openid="X"))
+
+    def test_optional_number_is_not_an_identity(self):
+        user_id = self.db.scalar(insert(identity.User).returning(identity.User.id))
+        record = identity.QQNumberRecord
+        self.assertIsNone(self.db.scalar(select(record.user_id)))
+        self.db.execute(insert(record).values(user_id=user_id, qq_number="123456"))
+        self.assertIsNone(self.db.scalar(identity.website_user_for_bot_author(
+            linked_connect_app_id="web", author={"union_openid": "123456"},
+        )))
+        self.db.execute(delete(identity.User).where(identity.User.id == user_id))
+        self.assertIsNone(self.db.scalar(select(record.user_id)))
+
     def test_official_push_requires_opt_in_and_protects_subscribed_world(self):
         group = identity.OfficialGroup
         subscription = identity.HuntSubscription

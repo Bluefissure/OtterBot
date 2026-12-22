@@ -56,6 +56,10 @@ hatch run api-test:python -m backend.import_legacy
 群和群主的统一标识使用 `union_issuer` 指明范围。没有统一标识时仍使用应用内 OpenID；
 相同的群统一标识可以对应多个应用的群记录，不自动合并订阅。
 
+仅对已确认关联的网站应用，使用机器人事件的 `author.union_openid` 匹配该应用的
+QQ 互联 `openid`，不是网站 `unionid`。缺少关联配置、标识或已有绑定冲突时不匹配。
+QQ 号码仅预留独立存储，不采集、不导入，不参与登录、身份匹配和授权。
+
 ## 手动运行
 
 不需要编译数据库客户端。`psycopg` 使用二进制轮子。
