@@ -15,16 +15,34 @@ jobs:
     # Python 3.9 builds are available for this image; ubuntu-latest can move.
     runs-on: ubuntu-24.04
 
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: FFXIV_DEV
+          MYSQL_USER: FFXIV_DEV
+          MYSQL_PASSWORD: PASSWORD
+          # Only docker exec inside this disposable service needs root.
+          MYSQL_ROOT_HOST: localhost
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+        ports:
+          - 127.0.0.1:3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
     steps:
     - uses: actions/checkout@v2
     - name: Setup Redis
       uses: zhulik/redis-action@1.1.0
-    - name: Setup MySQL
-      uses: mirromutth/mysql-action@v1.1
-      with:
-        mysql database: FFXIV_DEV
-        mysql user: FFXIV_DEV
-        mysql password: PASSWORD
+    - name: Allow Django to create and drop its test database
+      run: |
+        # Underscores are wildcards in MySQL database grants.
+        docker exec -i "${{ job.services.mysql.id }}" mysql -uroot <<'SQL'
+        GRANT ALL PRIVILEGES ON `test\_FFXIV\_DEV`.* TO 'FFXIV_DEV'@'%';
+        SQL
     - name: Setup RabbitMQ
       uses: nijel/rabbitmq-action@v1.0.0
     - name: Set up Python 3.9
