@@ -99,7 +99,7 @@ dependencies = [
 
 [tool.hatch.envs.api-test]
 template = "api"
-extra-dependencies = ["httpx>=0.28,<1", "ty"]
+extra-dependencies = ["httpx>=0.28,<1", "ty", "PyMySQL>=1.1,<2"]
 
 [tool.hatch.envs.api-test.scripts]
 typecheck = "ty check --python-version 3.14 backend tests"

@@ -2,7 +2,7 @@ name: Python 3.14
 
 on:
   push:
-     branches: [v2, 'build/**', 'infra/**']
+    branches: [v2, 'build/**', 'infra/**', 'migration/**']
   pull_request:
     branches: [v2]
 
@@ -20,6 +20,17 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U otterbot -d otterbot"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      legacy:
+        image: mysql:5.7@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb
+        env:
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+          MYSQL_DATABASE: migration_test
+          MYSQL_USER: migration_test
+          MYSQL_PASSWORD: ci-mysql-password
+        ports: ["3307:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1"
           --health-interval 5s --health-timeout 5s --health-retries 20
       redis:
         image: redis:8.4-bookworm
@@ -51,6 +62,11 @@ jobs:
     - name: Check FastAPI against PostgreSQL 18
       env:
         OTTERBOT_TEST_POSTGRES: "1"
+        OTTERBOT_TEST_MYSQL: "1"
+        MYSQL_PORT: "3307"
+        MYSQL_DATABASE: migration_test
+        MYSQL_USER: migration_test
+        MYSQL_PASSWORD: ci-mysql-password
         POSTGRES_PASSWORD: ci-postgres-password
       run: |
         hatch run api-test:typecheck
