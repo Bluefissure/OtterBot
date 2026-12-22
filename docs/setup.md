@@ -20,6 +20,36 @@ hatch run docs:build
 
 开发栈是 PostgreSQL 18、Redis 和 RabbitMQ 4.2，见 [Docker](docker.md)。这是空库，不导入线上 MySQL。
 
+## 从 MySQL 5.7 迁移到 PostgreSQL 18
+
+只在隔离的备份库和空的目标库演练。源库表须使用 InnoDB，迁移时不要做 DDL。
+使用只读 MySQL 账号，通过环境变量提供 `MYSQL_HOST`、`MYSQL_PORT`、`MYSQL_DATABASE`、
+`MYSQL_USER`、`MYSQL_PASSWORD`。目标库使用 `POSTGRES_HOST`、`POSTGRES_PORT`、
+`POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`。不要将凭据写进命令或提交到仓库。
+
+```sh
+hatch run api:alembic upgrade head
+hatch run api-test:python -m backend.import_legacy
+hatch run api-test:python -m backend.import_legacy --apply
+hatch run api-test:python -m backend.import_legacy
+```
+
+默认只对账。按表输出源行数 `source`、目标行数 `target`、缺失 `missing`、内容不同
+`changed`、目标多出 `extra`。一致时退出码为 0，有差异时为 1。`--apply` 输出写入前的
+差异，并在提交前再次逐行核对。源表没有可靠的更新时间，重复运行会重新流式扫描一致快照，
+但只写入新增和变化的行，不依赖最大 ID。目标多出数据时默认拒绝写入；核实删除或公开范围
+变化后才使用 `--apply --prune`。外键冲突或对账失败会回滚整个目标事务。
+
+源账号只需要 `ffxivbot_server`、`ffxivbot_territory`、`ffxivbot_monster`、
+`ffxivbot_huntlog` 的读取权限。保留旧记录 ID，区分服务器记录 ID 与游戏世界编号。
+历史只接收 `bird`、`sonar`、`manual` 和 `maintain`，不带上传者或群成员信息。
+
+旧账号、权限、封禁、个人设置、群和订阅不导入。切换前单独备份并限制访问，
+由管理员复核封禁和授权策略。工具不会创建这份备份，也不需要读取它。
+新版使用独立用户 UUID；网站 QQ 互联、私聊和群成员身份按各自的签发范围绑定，
+不靠相同字符串推断账号，也不要求 UnionID。官方群须重新登记和订阅，推送默认关闭。
+正在使用的世界不能直接移除；先处理相关订阅，否则 `--prune` 会回滚。
+
 ## 手动运行
 
 不需要编译数据库客户端。`psycopg` 使用二进制轮子。

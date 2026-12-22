@@ -11,7 +11,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
 
 from backend.config import Settings
-from backend.database import make_engine, session_scope
+from backend.database import Base, make_engine, session_scope
 
 
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -37,13 +37,13 @@ class PostgresTests(unittest.TestCase):
         self.engine = make_engine(Settings())
         self.addCleanup(self.engine.dispose)
 
-    def test_upgrade_reaches_head_without_application_tables(self):
+    def test_upgrade_reaches_head_with_mapped_tables(self):
         config = Config(str(ALEMBIC_INI))
         head = ScriptDirectory.from_config(config).get_current_head()
         command.upgrade(config, "head")
         with self.engine.connect() as connection:
             self.assertEqual(MigrationContext.configure(connection).get_current_revision(), head)
-            self.assertEqual(inspect(connection).get_table_names(), ["alembic_version"])
+            self.assertEqual(set(inspect(connection).get_table_names()), {"alembic_version", *Base.metadata.tables})
 
     def test_session_commits_success_and_rolls_back_exception(self):
         records = Table(
