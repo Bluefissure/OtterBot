@@ -1,0 +1,54 @@
+[data-slot=select-trigger] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+[data-slot=select-trigger] > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-slot=select-trigger] > svg { flex: none; opacity: .75; }
+[data-slot=select-trigger][data-state=open] { border-color: var(--accent); }
+[data-slot=select-trigger]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-slot=select-trigger]:disabled { cursor: not-allowed; opacity: .65; }
+[data-slot=select-content] {
+  z-index: 100;
+  min-width: min(var(--radix-select-trigger-width), var(--radix-select-content-available-width));
+  max-width: var(--radix-select-content-available-width);
+  max-height: min(340px, var(--radix-select-content-available-height));
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+  color: #203f4e;
+  box-shadow: 0 12px 36px #0c27352b;
+  padding: 4px;
+}
+[data-theme=dark] [data-slot=select-content] { background: #203246; color: #ecf5fb; }
+[data-slot=select-content] > div:not([data-radix-select-viewport]) { display: grid; place-items: center; color: var(--muted); }
+[data-slot=select-item] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 7px 10px;
+  min-height: 36px;
+  border-radius: 9px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+[data-slot=select-item][data-state=checked] { color: var(--accent); font-weight: 650; }
+[data-slot=select-item][data-highlighted] { outline: none; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+[data-slot=select-item][data-disabled] { opacity: .5; pointer-events: none; }
+@media (pointer: coarse) {
+  [data-slot=select-trigger], [data-slot=select-item] { min-height: 44px; }
+}

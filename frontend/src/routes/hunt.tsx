@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, MapPin, Radio, RefreshCw, Search, Star, Telescope, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, RefreshCw, Search, Star, Telescope, X } from 'lucide-react'
+import { Choice } from '../components/ui/select'
 import './hunt.css'
 
 const sources = { bird: '银山雀', sonar: 'Sonar', manual: '手动上报' }
+const sourceOptions = [
+  { value: '', label: '全部来源' },
+  ...Object.entries(sources).map(([value, label]) => ({ value, label })),
+]
 const areas: Record<number, string> = { 1: '陆行鸟', 6: '莫古力', 7: '猫小胖', 8: '豆豆柴' }
 const stages = ['全部', '触发期', '冷却中'] as const
 const refreshSeconds = 30
@@ -46,13 +51,15 @@ function useSnapshot(world: number) {
   }, [])
   useEffect(() => {
     const controller = new AbortController()
+    let cancelled = false
     let timer: number
+    const deadline = window.setTimeout(() => controller.abort(), 12000)
     async function load() {
       setBusy(true)
       setError('')
       try {
         const response = await fetch(`/api/hunt${world ? `?world_id=${world}` : ''}`, {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]), cache: 'no-store',
+          signal: controller.signal, cache: 'no-store',
         })
         if (controller.signal.aborted) return
         if (!response.ok) {
@@ -66,7 +73,9 @@ function useSnapshot(world: number) {
       } catch {
         if (!controller.signal.aborted) setError('无法连接狩猎时钟，请检查网络后重试。')
       } finally {
-        if (!controller.signal.aborted) {
+        window.clearTimeout(deadline)
+        if (!cancelled) {
+          if (controller.signal.aborted) setError('狩猎时钟请求超时，请稍后重试。')
           const finished = Date.now()
           setBusy(false)
           setTick(finished)
@@ -76,7 +85,12 @@ function useSnapshot(world: number) {
       }
     }
     load()
-    return () => { controller.abort(); window.clearTimeout(timer) }
+    return () => {
+      cancelled = true
+      window.clearTimeout(deadline)
+      window.clearTimeout(timer)
+      controller.abort()
+    }
   }, [world, revision])
   const data = !world || snapshot?.world_id === world ? snapshot : undefined
   return {
@@ -114,7 +128,7 @@ export default function Hunt() {
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.isComposing ||
-          (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) return
+          (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable], [role=combobox], [role=listbox]'))) return
       event.preventDefault()
       search.current?.focus()
     }
@@ -142,13 +156,22 @@ export default function Hunt() {
     key: `${data.world_id}:${target.zone}:${target.name}:${target.instance}`,
     history: (Object.entries(target.reports) as [Source, Report][]).sort((a, b) => b[1].killed - a[1].killed),
   })) ?? [], [data])
-  const versions = new Set<string>()
-  if (version) versions.add(version)
+  const worldOptions = useMemo(() => worlds.map(w => ({
+    value: String(w.id), label: areas[w.area] ? `${areas[w.area]} / ${w.name}` : w.name,
+  })), [worlds])
+  const versionOptions = useMemo(() => {
+    const versions = new Set<string>()
+    if (version) versions.add(version)
+    for (const { target } of targets) if (target.version) versions.add(target.version)
+    return [
+      { value: '', label: '全部版本' },
+      ...[...versions].sort().reverse().map(value => ({ value, label: value })),
+    ]
+  }, [targets, version])
   const term = query.trim().toLowerCase()
   const rows = []
   let active = 0
   for (const { target, key, history } of targets) {
-    if (target.version) versions.add(target.version)
     if ((onlyStars && !stars.has(key)) || (version && target.version !== version) ||
         (term && !`${target.name} ${target.zone}`.toLowerCase().includes(term))) continue
     const latest = source ? history.find(([s]) => s === source) : history[0]
@@ -167,18 +190,10 @@ export default function Hunt() {
 
   return <section className="wrap panel hunt" aria-label="公共狩猎时钟">
     <div className="hunt-controls">
-      <label className="hunt-select hunt-world"><MapPin size={18}/>
-        <select aria-label="服务器" value={world || data?.world_id || ''} onChange={e => chooseWorld(Number(e.target.value))} disabled={!worlds.length}>
-          {!worlds.length && <option value="">{busy ? '读取服务器…' : '服务器不可用'}</option>}
-          {worlds.map(w => <option key={w.id} value={w.id}>{areas[w.area] ? `${areas[w.area]} / ` : ''}{w.name}</option>)}
-        </select><ChevronDown size={16}/>
-      </label>
-      <label className="hunt-select"><Radio size={16}/>
-        <select aria-label="数据来源" value={source} onChange={e => setSource(e.target.value as Source | '')}>
-          <option value="">全部来源</option>
-          {Object.entries(sources).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select><ChevronDown size={16}/>
-      </label>
+      <Choice label="服务器" className="hunt-world" disabled={!worlds.length}
+        value={worlds.length ? String(world || data?.world_id) : ''} onChange={value => chooseWorld(Number(value))}
+        options={worlds.length ? worldOptions : [{ value: '', label: busy ? '读取服务器…' : '服务器不可用' }]} />
+      <Choice label="数据来源" value={source} onChange={value => setSource(value as Source | '')} options={sourceOptions} />
       {data?.maintenance != null && <span className="hunt-maintenance">最近维护 {timestamp(data.maintenance)}</span>}
       <div className="hunt-sync">
         {data && <span className={error ? 'hunt-stale' : ''}>{precise.format(data.now * 1000)} {error ? '旧记录' : '更新'}</span>}
@@ -204,9 +219,7 @@ export default function Hunt() {
           <input ref={search} aria-label="搜索狩猎怪或地区" placeholder="搜索狩猎怪或地区" value={query} onChange={e => setQuery(e.target.value)}/>
           {query ? <button aria-label="清空搜索" onClick={() => { setQuery(''); search.current?.focus() }}><X size={16}/></button> : <kbd>/</kbd>}
         </label>
-        <label className="hunt-select"><select aria-label="版本" value={version} onChange={e => setVersion(e.target.value)}>
-          <option value="">全部版本</option>{[...versions].sort().reverse().map(v => <option key={v}>{v}</option>)}
-        </select><ChevronDown size={16}/></label>
+        <Choice label="版本" value={version} onChange={setVersion} options={versionOptions} />
       </div>
     </div>
     <div className="hunt-head hunt-columns">

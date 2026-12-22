@@ -25,16 +25,18 @@
 .developer .dev-tools { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(min(100%,215px),1fr)); }
 .developer .dev-tools div { border-radius: 14px; padding: 14px; background: var(--wash); font-size: 14px; }
 .developer .dev-key { padding: 16px 0; margin: 14px 0; border-top: 1px solid var(--line); }
-.developer .dev-key small { margin-top: 8px; }
+.developer .dev-key small, .developer .dev-note { margin-top: 8px; }
+.developer .dev-row input { min-width: 0; max-width: 100%; flex: 1 1 12em; }
 .developer form { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .developer form label:last-of-type { grid-column: 1/-1; }
-.developer :is(input,textarea,select) { color: inherit; background: var(--wash); padding: 10px; font: inherit; border: 1px solid var(--line); border-radius: 10px; }
-.developer form :is(input,textarea,select) { width: 100%; margin-top: 6px; }
+.developer :is(input,textarea,[data-slot=select-trigger]) { color: inherit; background: var(--wash); padding: 10px; font: inherit; border: 1px solid var(--line); border-radius: 10px; }
+.developer [data-slot=select-trigger] { justify-content: space-between; }
+.developer form :is(input,textarea,[data-slot=select-trigger]) { width: 100%; margin-top: 6px; }
 .developer dialog { color: inherit; width: min(440px,92vw); padding: 26px; border: 0; border-radius: 22px; }
 .developer dialog::backdrop { background: #101d38a8; }
 .developer dialog code { display: block; padding: 16px; border-radius: 10px; background: var(--wash); user-select: all; }
 @media (max-width: 720px) {
   .developer :is(.dev-grid,form) { grid-template-columns: minmax(0,1fr); gap: 14px; }
   .developer h2 { font-size: 20px; }
-  .developer :is(button,.dev-primary) { font-size: 14px; padding: 9px 11px; }
+  .developer :is(button:not([data-slot=select-trigger]),.dev-primary) { font-size: 14px; padding: 9px 11px; }
 }

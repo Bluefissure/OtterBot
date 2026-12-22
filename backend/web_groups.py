@@ -1,0 +1,149 @@
+"""QQ group settings. Local owner metadata is only a candidate index."""
+
+import asyncio
+import os
+from typing import Annotated
+from uuid import UUID
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import and_, select
+from sqlalchemy.orm import Session
+
+from backend.catalog import Monster, World
+from backend.database import session_scope
+from backend.hunt_catalog import VERSIONS, delivery_worlds
+from backend.identity import HuntSubscription, OfficialGroup, QQIdentity
+from backend.qq_group_info import GroupUnavailable, group_client, group_info
+from backend.web_account import HEADERS, require_origin, require_user
+from utils.hunt_relay.official import accepts_rank
+
+router = APIRouter(prefix='/account/groups')
+
+
+def _candidates(user_id: UUID):
+    return select(OfficialGroup.id, OfficialGroup.app_id, OfficialGroup.group_openid,
+                  OfficialGroup.union_issuer, OfficialGroup.owner_union_openid).join(
+        QQIdentity, and_(QQIdentity.kind == 'union', QQIdentity.user_id == user_id,
+                         QQIdentity.issuer == OfficialGroup.union_issuer,
+                         QQIdentity.subject == OfficialGroup.owner_union_openid))
+
+
+_VERIFY_SECONDS = 5
+_VERIFY_WORKERS = 4
+
+
+async def _lookup(app, secret, candidates):
+    pending = iter(candidates)
+    results = {}
+
+    async def worker(client):
+        for row in pending:
+            try:
+                info = await group_info(client, row.group_openid)
+            except (httpx.HTTPError, ValueError, GroupUnavailable):
+                continue
+            if info.union_owner:
+                results[row] = info
+
+    try:
+        async with asyncio.timeout(_VERIFY_SECONDS):
+            async with group_client(app, secret) as client:
+                async with asyncio.TaskGroup() as tasks:
+                    for _ in range(min(len(candidates), _VERIFY_WORKERS)):
+                        tasks.create_task(worker(client))
+    except (TimeoutError, httpx.HTTPError, ValueError, GroupUnavailable):
+        # Preserve only completed replies, never a cached owner or profile.
+        pass
+    return results
+
+
+def _verify(rows):
+    if not rows:
+        return {}, False
+    app = os.getenv('QQ_APP_ID')
+    secret = os.getenv('QQ_APP_SECRET')
+    issuer = os.getenv('OTTERBOT_GROUP_UNION_ISSUER')
+    error = HTTPException(503, '暂时无法向 QQ 核验群主身份，请稍后再试。', headers=HEADERS)
+    if not app or not secret or not issuer:
+        raise error
+    candidates = [r for r in rows if r.app_id == app and r.union_issuer == issuer]
+    if not candidates:
+        raise error
+    results = asyncio.run(_lookup(app, secret, candidates))
+    verified = {row: results[row] for row in candidates
+                if row in results and results[row].union_owner == row.owner_union_openid}
+    partial = len(results) != len(rows)
+    if partial and not verified:
+        raise error
+    return verified, partial
+
+
+@router.get('')
+def groups(request: Request, response: Response, user_id: UUID = Depends(require_user)):
+    response.headers.update(HEADERS)
+    query = _candidates(user_id).order_by(OfficialGroup.id)
+    with Session(request.app.state.engine) as db:
+        candidates = db.execute(query).all()
+    verified, partial = _verify(candidates)
+    empty = {'groups': [], 'worlds': [], 'ranks': []}
+    if not verified:
+        return empty
+    with session_scope(request.app.state.engine) as db:
+        # Recheck the binding after network I/O, without holding a connection during QQ calls.
+        current = set(db.execute(query.with_for_update(read=True)))
+        owned: dict[int, list[dict]] = {r.id: [] for r in verified if r in current}
+        if not owned:
+            return empty
+        rows = db.scalars(select(HuntSubscription).where(
+            HuntSubscription.official_group_id.in_(owned), HuntSubscription.enabled,
+        ).order_by(HuntSubscription.world_id, HuntSubscription.rank))
+        for row in rows:
+            if row.rank == 'S' or accepts_rank(row.rank):
+                owned[row.official_group_id].append({'world_id': row.world_id, 'rank': row.rank})
+        worlds = db.execute(select(World.id, World.name).where(
+            World.id.in_(delivery_worlds())).order_by(World.id))
+        ranks = db.scalars(select(Monster.rank).distinct().order_by(Monster.rank))
+        return {'groups': [{'id': str(row.id), 'role': 'owner', 'subscriptions': owned[row.id],
+                            'group_name': info.name, 'group_member_num': info.members,
+                            'group_finger_memo': info.memo, 'group_class_text': info.category,
+                            'group_tags': info.tags}
+                           for row, info in verified.items() if row in current],
+                'worlds': [dict(w) for w in worlds.mappings()],
+                'versions': VERSIONS,
+                'partial': partial,
+                'ranks': ['S', *(r for r in ranks if accepts_rank(r))]}
+
+
+class Subscription(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+    world_id: int = Field(gt=0, le=2**63 - 1)
+    rank: str = Field(pattern=r'^[0-9]{0,15}S$')
+    enabled: bool
+
+
+@router.put('/{group_id}/subscriptions', dependencies=[Depends(require_origin)])
+def configure(request: Request, group_id: Annotated[int, Path(gt=0, le=2**63 - 1)],
+              body: Subscription, user_id: UUID = Depends(require_user)):
+    query = _candidates(user_id).where(OfficialGroup.id == group_id)
+    with Session(request.app.state.engine) as db:
+        candidates = db.execute(query).all()
+    verified, _ = _verify(candidates)
+    with session_scope(request.app.state.engine) as db:
+        if not verified or db.execute(query.with_for_update()).one_or_none() not in verified:
+            raise HTTPException(404, '无法管理此群', headers=HEADERS)
+        world = select(World.id).where(World.id == body.world_id)
+        if body.enabled:
+            world = world.where(World.id.in_(delivery_worlds()))
+        if db.scalar(world) is None:
+            raise HTTPException(422, '服务器不可用', headers=HEADERS)
+        if body.enabled and body.rank != 'S' and db.scalar(select(Monster.id).where(
+                Monster.rank == body.rank).limit(1)) is None:
+            raise HTTPException(422, '狩猎等级不可用', headers=HEADERS)
+        row = db.get(HuntSubscription, (group_id, body.world_id, body.rank))
+        if row:
+            row.enabled = body.enabled
+        elif body.enabled:
+            db.add(HuntSubscription(official_group_id=group_id, **body.model_dump()))
+    return Response(status_code=204, headers=HEADERS)

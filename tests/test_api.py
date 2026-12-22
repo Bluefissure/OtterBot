@@ -1,7 +1,9 @@
 import os
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
+import httpx
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import URL
@@ -9,6 +11,7 @@ from sqlalchemy.exc import OperationalError
 
 from backend.config import Settings
 from backend.main import app
+from backend.web_account import require_origin, require_user
 
 
 class SettingsTests(unittest.TestCase):
@@ -59,12 +62,34 @@ class HealthTests(unittest.TestCase):
             self.engine.dispose.assert_not_called()
         self.engine.dispose.assert_called_once_with()
 
-    def test_readiness_queries_database(self):
+    def test_readiness_tracks_upgrade_without_restart(self):
         with TestClient(app) as client:
-            response = client.get("/health/ready")
-            self.assertEqual(response.status_code, 200)
             connection = self.engine.connect.return_value.__enter__.return_value
-            connection.exec_driver_sql.assert_called_with("SELECT 1")
+            connection.exec_driver_sql.return_value.scalar_one.side_effect = ["old", app.state.schema_head]
+            self.assertEqual(client.get("/health/ready").status_code, 503)
+            self.assertEqual(client.get("/health/live").status_code, 200)
+            self.assertEqual(client.get("/health/ready").status_code, 200)
+
+    def test_outbound_urls_not_logged(self):
+        transport = httpx.MockTransport(lambda request: httpx.Response(200))
+        with TestClient(app), httpx.Client(transport=transport) as client:
+            with self.assertNoLogs(level="INFO"):
+                client.get("https://example.invalid/groups/private-group?key=private-key")
+
+    def test_validation_omits_sensitive_values(self):
+        overrides = {require_origin: lambda: None, require_user: uuid4}
+        with patch.dict(app.dependency_overrides, overrides), TestClient(app) as client:
+            for path, body, field in (
+                ("/account/email/reset", {"password": "SECRET", "code": "SECRET"}, "password"),
+                (f"/developer/{uuid4()}/keys/{uuid4()}/note", {"note": "SECRET" * 30, "SECRET": 1}, "note"),
+            ):
+                response = client.post("/api" + path, json=body)
+                self.assertEqual(response.status_code, 422)
+                self.assertNotIn("SECRET", response.text)
+                errors = response.json()["detail"]
+                self.assertIn(["body", field], [e["loc"] for e in errors])
+                for error in errors:
+                    self.assertEqual(set(error), {"type", "loc", "msg"})
 
     def test_unavailable_database_does_not_break_liveness(self):
         self.engine.connect.side_effect = OperationalError(None, None, OSError("private detail"))

@@ -3,21 +3,23 @@ import os
 from contextlib import closing
 from http.client import HTTPException as ProviderError, HTTPSConnection
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
-from secrets import compare_digest, token_urlsafe
+from secrets import compare_digest, token_urlsafe, token_hex
+from typing import Literal
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from backend import email_auth as mail, password_reset
+from backend.email_auth import digest as _hash
 from backend.identity import QQIdentity, User
-from backend.web_session import WebSession
+from backend.web_session import Challenge, EmailCredential, WebSession
 
 router = APIRouter(prefix="/account")
 SESSION = "__Host-otter_session"
@@ -46,10 +48,6 @@ def require_origin(request: Request) -> None:
         raise HTTPException(403, "请从本站发起操作", headers=HEADERS)
 
 
-def _hash(value: str) -> str:
-    return sha256(value.encode()).hexdigest()
-
-
 def _session(request: Request) -> WebSession:
     token = request.cookies.get(SESSION)
     if token:
@@ -69,19 +67,31 @@ def require_user(request: Request) -> UUID:
 @router.get("/status")
 def status(response: Response):
     response.headers.update(HEADERS)
-    return {"login_available": _configured()}
+    email_available = bool(_origin())
+    return {"login_available": _configured(), "email_available": email_available,
+            "email_verification_available": email_available and mail.configured()}
+
+
+def _authorize(request: Request, response: Response, *, bind_db: Session | None = None) -> str:
+    if not _configured():
+        raise HTTPException(503, "本站尚未配置 QQ 互联", headers=HEADERS)
+    nonce = ("bind:" if bind_db is not None else "login:") + token_urlsafe(32)
+    state = _hash(nonce + ":" + request.cookies.get(SESSION, ""))
+    query = urlencode({"response_type": "code", "client_id": os.environ["OTTERBOT_QQ_CONNECT_APP_ID"],
+                       "redirect_uri": _origin() + "/api/account/callback", "state": state})
+    if bind_db is not None:
+        bind_db.execute(delete(Challenge).where(Challenge.expires_at <= func.now()))
+        bind_db.add(Challenge(key=_hash(nonce), code_hash=state,
+                              expires_at=datetime.now(UTC) + timedelta(minutes=5)))
+    response.set_cookie(STATE, nonce, max_age=300, secure=True, httponly=True)
+    return QQ + "authorize?" + query
 
 
 @router.get("/login")
-def login():
-    if not _configured():
-        raise HTTPException(503, "本站尚未配置 QQ 互联", headers=HEADERS)
-    nonce = token_urlsafe(32)
-    query = urlencode({"response_type": "code", "client_id": os.environ["OTTERBOT_QQ_CONNECT_APP_ID"],
-                       "redirect_uri": _origin() + "/api/account/callback", "state": _hash(nonce)})
-    response = RedirectResponse(QQ + "authorize?" + query, 303, headers=HEADERS)
-    response.set_cookie(STATE, nonce, max_age=300, secure=True, httponly=True)
-    return response
+def login(request: Request, response: Response):
+    response.headers.update(HEADERS)
+    response.status_code = 303
+    response.headers["Location"] = _authorize(request, response)
 
 
 def _openid(code: str, app_id: str) -> str:
@@ -116,11 +126,30 @@ def _finish(error: str = ""):
     return response
 
 
+def _issue(db: Session, user_id: UUID, request: Request, response: Response) -> None:
+    token = token_urlsafe(32)
+    db.execute(delete(WebSession).where(
+        (WebSession.expires_at <= func.now()) |
+        (WebSession.token_hash == _hash(request.cookies.get(SESSION, "")))
+    ))
+    db.add(WebSession(token_hash=_hash(token), user_id=user_id,
+                      expires_at=datetime.now(UTC) + timedelta(seconds=TTL)))
+    response.set_cookie(SESSION, token, max_age=TTL, secure=True, httponly=True)
+
+
 @router.get("/callback")
 def callback(request: Request, state: str = "", code: str = ""):
     nonce = request.cookies.get(STATE)
-    if not nonce or not compare_digest(state.encode(), _hash(nonce).encode()):
+    current = request.cookies.get(SESSION, "")
+    if not nonce or not compare_digest(state.encode(), _hash(nonce + ":" + current).encode()):
         return _finish("state")
+    if nonce.startswith("bind:"):
+        with Session(request.app.state.engine) as db, db.begin():
+            if not db.scalar(delete(Challenge).where(
+                Challenge.key == _hash(nonce), Challenge.code_hash == state,
+                Challenge.expires_at > func.now(),
+            ).returning(Challenge.key)):
+                return _finish("state")
     if not code or not _configured():
         return _finish("cancelled")
     issuer = os.environ["OTTERBOT_QQ_CONNECT_APP_ID"]
@@ -128,10 +157,19 @@ def callback(request: Request, state: str = "", code: str = ""):
         subject = _openid(code, issuer)
     except (httpx.HTTPError, ValueError, OSError, ProviderError):
         return _finish("provider")
-    token = token_urlsafe(32)
+    response = _finish()
     try:
         with Session(request.app.state.engine) as db, db.begin():
-            identity = db.get(QQIdentity, ("connect", issuer, subject))
+            identity = db.get(QQIdentity, ("connect", issuer, subject), with_for_update=True)
+            if nonce.startswith("bind:"):
+                session = db.scalar(select(WebSession).where(
+                    WebSession.token_hash == _hash(current), WebSession.expires_at > func.now(),
+                ).with_for_update())
+                if identity or not session:
+                    return _finish("conflict")
+                db.add(QQIdentity(kind="connect", issuer=issuer, subject=subject, user_id=session.user_id))
+                _issue(db, session.user_id, request, response)
+                return response
             if identity:
                 user_id = identity.user_id
             else:
@@ -139,16 +177,9 @@ def callback(request: Request, state: str = "", code: str = ""):
                 db.add(User(id=user_id))
                 db.flush()
                 db.add(QQIdentity(kind="connect", issuer=issuer, subject=subject, user_id=user_id))
-            db.execute(delete(WebSession).where(
-                (WebSession.expires_at <= func.now()) |
-                (WebSession.token_hash == _hash(request.cookies.get(SESSION, "")))
-            ))
-            db.add(WebSession(token_hash=_hash(token), user_id=user_id,
-                              expires_at=datetime.now(UTC) + timedelta(seconds=TTL)))
+            _issue(db, user_id, request, response)
     except IntegrityError:
         return _finish("conflict")
-    response = _finish()
-    response.set_cookie(SESSION, token, max_age=TTL, secure=True, httponly=True)
     return response
 
 
@@ -163,10 +194,146 @@ def me(request: Request, response: Response):
     with Session(request.app.state.engine) as db:
         bindings = db.scalars(select(QQIdentity).where(QQIdentity.user_id == session.user_id)
                               .order_by(QQIdentity.bound_at, QQIdentity.kind))
-        return {"id": session.user_id, "expires_at": session.expires_at, "bindings": [
+        credential = db.get(EmailCredential, session.user_id)
+        return {**status(response), "email": credential.email if credential else None,
+                "id": session.user_id, "expires_at": session.expires_at, "bindings": [
             {"kind": row.kind, "issuer": row.issuer, "bound_at": row.bound_at,
              "key": _binding_key(row)} for row in bindings
         ]}
+
+
+class EmailAction(BaseModel):
+    email: str = Field(max_length=254)
+    purpose: Literal["register", "attach"]
+
+
+class NewPassword(BaseModel):
+    email: str = Field(max_length=254)
+    code: SecretStr = Field(min_length=16, max_length=16)
+    password: SecretStr = Field(min_length=12, max_length=128)
+
+
+class Verification(NewPassword):
+    purpose: Literal["register", "attach"]
+
+
+class Password(BaseModel):
+    password: SecretStr = Field(min_length=1, max_length=128)
+
+
+class Login(Password):
+    email: str = Field(max_length=254)
+
+
+def _challenge(request: Request, purpose: str, email: str, db: Session) -> tuple[str, UUID | None]:
+    if not mail.configured():
+        raise HTTPException(503, "邮箱服务未启用")
+    session_key = ""
+    user_id = None
+    if purpose == "attach":
+        session_key = _hash(request.cookies.get(SESSION, ""))
+        session = db.scalar(select(WebSession).where(
+            WebSession.token_hash == session_key,
+            WebSession.expires_at > datetime.now(UTC) + timedelta(seconds=TTL - 900),
+        ).with_for_update())
+        if not session or db.get(EmailCredential, session.user_id):
+            raise HTTPException(403, "请重新使用 QQ 登录后再绑定邮箱")
+        user_id = session.user_id
+    return _hash(f"{purpose}:{session_key}:{email}"), user_id
+
+
+@router.post("/email/request", dependencies=[Depends(require_origin)], status_code=204)
+def request_email(request: Request, data: EmailAction, tasks: BackgroundTasks):
+    email = mail.address(data.email)
+    mail.throttle(request, "send", email)
+    with Session(request.app.state.engine) as db, db.begin():
+        key, _ = _challenge(request, data.purpose, email, db)
+        db.execute(delete(Challenge).where(Challenge.expires_at <= func.now()))
+        existing = db.scalar(select(EmailCredential.user_id).where(EmailCredential.email == email))
+        if existing is None:
+            code = token_hex(8)
+            db.merge(Challenge(key=key, code_hash=_hash(code),
+                               expires_at=datetime.now(UTC) + timedelta(minutes=10)))
+            tasks.add_task(mail.deliver, email, data.purpose, code)
+
+
+@router.post("/email/verify", dependencies=[Depends(require_origin)], status_code=204)
+def verify_email(request: Request, data: Verification):
+    email = mail.address(data.email)
+    mail.throttle(request, "verify", email)
+    invalid = HTTPException(400, "验证码错误或已失效")
+    try:
+        with Session(request.app.state.engine) as db, db.begin():
+            key, user_id = _challenge(request, data.purpose, email, db)
+            consumed = db.scalar(delete(Challenge).where(
+                Challenge.key == key, Challenge.expires_at > func.now(),
+                Challenge.code_hash == _hash(data.code.get_secret_value().lower()),
+            ).returning(Challenge.key))
+            if not consumed:
+                raise invalid
+            if user_id is None:
+                user_id = uuid4()
+                db.add(User(id=user_id))
+                db.flush()
+            else:
+                db.execute(delete(WebSession).where(WebSession.user_id == user_id))
+            db.add(EmailCredential(user_id=user_id, email=email,
+                                   password_hash=mail.hasher.hash(data.password.get_secret_value())))
+    except IntegrityError:
+        raise invalid from None
+    response = Response(status_code=204, headers=HEADERS)
+    if data.purpose != "register":
+        response.delete_cookie(SESSION, secure=True, httponly=True)
+    return response
+
+
+@router.post("/email/reset", dependencies=[Depends(require_origin)], status_code=204)
+def reset_password(request: Request, data: NewPassword):
+    email = mail.address(data.email)
+    mail.throttle(request, "reset", email)
+    if not password_reset.redeem(request.app.state.engine, email, data.code.get_secret_value(),
+                                 data.password.get_secret_value()):
+        raise HTTPException(400, "重置码错误或已失效，请联系管理员重新核验。")
+    response = Response(status_code=204, headers=HEADERS)
+    response.delete_cookie(SESSION, secure=True, httponly=True)
+    response.delete_cookie(STATE, secure=True, httponly=True)
+    return response
+
+
+@router.post("/email/login", dependencies=[Depends(require_origin)], status_code=204)
+def email_login(request: Request, data: Login):
+    email = mail.address(data.email)
+    mail.throttle(request, "login", email)
+    response = Response(status_code=204, headers=HEADERS)
+    with Session(request.app.state.engine) as db, db.begin():
+        credential = db.scalar(select(EmailCredential).where(EmailCredential.email == email).with_for_update())
+        mail.check_password(credential, data.password.get_secret_value())
+        assert credential is not None
+        _issue(db, credential.user_id, request, response)
+    return response
+
+
+@router.post("/qq/{action}", dependencies=[Depends(require_origin)])
+def qq_method(request: Request, response: Response, action: Literal["bind", "unlink"], data: Password,
+              user_id: UUID = Depends(require_user)):
+    mail.throttle(request, "reauth", str(user_id))
+    response.headers.update(HEADERS)
+    with Session(request.app.state.engine) as db, db.begin():
+        credential = db.get(EmailCredential, user_id, with_for_update=True)
+        if not credential:
+            raise HTTPException(409, "请先启用邮箱登录")
+        mail.check_password(credential, data.password.get_secret_value())
+        if action == "bind":
+            return {"url": _authorize(request, response, bind_db=db)}
+        result = db.scalar(delete(QQIdentity).where(
+            QQIdentity.user_id == user_id, QQIdentity.kind == "connect",
+            QQIdentity.issuer == os.getenv("OTTERBOT_QQ_CONNECT_APP_ID"),
+        ).returning(QQIdentity.user_id))
+        if not result:
+            raise HTTPException(409, "绑定已变更")
+        db.execute(delete(WebSession).where(WebSession.user_id == user_id))
+        _issue(db, user_id, request, response)
+        return {"unlinked": True}
 
 
 class Binding(BaseModel):

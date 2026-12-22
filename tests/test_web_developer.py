@@ -44,7 +44,10 @@ class DeveloperTests(unittest.TestCase):
             def scope(db):
                 db.exec_driver_sql(f'SET LOCAL search_path TO {schema}')
 
-            Base.metadata.create_all(engine)
+            Base.metadata.create_all(engine, tables=[
+                Base.metadata.tables[model.__tablename__]
+                for model in (identity.User, MCPClient, MCPPermission, MCPAPIKey)
+            ])
             with engine.begin() as db:
                 db.execute(insert(identity.User).values(id=self.user))
         else:
@@ -63,6 +66,17 @@ class DeveloperTests(unittest.TestCase):
         self.app.dependency_overrides[require_origin] = lambda: None
         return engine
 
+    def test_anonymous_access_requires_login(self):
+        del self.app.dependency_overrides[require_user]
+        self.app.dependency_overrides[require_origin] = lambda: None
+        self.assertEqual(self.client.get('/developer').status_code, 401)
+        path = f'/developer/{uuid4()}'
+        key = f'{path}/keys/{uuid4()}'
+        for endpoint, body in (('/developer', self.body), (f'{path}/disable', {}), (f'{path}/keys', {}),
+                               (f'{key}/rotate', {}), (f'{key}/revoke', {}), (f'{key}/note', {'note': None})):
+            with self.subTest(endpoint=endpoint):
+                self.assertEqual(self.client.post(endpoint, json=body).status_code, 401)
+
     def test_no_self_approval(self):
         self.assertEqual(self.client.post('/developer', json=self.body).status_code, 403)
         self.app.dependency_overrides[require_origin] = lambda: None
@@ -70,6 +84,83 @@ class DeveloperTests(unittest.TestCase):
                       {'owner_id': str(uuid4())}, {'tools': ['market_price']}, {'name': '  '}):
             with self.subTest(extra=extra):
                 self.assertEqual(self.client.post('/developer', json=self.body | extra).status_code, 422)
+
+    def test_tool_catalog_is_separate_from_app_grants(self):
+        engine = self.database()
+        first, second = [self.client.post('/developer', json=self.body | {'name': name}).json()['id']
+                         for name in ('Library', 'Weather')]
+        with engine.begin() as db:
+            db.execute(insert(MCPPermission).values(client_id=UUID(first), tool='item_search'))
+        dashboard = self.client.get('/developer').json()
+        self.assertNotIn('costs', dashboard)
+        self.assertIn('item_search', dashboard['tool_names'])
+        self.assertIn('weather_forecast', dashboard['tool_names'])
+        self.assertEqual({app['id']: app['tools'] for app in dashboard['apps']},
+                         {first: ['item_search'], second: []})
+
+    def test_permanent_key_and_owner_notes(self):
+        engine = self.database()
+        app_id = UUID(self.client.post('/developer', json=self.body).json()['id'])
+        keys = f'/developer/{app_id}/keys'
+        with engine.begin() as db:
+            db.execute(update(MCPClient).where(MCPClient.id == app_id).values(status='active'))
+        for invalid in ({'ttl_days': 0}, {'ttl_days': 'null'}, {'ttl_days': False},
+                        {'ttl_days': 3651}, {'note': 'x' * 129}, {'note': chr(0)}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.client.post(keys, json=invalid).status_code, 422)
+        issued = self.client.post(keys, json={'ttl_days': None, 'note': '  笔记本  '})
+        self.assertEqual(issued.status_code, 200)
+        self.assertIsNone(issued.json()['expires_at'])
+        key_path = f"{keys}/{issued.json()['id']}"
+        note_path = key_path + '/note'
+
+        def listed():
+            apps = self.client.get('/developer').json()['apps']
+            key, = next(a for a in apps if a['id'] == str(app_id))['keys']
+            return key
+
+        key = listed()
+        self.assertIsNone(key['expires_at'])
+        self.assertIs(key['expired'], False)
+        self.assertEqual(key['note'], '笔记本')
+        self.assertNotIn('token', key)
+        owner, self.user = self.user, uuid4()
+        self.assertEqual(self.client.post(note_path, json={'note': 'other'}).status_code, 404)
+        self.user = owner
+        other = self.client.post('/developer', json=self.body).json()['id']
+        wrong_app = note_path.replace(str(app_id), other)
+        self.assertEqual(self.client.post(wrong_app, json={'note': 'other'}).status_code, 404)
+        for invalid in ({}, {'note': 'x' * 129}, {'note': None, 'ttl_days': None}):
+            self.assertEqual(self.client.post(note_path, json=invalid).status_code, 422)
+        self.assertEqual(listed()['note'], '笔记本')
+        self.assertEqual(self.client.post(note_path, json={'note': '新' * 128}).status_code, 200)
+        self.assertEqual(listed()['note'], '新' * 128)
+        self.assertEqual(self.client.post(key_path + '/revoke').status_code, 200)
+        self.assertEqual(self.client.post(note_path, json={'note': None}).status_code, 200)
+        key = listed()
+        self.assertIsNone(key['note'])
+        self.assertTrue(key['revoked_at'])
+
+    @unittest.skipUnless(POSTGRES, 'PostgreSQL timestamp arithmetic')
+    def test_permanent_rotation_and_default_lifetime(self):
+        from datetime import datetime, timedelta
+        engine = self.database()
+        app_id = UUID(self.client.post('/developer', json=self.body).json()['id'])
+        path = f'/developer/{app_id}/keys'
+        with engine.begin() as db:
+            db.execute(update(MCPClient).where(MCPClient.id == app_id).values(status='active'))
+        old = self.client.post(path, json={'ttl_days': None, 'note': 'server'}).json()
+        new = self.client.post(f"{path}/{old['id']}/rotate", json={'ttl_days': None}).json()
+        self.assertIsNone(new['expires_at'])
+        self.assertIsNotNone(authenticate(engine, new['token']))
+        keys = {k['id']: k for k in self.client.get('/developer').json()['apps'][0]['keys']}
+        self.assertEqual(keys[new['id']]['note'], 'server')
+        overlap = datetime.fromisoformat(keys[old['id']]['expires_at']) - datetime.fromisoformat(keys[new['id']]['created_at'])
+        self.assertEqual(overlap, timedelta(hours=1))
+        default = self.client.post(f"{path}/{new['id']}/rotate", json={}).json()
+        keys = {k['id']: k for k in self.client.get('/developer').json()['apps'][0]['keys']}
+        self.assertEqual(datetime.fromisoformat(default['expires_at']) -
+                         datetime.fromisoformat(keys[default['id']]['created_at']), timedelta(days=90))
 
     def test_owner_boundaries(self):
         engine = self.database()

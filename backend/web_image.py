@@ -23,6 +23,7 @@ REPEATED = "Image upload repeated limit, this image exists at: "
 
 @router.get("")
 def gallery(request: Request, response: Response, category: str = "", mine: bool = False,
+            keyword: str = Query("", max_length=32),
             before: int | None = Query(None, gt=0, le=2147483647), user_id: UUID = Depends(require_user)):
     response.headers["Cache-Control"] = "private, no-store"
     query = select(GalleryImage)
@@ -30,6 +31,8 @@ def gallery(request: Request, response: Response, category: str = "", mine: bool
         query = query.where(GalleryImage.owner_id == user_id)
     if category:
         query = query.where(GalleryImage.category == category)
+    if term := keyword.strip():
+        query = query.where(GalleryImage.category.icontains(term, autoescape=True))
     if before:
         query = query.where(GalleryImage.id < before)
     with session_scope(request.app.state.engine) as session:

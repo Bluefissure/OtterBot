@@ -7,11 +7,10 @@ from sqlalchemy import Connection, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from .catalog import HuntHistory, Monster, Territory, World
+from .hunt_catalog import VERSIONS, delivery_worlds
 from .hunt_query import PUBLIC_WINDOW_SECONDS
 
 router = APIRouter()
-# The catalog stores expansion level caps as rank prefixes, e.g. 90S.
-VERSIONS = {"50": "2.0", "60": "3.0", "70": "4.0", "80": "5.0", "90": "6.0", "100": "7.0"}
 
 
 def _targets(db: Connection, world: int, now: int, maintenance: int | None) -> list[dict]:
@@ -74,12 +73,9 @@ def hunt(request: Request, world_id: int | None = Query(None, gt=0)) -> dict:
     now = int(time())
     try:
         with request.app.state.engine.connect() as db:
-            # Like relay_store, prefer the first catalog row for duplicate game IDs.
-            worlds = {}
-            for row in db.execute(select(World.id, World.world_id, World.name, World.area_id)
-                                  .where(World.world_id > 0).order_by(World.area_id, World.id)):
-                if row.world_id not in worlds or row.id < worlds[row.world_id].id:
-                    worlds[row.world_id] = row
+            catalog = select(World.id, World.world_id, World.name, World.area_id).where(
+                World.id.in_(delivery_worlds())).order_by(World.area_id, World.id)
+            worlds = {row.world_id: row for row in db.execute(catalog)}
             if world_id is not None and world_id not in worlds:
                 raise HTTPException(404, "未找到该服务器")
             if not worlds:

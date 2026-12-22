@@ -1,11 +1,15 @@
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import web_account, web_developer, web_hunt, web_image, web_quest, web_tata
+from . import web_account, web_developer, web_groups, web_hunt, web_image, web_quest, web_tata
 from .config import Settings
 from .database import make_engine
 
@@ -15,6 +19,9 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     logging.basicConfig(level=logging.INFO)
+    for name in ("httpx", "httpx2", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    app.state.schema_head = ScriptDirectory(str(Path(__file__).with_name("migrations"))).get_current_head()
     engine = make_engine(Settings())
     app.state.engine = engine
     try:
@@ -26,8 +33,22 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(lifespan=lifespan)
-for module in (web_account, web_developer, web_hunt, web_image, web_quest, web_tata):
+for module in (web_account, web_developer, web_groups, web_hunt, web_image, web_quest, web_tata):
     app.include_router(module.router, prefix="/api")
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # Extra keys and nested mapping locations can contain user-supplied text.
+    detail = [
+        {
+            "type": error["type"],
+            "loc": error["loc"][:1 if error["type"] == "extra_forbidden" else 2],
+            "msg": "Invalid request data",
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse({"detail": detail}, status_code=422, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health/live")
@@ -40,7 +61,9 @@ def ready(request: Request) -> dict[str, str]:
     try:
         with request.app.state.engine.connect() as connection:
             connection.exec_driver_sql("SET LOCAL statement_timeout = '2s'")
-            connection.exec_driver_sql("SELECT 1")
+            revision = connection.exec_driver_sql("SELECT version_num FROM alembic_version LIMIT 2").scalar_one()
+            if revision != request.app.state.schema_head:
+                raise HTTPException(status_code=503, detail="Database schema not ready")
     except SQLAlchemyError as exc:
         logger.warning("Database unavailable: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Database unavailable") from None

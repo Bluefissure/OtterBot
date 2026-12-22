@@ -71,11 +71,36 @@
 .tata-command { border-bottom: 1px solid var(--line); padding: 10px 0; font-size: 14px; }
 .tata-command code { color: var(--accent); overflow-wrap: anywhere; }
 .tata-command button { margin-left: auto; }
+.tata-manage {
+  margin-top: 16px; display: grid; grid-template-columns: 1fr 1.15fr; gap: 20px;
+  align-items: start; overflow-wrap: anywhere;
+}
+.tata-manage > :only-child { grid-column: 1 / -1; }
+.tata-record, .tata-editor {
+  padding: clamp(16px, 2vw, 24px); border-radius: 18px; min-width: 0;
+  display: grid; gap: 14px; font-size: 15px;
+}
+.tata-record { border: 1px solid var(--line); margin-bottom: 16px; gap: 8px; }
+.tata-record p, .tata-editor p { font-size: 14px; margin-top: 0; }
+.tata-record code { user-select: all; font-size: 13px; }
+.tata-record > a { justify-self: start; }
+.tata-editor { background: var(--tint); }
+.tata-editor input:not([type=checkbox]), .tata-editor [data-slot=select-trigger] {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%; padding: 9px 12px; margin-top: 5px; border: 1px solid var(--line);
+  border-radius: 12px; font-size: 16px; font-weight: 400;
+}
+.tata-editor input:read-only:not([type=checkbox]) { color: var(--muted); }
+.tata-editor [data-slot=select-trigger] { margin-bottom: 6px; }
+.tata-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.tata-toggle input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+.tata [role=alert] { color: var(--coral); }
 @media (max-width: 1000px) {
-  .tata-featured, .tata-guide { grid-template-columns: 1fr; }
+  .tata-featured, .tata-guide, .tata-manage { grid-template-columns: 1fr; }
   .tata-featured article { gap: 16px; }
 }
 @media (max-width: 560px) {
+  .tata .filters { font-size: clamp(12px, 3.6vw, 14px); flex-wrap: wrap; }
   .tata h2 { font-size: 17px; }
   .tata p { font-size: 14px; }
   .tata-featured { gap: 12px; }

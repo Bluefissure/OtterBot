@@ -53,14 +53,37 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.path).status_code, 401)
         self.assertEqual(self.client.delete('/api/image/1').status_code, 401)
 
+    def test_keyword_search(self):
+        with session_scope(self.engine) as session:
+            session.add_all(GalleryImage(category=category, url=f'https://example.org/{i}', owner_id=owner)
+                            for i, (category, owner) in enumerate([
+                                ('水獭Sky', self.owner), ('水獭%_照', None), ('水獭AB照', None), ('海边', None),
+                            ]))
+
+        def matches(keyword, **params):
+            response = self.client.get('/api/image', params={'keyword': keyword, **params})
+            self.assertEqual(response.status_code, 200)
+            return [item['category'] for item in response.json()['items']]
+
+        self.assertEqual(matches(' 獭 '), ['水獭AB照', '水獭%_照', '水獭Sky'])
+        self.assertEqual(matches('sky'), ['水獭Sky'])
+        self.assertEqual(matches('%_'), ['水獭%_照'])
+        self.assertEqual(matches('獭', mine=True), ['水獭Sky'])
+        self.assertEqual(matches('獭', before=3), ['水獭%_照', '水獭Sky'])
+        self.assertEqual(matches('不存在'), [])
+        self.app.dependency_overrides.clear()
+        self.assertEqual(self.client.get('/api/image?keyword=sky').status_code, 401)
+
     def test_cursor_with_category(self):
         with session_scope(self.engine) as session:
             session.add_all(GalleryImage(category='sky', url=f'https://example.org/{i}') for i in range(PAGE + 1))
             session.add(GalleryImage(category='other', url='https://example.org/other'))
-        first = self.client.get('/api/image?category=sky').json()
-        last = self.client.get(f"/api/image?category=sky&before={first['next']}").json()
-        self.assertEqual([item['id'] for item in first['items'] + last['items']], list(range(PAGE + 1, 0, -1)))
-        self.assertIsNone(last['next'])
+        for query in ('category=sky', 'keyword=ky'):
+            with self.subTest(query=query):
+                first = self.client.get(f'/api/image?{query}').json()
+                last = self.client.get(f"/api/image?{query}&before={first['next']}").json()
+                self.assertEqual([item['id'] for item in first['items'] + last['items']], list(range(PAGE + 1, 0, -1)))
+                self.assertIsNone(last['next'])
 
     @patch('backend.web_image.httpx.post')
     def test_upload(self, publish):

@@ -141,6 +141,40 @@ class MCPRegistryTests(unittest.TestCase):
         self.assertIsNone(authenticate(self.engine, new["token"]))
         self.assertIsNotNone(authenticate(self.engine, replacement["token"]))
 
+    def test_permanent_keys_rotate_privately_and_still_obey_revocation(self):
+        self.cli("approve", self.client)
+        old = self.cli("issue", self.client, "--no-expiry")
+        self.assertIsNone(old["expires_at"])
+        self.assertIsNotNone(authenticate(self.engine, old["token"]))
+        with self.engine.begin() as db:
+            db.execute(update(MCPAPIKey).where(MCPAPIKey.id == UUID(old["id"])).values(note="仅所有者"))
+        new = self.cli("rotate", old["id"], "--no-expiry")
+        self.assertIsNone(new["expires_at"])
+        self.assertNotIn("note", new)
+        listed = {row["id"]: row for row in self.cli("list-keys", self.client)}
+        self.assertNotIn("note", listed[new["id"]])
+        with self.engine.connect() as db:
+            remaining = db.scalar(select(MCPAPIKey.expires_at - func.now()).where(MCPAPIKey.id == UUID(old["id"])))
+            self.assertTrue(remaining is not None and timedelta(0) < remaining <= timedelta(hours=1))
+            self.assertEqual(db.scalar(select(MCPAPIKey.note).where(MCPAPIKey.id == UUID(new["id"]))), "仅所有者")
+        self.assertIsNotNone(authenticate(self.engine, old["token"]))
+        self.cli("rotate", old["id"], "--no-expiry", "--overlap-seconds", "7200")
+        listed_again = {row["id"]: row for row in self.cli("list-keys", self.client)}
+        self.assertEqual(listed_again[old["id"]]["expires_at"], listed[old["id"]]["expires_at"])
+        self.cli("revoke-key", new["id"])
+        self.assertIsNone(authenticate(self.engine, new["token"]))
+        self.cli("rotate", new["id"], "--no-expiry", fails=True)
+        permanent = self.cli("issue", self.client, "--no-expiry")
+        finite = self.cli("rotate", permanent["id"], "--overlap-seconds", "0")
+        self.assertIsNotNone(finite["expires_at"])
+        self.assertIsNone(authenticate(self.engine, permanent["token"]))
+        last = self.cli("issue", self.client, "--no-expiry")
+        self.cli("disable", self.client)
+        self.assertIsNone(authenticate(self.engine, last["token"]))
+        self.cli("rotate", last["id"], "--no-expiry", fails=True)
+        keys = {row["id"]: row for row in self.cli("list-keys", self.client)}
+        self.assertIsNone(keys[last["id"]]["expires_at"])
+
     def test_database_rejects_invalid_registration_and_scopes(self):
         self.cli("register", "--owner", str(uuid4()), "--name", "Unknown", "--client-type", "official", fails=True)
         with self.engine.begin() as db:
