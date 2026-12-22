@@ -4,6 +4,38 @@
 
 旧 Wiki 里的宝塔、LNMP 和 Python 3.9 步骤已停用。[Windows 历史教程](setup-windows.md) 只作对照。
 
+## 注册机器人使用 MCP
+
+先迁移 PostgreSQL（`hatch run api:alembic upgrade head`），再运行
+`docker compose --profile mcp up --build -d mcp`。本机入口 `http://127.0.0.1:8002/mcp`
+使用 Streamable HTTP，容器内地址为 `http://mcp:8002/mcp`。对外仅通过 HTTPS 反向代理，
+转发 Authorization，设置上游 Host 为 `mcp:8002` 或通过 `MCP_ALLOWED_HOSTS` 配置允许的
+Host JSON 列表。限制边缘请求频率和连接数，不记录认证头和请求体。不接受浏览器跨域调用。
+
+管理员核实申请者和用途后，用已有网站用户 UUID 注册应用。官方和第三方机器人都需独立注册；
+AppID 只是登记信息，不是身份证明。以下命令使用本地 Hatch 环境和已配置的 PostgreSQL：
+
+```sh
+admin() { hatch run mcp:python -m backend.mcp_admin "$@"; }
+admin register --owner "$OWNER_ID" --name example --client-type third_party
+admin list-clients
+admin approve "$CLIENT_ID"
+admin grant "$CLIENT_ID" hunt_history
+admin issue "$CLIENT_ID"
+admin list-keys "$CLIENT_ID"
+```
+
+签发和轮换只返回一次密钥，直接交付给应用的密钥管理器，不要记录输出。默认有效期 90 天。
+`admin rotate "$KEY_ID"` 允许新旧密钥重叠一小时；泄露时立即 `admin revoke-key "$KEY_ID"`。
+`admin revoke "$CLIENT_ID" hunt_history` 撤销工具权限，`admin disable "$CLIENT_ID"` 停用整个应用。
+
+每个请求都带 `Authorization: Bearer <应用密钥>`，不支持动态注册或 OAuth 登录。
+`hunt_history` 使用游戏世界编号 `world_id`，`limit` 取 1–50，默认 20。授权只覆盖公开查询，
+不代表用户或群。无效密钥返回 HTTP 401；未授权工具返回 MCP -32003，超额返回 -32029
+和 `retry_after` 秒数。每次获准查询消耗 1 点，同一应用所有密钥共享 Redis 配额。
+标准、合作、内部应用每分钟分别 30、120、600 点，每个 UTC 日分别 2000、20000、100000 点，
+并发分别 3、10、30。Redis 不可用时拒绝工具调用。审计只记录应用、工具、状态、时间与耗时。
+
 ## 开发检查
 
 ```sh

@@ -2,8 +2,9 @@ FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 FROM python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d
 WORKDIR /app
 COPY --from=uv /uv /usr/local/bin/uv
-COPY pylock.api.toml ./
-RUN uv pip sync --system --no-cache pylock.api.toml
+ARG ENVIRONMENT=api
+COPY pylock.${ENVIRONMENT}.toml ./pylock.toml
+RUN uv pip sync --system --no-cache pylock.toml
 COPY backend/ backend/
 COPY utils/hunt_relay/ utils/hunt_relay/
 COPY alembic.ini ./

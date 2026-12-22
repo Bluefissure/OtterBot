@@ -16,6 +16,27 @@ services:
       retries: 12
     networks:
       - otterbot_network
+  mcp:
+    profiles: ["mcp"]
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+      args:
+        ENVIRONMENT: mcp
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      <<: *postgres
+      POSTGRES_HOST: db
+      MCP_REDIS_URL: redis://redis:6379/0
+    networks:
+      - otterbot_network
+    ports:
+      - "127.0.0.1:8002:8002"
+    command: ["python", "-m", "uvicorn", "backend.mcp_server:create_app", "--factory", "--host", "0.0.0.0", "--port", "8002", "--no-access-log"]
   relay:
     profiles: ["relay"]
     build:
