@@ -4,10 +4,15 @@ requires-python = ">=3.14"
 
 [[packages]]
 name = "aiofile"
-version = "3.14.0"
-marker = "python_full_version >= '3.11'"
-sdist = { url = "https://files.pythonhosted.org/packages/3c/44/197525c542b37df85ee833888a78870e1d6edc35ad71b4de6c133e322880/aiofile-3.14.0.tar.gz", upload-time = 2026-12-14T11:42:29Z, size = 26915, hashes = { sha256 = "f1ffb649886ebeae06dc7f756d47006310fd1dfa212f42a740e58f01f0ab04e8" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/ea/73/b5d7be849e1ab0abe43a3f6cf6bcc962b9089173bda24de7a2ee1c5a31f4/aiofile-3.14.0-py3-none-any.whl", upload-time = 2026-12-14T11:42:28Z, size = 22950, hashes = { sha256 = "24e86426f7717000016a99635561a7c2c010ec4ff8effdaf3a3b3f5ed3a01326" } }]
+version = "3.13.0"
+sdist = { url = "https://files.pythonhosted.org/packages/51/2e/f49d3f85153483c0e859820f787beeaacecbb2229bc81b8b2376e661f9a3/aiofile-3.13.0.tar.gz", upload-time = 2026-12-13T23:01:15Z, size = 27621, hashes = { sha256 = "38a0d5b5620dc22ac9b3035f26be3ce14f84d6a5edb218b018e67b9aaf6ac153" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/20/b2/4f024bc4fe336ef7149bd966ed8b0e04af8667811143e5a5a598ee837f79/aiofile-3.13.0-py3-none-any.whl", upload-time = 2026-12-13T23:01:14Z, size = 23535, hashes = { sha256 = "6929192b62d7276f67a602d5c06891b95d23fabc6d1e77ad39405feb3ae3d463" } }]
+
+[[packages]]
+name = "annotated-doc"
+version = "0.0.7"
+sdist = { url = "https://files.pythonhosted.org/packages/0b/7d/bdbf3062e5dae31da8b3de1e3269110beb93d268df4a7f6d22b167c6cee0/annotated_doc-0.0.7.tar.gz", upload-time = 2026-11-18T11:06:55Z, size = 10764, hashes = { sha256 = "0a30ef8f5322a4173720ae6712dc9a5e58f5a19868f3f167b4b5778db066c2b5" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl", upload-time = 2026-11-18T11:06:54Z, size = 5286, hashes = { sha256 = "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6" } }]
 
 [[packages]]
 name = "annotated-types"
@@ -53,9 +58,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/57/5b/ccd719f903d8b6a
 
 [[packages]]
 name = "caio"
-version = "1.0.0"
-marker = "python_full_version >= '3.11'"
-sdist = { url = "https://files.pythonhosted.org/packages/14/7e/21d62ed8a9fc28de1eeb6fac2049363ba00094c203f61469d5b58463b41c/caio-1.0.0.tar.gz", upload-time = 2026-12-14T11:14:30Z, size = 95613, hashes = { sha256 = "73c0f37b67fd058ecbe46b981177eda48f76c28b98501aae6fb3390b2bc3f815" } }
+version = "0.13.0"
+sdist = { url = "https://files.pythonhosted.org/packages/cc/e8/5f1987c954c88e2ed28636464ce150754643da31df73eb3cc61ee0f0ebf2/caio-0.13.0.tar.gz", upload-time = 2026-12-13T22:53:32Z, size = 101965, hashes = { sha256 = "d8a1a8ac443eea73cf06f7530f92673c55561f16ab0a2c187d4d9f6780d2eb98" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/07/89/8ac66be63f2996ed79d1e22f12ebe36711bcf1c25347b8d7a44d0287244c/caio-0.13.0-py3-none-any.whl", upload-time = 2026-12-13T22:53:31Z, size = 31134, hashes = { sha256 = "8ec40931468f9d88a70f24088e0600eee709d0f8463099081eafcc1983358bf7" } }]
 
 [[packages]]
 name = "certifi"
@@ -83,7 +88,6 @@ wheels = [
 [[packages]]
 name = "click"
 version = "8.5.1"
-marker = "sys_platform != 'emscripten'"
 sdist = { url = "https://files.pythonhosted.org/packages/45/37/edbf1b0707709013c0cf2e8317e03d97ed29bf4cac709fe328904ae92a38/click-8.5.1.tar.gz", upload-time = 2026-11-06T17:37:01Z, size = 399151, hashes = { sha256 = "9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl", upload-time = 2026-11-06T17:36:59Z, size = 126163, hashes = { sha256 = "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37" } }]
 
@@ -123,6 +127,12 @@ sdist = { url = "https://files.pythonhosted.org/packages/85/ac/f882fe3234606340c
 wheels = [{ url = "https://files.pythonhosted.org/packages/a0/7d/0fb19ccdf794c448141461180d5992c50402f69f8515a801bfac7ad65f45/exceptiongroup-1.3.2-py3-none-any.whl", upload-time = 2026-11-19T22:10:15Z, size = 16854, hashes = { sha256 = "41c6a70dfec22050d3d8b43386b059a4dc0bca3f3d40a40971cb206fff1785af" } }]
 
 [[packages]]
+name = "fastapi"
+version = "0.168.4"
+sdist = { url = "https://files.pythonhosted.org/packages/22/6c/d99381b3fdd5762e1bde4242d4a1e104be4c5914f0f1d2acd841febc50ab/fastapi-0.168.4.tar.gz", upload-time = 2026-12-21T14:34:56Z, size = 569264, hashes = { sha256 = "20f79c987662b83fffef28c71b4893335f5019638e05ab99d9da7c836bed107a" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/39/36/29dcafbb49f78f9aa9b421c2f3594de4490cff8e69edeb464cdf4ce4b2ae/fastapi-0.168.4-py3-none-any.whl", upload-time = 2026-12-21T14:34:55Z, size = 165487, hashes = { sha256 = "93a769d406576581ac037d6f4b6a16f065b6a010f4749175a11a20506cafaf66" } }]
+
+[[packages]]
 name = "fastmcp-slim"
 version = "4.2.5"
 sdist = { url = "https://files.pythonhosted.org/packages/66/ae/bedf2135793da694fabce6732d2ae7ca39182c70f6b07ca293260a7d132e/fastmcp_slim-4.2.5.tar.gz", upload-time = 2026-11-23T07:41:30Z, size = 843089, hashes = { sha256 = "bcb07c8f81c223c102da1e6c74dcc547fa1e753b90d5441ead8161cd2d25bd97" } }
@@ -143,9 +153,14 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/ca/32/3d23054a0c8d96f
 [[packages]]
 name = "h11"
 version = "0.16.0"
-marker = "sys_platform != 'emscripten'"
 sdist = { url = "https://files.pythonhosted.org/packages/01/ee/02a2c011bdab74c6fb3c75474d40b3052059d95df7e73351460c8588d963/h11-0.16.0.tar.gz", upload-time = 2025-04-24T03:35:25Z, size = 101250, hashes = { sha256 = "4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl", upload-time = 2025-04-24T03:35:24Z, size = 37515, hashes = { sha256 = "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86" } }]
+
+[[packages]]
+name = "httpcore"
+version = "1.0.9"
+sdist = { url = "https://files.pythonhosted.org/packages/06/94/82699a10bca87a5556c9c59b5963f2d039dbd239f25bc2a63907a05a14cb/httpcore-1.0.9.tar.gz", upload-time = 2025-04-24T22:06:22Z, size = 85484, hashes = { sha256 = "6e34463af53fd2ab5d807f399a9b45ea31c3dfa2276f15a2c3f00afff6e176e8" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/7e/f5/f66802a942d491edb555dd61e3a9961140fd64c90bce1eafd741609d334d/httpcore-1.0.9-py3-none-any.whl", upload-time = 2025-04-24T22:06:20Z, size = 78784, hashes = { sha256 = "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55" } }]
 
 [[packages]]
 name = "httpcore2"
@@ -153,6 +168,12 @@ version = "2.18.1"
 marker = "sys_platform != 'emscripten'"
 sdist = { url = "https://files.pythonhosted.org/packages/5b/0a/1876043c01e3b70e99f7191e7ee27d7814ce78c53bbd45192fe49b4b1f1d/httpcore2-2.18.1.tar.gz", upload-time = 2026-12-07T12:51:55Z, size = 72736, hashes = { sha256 = "102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/3a/99/f09b0debe5548a1c72bda118309d664b281d463670d7afc54094e21784ab/httpcore2-2.18.1-py3-none-any.whl", upload-time = 2026-12-07T12:51:52Z, size = 87299, hashes = { sha256 = "7efa2a2bb6ee1c499859276252e65083b7ac434f9781a96c9a6d7178b9eec252" } }]
+
+[[packages]]
+name = "httpx"
+version = "0.29.0"
+sdist = { url = "https://files.pythonhosted.org/packages/9a/d5/b4d2c4d397b7c0222635cd069098f232fb5cba31f6749e77b339e263b52c/httpx-0.29.0.tar.gz", upload-time = 2026-11-26T15:58:37Z, size = 141642, hashes = { sha256 = "700928ee6c1f4213795e67c47eba8f8553639069fea89199f71d654e38edc593" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/82/c6/dddba524648da23345e446e6413530474e19e44122dba752d34ae7c4ae57/httpx-0.29.0-py3-none-any.whl", upload-time = 2026-11-26T15:58:35Z, size = 73532, hashes = { sha256 = "6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1" } }]
 
 [[packages]]
 name = "httpx2"
@@ -393,6 +414,5 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b
 [[packages]]
 name = "uvicorn"
 version = "0.58.0"
-marker = "sys_platform != 'emscripten'"
 sdist = { url = "https://files.pythonhosted.org/packages/2c/8f/89bff6f7703a2663a234374ee3ae9ec6b99815cb4cfbec2b9f78f781b749/uvicorn-0.58.0.tar.gz", upload-time = 2026-12-16T10:15:27Z, size = 119380, hashes = { sha256 = "fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/0c/91/6f86d2781c752382f77f9b7f1dbbbaafd5172e9cc7b36a9804f99a0d9007/uvicorn-0.58.0-py3-none-any.whl", upload-time = 2026-12-16T10:15:26Z, size = 89603, hashes = { sha256 = "438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e" } }]

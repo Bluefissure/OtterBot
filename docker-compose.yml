@@ -17,7 +17,7 @@ services:
     networks:
       - otterbot_network
   mcp:
-    profiles: ["mcp"]
+    profiles: ["mcp", "agent"]
     build:
       context: .
       dockerfile: Dockerfile.api
@@ -36,7 +36,57 @@ services:
       - otterbot_network
     ports:
       - "127.0.0.1:8002:8002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import http.client as h; c=h.HTTPConnection('127.0.0.1',8002,timeout=2); c.request('POST','/mcp'); exit(0 if c.getresponse().status==401 else 1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     command: ["python", "-m", "uvicorn", "backend.mcp_server:create_app", "--factory", "--host", "0.0.0.0", "--port", "8002", "--no-access-log"]
+  agent-store:
+    profiles: ["agent"]
+    image: redis:8.4-bookworm
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
+    volumes:
+      - agent-data:/data
+    networks:
+      - otterbot_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+  agent:
+    profiles: ["agent"]
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+      args:
+        ENVIRONMENT: agent
+    depends_on:
+      mcp:
+        condition: service_healthy
+      agent-store:
+        condition: service_healthy
+    environment:
+      AGENT_REDIS_URL: redis://agent-store:6379/0
+      AGENT_MCP_URL: http://mcp:8002/mcp
+      AGENT_PROVIDER: ${AGENT_PROVIDER:-openai}
+      AGENT_MODEL:
+      AGENT_BASE_URL:
+      AGENT_API_KEY:
+      AGENT_MCP_KEY:
+      AGENT_COST_USD:
+      AGENT_REQUESTS:
+      AGENT_TOOL_CALLS:
+      AGENT_TOKENS:
+      AGENT_TIMEOUT:
+      QQ_APP_ID:
+      QQ_APP_SECRET:
+    networks:
+      - otterbot_network
+    ports:
+      - "127.0.0.1:8003:8003"
+    command: ["python", "-m", "uvicorn", "backend.qq_agent:create_app", "--factory", "--host", "0.0.0.0", "--port", "8003", "--no-access-log"]
   relay:
     profiles: ["relay"]
     build:
@@ -120,3 +170,4 @@ networks:
   otterbot_network:
 volumes:
   postgres18-data:
+  agent-data:

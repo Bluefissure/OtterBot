@@ -4,10 +4,9 @@ requires-python = ">=3.14"
 
 [[packages]]
 name = "aiofile"
-version = "3.14.0"
-marker = "python_full_version >= '3.11'"
-sdist = { url = "https://files.pythonhosted.org/packages/3c/44/197525c542b37df85ee833888a78870e1d6edc35ad71b4de6c133e322880/aiofile-3.14.0.tar.gz", upload-time = 2026-12-14T11:42:29Z, size = 26915, hashes = { sha256 = "f1ffb649886ebeae06dc7f756d47006310fd1dfa212f42a740e58f01f0ab04e8" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/ea/73/b5d7be849e1ab0abe43a3f6cf6bcc962b9089173bda24de7a2ee1c5a31f4/aiofile-3.14.0-py3-none-any.whl", upload-time = 2026-12-14T11:42:28Z, size = 22950, hashes = { sha256 = "24e86426f7717000016a99635561a7c2c010ec4ff8effdaf3a3b3f5ed3a01326" } }]
+version = "3.13.0"
+sdist = { url = "https://files.pythonhosted.org/packages/51/2e/f49d3f85153483c0e859820f787beeaacecbb2229bc81b8b2376e661f9a3/aiofile-3.13.0.tar.gz", upload-time = 2026-12-13T23:01:15Z, size = 27621, hashes = { sha256 = "38a0d5b5620dc22ac9b3035f26be3ce14f84d6a5edb218b018e67b9aaf6ac153" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/20/b2/4f024bc4fe336ef7149bd966ed8b0e04af8667811143e5a5a598ee837f79/aiofile-3.13.0-py3-none-any.whl", upload-time = 2026-12-13T23:01:14Z, size = 23535, hashes = { sha256 = "6929192b62d7276f67a602d5c06891b95d23fabc6d1e77ad39405feb3ae3d463" } }]
 
 [[packages]]
 name = "alembic"
@@ -65,9 +64,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/57/5b/ccd719f903d8b6a
 
 [[packages]]
 name = "caio"
-version = "1.0.0"
-marker = "python_full_version >= '3.11'"
-sdist = { url = "https://files.pythonhosted.org/packages/14/7e/21d62ed8a9fc28de1eeb6fac2049363ba00094c203f61469d5b58463b41c/caio-1.0.0.tar.gz", upload-time = 2026-12-14T11:14:30Z, size = 95613, hashes = { sha256 = "73c0f37b67fd058ecbe46b981177eda48f76c28b98501aae6fb3390b2bc3f815" } }
+version = "0.13.0"
+sdist = { url = "https://files.pythonhosted.org/packages/cc/e8/5f1987c954c88e2ed28636464ce150754643da31df73eb3cc61ee0f0ebf2/caio-0.13.0.tar.gz", upload-time = 2026-12-13T22:53:32Z, size = 101965, hashes = { sha256 = "d8a1a8ac443eea73cf06f7530f92673c55561f16ab0a2c187d4d9f6780d2eb98" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/07/89/8ac66be63f2996ed79d1e22f12ebe36711bcf1c25347b8d7a44d0287244c/caio-0.13.0-py3-none-any.whl", upload-time = 2026-12-13T22:53:31Z, size = 31134, hashes = { sha256 = "8ec40931468f9d88a70f24088e0600eee709d0f8463099081eafcc1983358bf7" } }]
 
 [[packages]]
 name = "certifi"

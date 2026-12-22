@@ -64,6 +64,21 @@ admin list-keys "$CLIENT_ID"
 支持定价的模型还可设置 `AGENT_COST_USD`。用量按模型响应统计，最后一次调用可能超出阈值；
 需要严格账单上限时也要在供应商侧设置。
 
+## QQ 官方机器人被动回复
+
+在已授权 MCP 应用和模型配置之外，给 `agent` 单独注入 `QQ_APP_ID` 和 `QQ_APP_SECRET`。
+不要把这些变量写入仓库或公开 Compose 展开结果。先完成数据库升级，再执行
+`docker compose --profile agent up -d --build agent`。也可用 `hatch run agent:python -m uvicorn backend.qq_agent:create_app --factory --port 8003 --no-access-log`。
+在官方平台开通群 @ 和私聊事件，配置 HTTPS 回调地址，仅代理 `POST /qq` 至
+`127.0.0.1:8003/qq`。保留原始请求体、签名和时间戳头，保持服务器时钟同步。
+回调完成平台验证后用测试群和私聊分别验收。不要同时运行另一个消费相同事件的旧机器人。
+
+单个应用部署一个实例。仅处理文本，超过 2000 字符或同一发送者一分钟内超过 10 条时不回复。
+事件验签后先写入专用 Redis，再确认回调；按会话分配到四条顺序队列。等待超过 180 秒的消息丢弃。
+回复前取走任务，发送结果不明不重发；取走后发生进程中断可能丢失这一次回复。
+Redis 数据卷包含消息路由和对话数据，限制访问和备份留存；键过期不等于磁盘立即擦除。
+被动回复不调用狩猎主动订阅推送，也不能代替用户更改订阅。
+
 ## 开发检查
 
 ```sh
@@ -74,7 +89,9 @@ hatch run typecheck
 hatch run docs:build
 ```
 
-`pylock.toml` 锁定测试环境，`pylock.runtime.toml` 锁定 Docker 运行环境，`pylock.docs.toml` 锁定文档环境。改完 `pyproject.toml` 或 `properdocs.yml` 后运行 `hatch env lock`。CI 用 `hatch env lock --check` 检查这三份锁。
+改完依赖声明后运行 `UV_CONFIG_FILE="$PWD/.github/lock-target.toml" hatch env lock`。
+CI 用同样的目标平台执行 `hatch env lock --check`，避免因不同 Linux 主机的 glibc 版本导致轮子哈希列表不同。
+此设置仅用于生成和检查锁文件，不要全局设置。`agent` 和 `mcp` 使用各自的独立锁。
 
 ## 容器
 
