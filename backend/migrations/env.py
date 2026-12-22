@@ -1,6 +1,6 @@
 from alembic import context
 
-from backend import catalog, identity, relay_store, relay_worker  # Register all mapped tables on Base.
+from backend import catalog, identity, mcp_registry, relay_store, relay_worker  # Register all mapped tables on Base.
 from backend.config import Settings
 from backend.database import Base, make_engine
 

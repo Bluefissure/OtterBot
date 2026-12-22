@@ -1,0 +1,3 @@
+# Hatch's uv locker selects wheel hashes according to the build host's glibc.
+[pip]
+python-platform = "x86_64-manylinux_2_31"

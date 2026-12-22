@@ -109,9 +109,31 @@ extra-dependencies = [
     "websockets>=17.4,<18",
 ]
 
+[tool.hatch.envs.mcp]
+template = "api"
+extra-dependencies = [
+    "mcp>=2.4,<3", "redis>=7.4,<8", "httpx>=0.28,<1",
+]
+[tool.hatch.envs.agent]
+detached = true
+python = "3.14"
+installer = "uv"
+locked = true
+dependencies = [
+    "pydantic-ai-slim[mcp,openai,anthropic]>=2.83,<3",
+    # aiofile 3.14 requires caio 1.0, with no wheel on the glibc 2.31 lock host.
+    "aiofile>=3.12.3,<3.14",
+    "mcp>=2.4,<3", "redis>=7.4,<8", "pydantic-settings>=2.10,<3",
+    "fastapi>=0.120,<1", "uvicorn>=0.35,<1", "httpx>=0.28,<1", "cryptography>=46,<52",
+]
 [tool.hatch.envs.api-test]
 template = "api"
 extra-dependencies = [
+    "cryptography>=46,<52",
+    "pydantic-ai-slim[mcp,openai,anthropic]>=2.83,<3",
+    # aiofile 3.14 requires caio 1.0, with no wheel on the glibc 2.31 lock host.
+    "aiofile>=3.12.3,<3.14",
+    "mcp>=2.4,<3", "redis>=7.4,<8",
     "httpx>=0.28,<1", "ty", "PyMySQL>=1.1,<2",
     "paho-mqtt>=1.6.1,<2", "pika>=1.5.1,<2", "Pillow>=13.0.0,<14",
     "python-dotenv>=1.2.4,<2", "PyYAML>=6.0.4,<7",

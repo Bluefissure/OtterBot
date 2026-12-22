@@ -1,0 +1,114 @@
+import asyncio
+import os
+import secrets
+import unittest
+from contextlib import AsyncExitStack
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+from uuid import uuid4
+
+from redis.asyncio import Redis
+from sqlalchemy import insert, select, update
+from sqlalchemy.schema import CreateSchema, DropSchema
+from starlette.testclient import TestClient
+
+from backend.database import Base, make_engine
+from backend.identity import User
+from backend.mcp_quota import QuotaExceeded, quota
+from backend.mcp_registry import TOOL_COSTS, MCPAPIKey, MCPClient, MCPPermission, MCPUsageLog, token_hash
+from backend.mcp_server import MCPSettings, create_app
+
+
+@unittest.skipUnless(os.getenv('OTTERBOT_TEST_POSTGRES') == '1' and os.getenv('OTTERBOT_TEST_REDIS_URL'),
+                     'Requires isolated PostgreSQL and Redis')
+class MCPServerTests(unittest.TestCase):
+    def setUp(self):
+        settings = MCPSettings.model_validate({'mcp_redis_url': os.environ['OTTERBOT_TEST_REDIS_URL']})
+        engine = make_engine(settings)
+        self.addCleanup(engine.dispose)
+        schema = f'mcp_http_{uuid4().hex}'
+        with engine.begin() as db:
+            db.execute(CreateSchema(schema))
+        self.addCleanup(self.drop_schema, engine, schema)
+        self.engine = engine.execution_options(schema_translate_map={None: schema})
+        self.keys = ['mcp_' + secrets.token_urlsafe(32) for _ in range(2)]
+        with self.engine.begin() as db:
+            Base.metadata.create_all(db)
+            owner = db.scalar(insert(User).returning(User.id))
+            self.client_id = db.execute(insert(MCPClient).values(
+                owner_id=owner, client_type='third_party', name='Integration', status='active',
+            ).returning(MCPClient.id)).scalar_one()
+            for key in self.keys:
+                db.execute(insert(MCPAPIKey).values(client_id=self.client_id, token_hash=token_hash(key),
+                           prefix=key[:12], expires_at=datetime.now(UTC) + timedelta(hours=1)))
+        with patch('backend.mcp_server.make_engine', return_value=self.engine):
+            app = create_app(settings)
+        self.http = self.enterContext(TestClient(app, base_url='http://localhost:8002'))
+        self.http.headers.update({'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25'})
+
+    @staticmethod
+    def drop_schema(engine, schema):
+        with engine.begin() as db:
+            db.execute(DropSchema(schema, cascade=True))
+
+    def rpc(self, method='tools/list', key=0, **params):
+        headers = {} if key is None else {'Authorization': f'Bearer {self.keys[key]}'}
+        return self.http.post('/mcp', headers=headers, json={
+            'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params,
+        })
+
+    def grant(self):
+        with self.engine.begin() as db:
+            db.execute(insert(MCPPermission).values(client_id=self.client_id, tool='hunt_history'))
+
+    def test_grants_and_disable_apply_without_reconnecting(self):
+        self.assertEqual(self.rpc(key=None).status_code, 401)
+        self.assertEqual(self.rpc().json()['result']['tools'], [])
+        call = {'name': 'hunt_history', 'arguments': {'world_id': 1044}}
+        self.assertEqual(self.rpc('tools/call', **call).json()['error']['code'], -32003)
+        self.grant()
+        self.assertEqual([t['name'] for t in self.rpc().json()['result']['tools']], ['hunt_history'])
+        self.assertFalse(self.rpc('tools/call', **call).json()['result'].get('isError', False))
+        with self.engine.begin() as db:
+            db.execute(update(MCPClient).values(status='disabled'))
+            self.assertEqual(set(db.scalars(select(MCPUsageLog.status))), {'forbidden', 'ok'})
+        self.assertEqual(self.rpc(key=1).status_code, 401)
+
+    def test_independent_game_grants_and_market_weight(self):
+        with self.engine.begin() as db:
+            db.execute(insert(MCPPermission), [
+                {'client_id': self.client_id, 'tool': tool} for tool in TOOL_COSTS
+            ])
+        tools = self.rpc().json()['result']['tools']
+        self.assertEqual({tool['name'] for tool in tools}, set(TOOL_COSTS))
+        reply = self.rpc('tools/call', name='ocean_fishing', arguments={'limit': 1}).json()
+        self.assertIn('result', reply)
+
+        with patch('backend.mcp_server.quota', side_effect=QuotaExceeded(5)) as acquire:
+            reply = self.rpc('tools/call', name='market_price', arguments={'world_id': 1044, 'item_id': 2})
+            self.assertEqual(reply.json()['error']['code'], -32029)
+            self.assertEqual(acquire.call_args.args[-1], 5)
+
+    def test_unknown_tool_does_not_store_caller_input(self):
+        self.grant()
+        response = self.rpc('tools/call', name='untrusted_input', arguments={'openid': 'private'})
+        self.assertEqual(response.json()['error']['code'], -32003)
+        with self.engine.connect() as db:
+            self.assertEqual(db.execute(select(MCPUsageLog.tool, MCPUsageLog.status)).one(), ('unknown', 'forbidden'))
+
+    def test_rotated_keys_share_one_quota(self):
+        self.grant()
+        call = {'name': 'hunt_history', 'arguments': {'world_id': 1044}}
+
+        async def occupy():
+            async with Redis.from_url(os.environ['OTTERBOT_TEST_REDIS_URL']) as redis, AsyncExitStack() as leases:
+                for _ in range(3):
+                    await leases.enter_async_context(quota(redis, self.client_id, 'standard'))
+                for key in range(2):
+                    error = self.rpc('tools/call', key=key, **call).json()['error']
+                    self.assertEqual(error['code'], -32029)
+                    self.assertGreater(error['data']['retry_after'], 0)
+
+        asyncio.run(occupy())
+        with self.engine.connect() as db:
+            self.assertEqual(list(db.scalars(select(MCPUsageLog.status))), ['limited', 'limited'])

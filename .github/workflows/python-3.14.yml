@@ -56,12 +56,13 @@ jobs:
       run: uv tool install --python 3.14 hatch==1.18.2
     - name: Check the lockfile, typecheck, and test
       run: |
-        hatch env lock --check
+        UV_CONFIG_FILE="$PWD/.github/lock-target.toml" hatch env lock --check
         hatch run typecheck
         hatch run test
     - name: Check FastAPI against PostgreSQL 18
       env:
         OTTERBOT_TEST_POSTGRES: "1"
+        OTTERBOT_TEST_REDIS_URL: redis://127.0.0.1:6379/0
         OTTERBOT_TEST_MYSQL: "1"
         OTTERBOT_TEST_AMQP_URL: "amqp://guest:guest@127.0.0.1:5672/%2F"
         MYSQL_PORT: "3307"
