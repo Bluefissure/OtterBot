@@ -14,8 +14,8 @@ from starlette.testclient import TestClient
 
 from backend.database import Base, make_engine
 from backend.identity import User
-from backend.mcp_quota import quota
-from backend.mcp_registry import MCPAPIKey, MCPClient, MCPPermission, MCPUsageLog, token_hash
+from backend.mcp_quota import QuotaExceeded, quota
+from backend.mcp_registry import TOOL_COSTS, MCPAPIKey, MCPClient, MCPPermission, MCPUsageLog, token_hash
 from backend.mcp_server import MCPSettings, create_app
 
 
@@ -73,6 +73,21 @@ class MCPServerTests(unittest.TestCase):
             db.execute(update(MCPClient).values(status='disabled'))
             self.assertEqual(set(db.scalars(select(MCPUsageLog.status))), {'forbidden', 'ok'})
         self.assertEqual(self.rpc(key=1).status_code, 401)
+
+    def test_independent_game_grants_and_market_weight(self):
+        with self.engine.begin() as db:
+            db.execute(insert(MCPPermission), [
+                {'client_id': self.client_id, 'tool': tool} for tool in TOOL_COSTS
+            ])
+        tools = self.rpc().json()['result']['tools']
+        self.assertEqual({tool['name'] for tool in tools}, set(TOOL_COSTS))
+        reply = self.rpc('tools/call', name='ocean_fishing', arguments={'limit': 1}).json()
+        self.assertIn('result', reply)
+
+        with patch('backend.mcp_server.quota', side_effect=QuotaExceeded(5)) as acquire:
+            reply = self.rpc('tools/call', name='market_price', arguments={'world_id': 1044, 'item_id': 2})
+            self.assertEqual(reply.json()['error']['code'], -32029)
+            self.assertEqual(acquire.call_args.args[-1], 5)
 
     def test_unknown_tool_does_not_store_caller_input(self):
         self.grant()

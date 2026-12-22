@@ -54,9 +54,15 @@ class MCPAPIKey(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+TOOL_COSTS = {
+    "hunt_history": 1, "world_search": 1, "weather_forecast": 1,
+    "fishing_windows": 1, "ocean_fishing": 1, "item_search": 1, "market_price": 5,
+}
+
+
 class MCPPermission(Base):
     __tablename__ = "mcp_permissions"
-    __table_args__ = (CheckConstraint("tool = 'hunt_history'"),)
+    __table_args__ = (CheckConstraint(f"tool IN {tuple(TOOL_COSTS)}", name="mcp_permissions_tool_check"),)
 
     client_id: Mapped[UUID] = mapped_column(ForeignKey("mcp_clients.id", ondelete="CASCADE"), primary_key=True)
     tool: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -108,7 +114,7 @@ def authenticate(engine: Engine, token: str) -> Principal | None:
 
 def audit(engine: Engine, client_id: UUID, tool: str, status: str, elapsed_ms: int) -> None:
     """Record a tool name and outcome label, never arguments, exceptions or credentials."""
-    if tool not in ("hunt_history", "unknown") or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", status):
+    if (tool != "unknown" and tool not in TOOL_COSTS) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", status):
         raise ValueError("Invalid MCP usage labels")
     with engine.begin() as db:
         db.execute(insert(MCPUsageLog).values(

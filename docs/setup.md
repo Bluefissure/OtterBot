@@ -32,7 +32,20 @@ admin list-keys "$CLIENT_ID"
 每个请求都带 `Authorization: Bearer <应用密钥>`，不支持动态注册或 OAuth 登录。
 `hunt_history` 使用游戏世界编号 `world_id`，`limit` 取 1–50，默认 20。授权只覆盖公开查询，
 不代表用户或群。无效密钥返回 HTTP 401；未授权工具返回 MCP -32003，超额返回 -32029
-和 `retry_after` 秒数。每次获准查询消耗 1 点，同一应用所有密钥共享 Redis 配额。
+和 `retry_after` 秒数。同一应用所有密钥共享 Redis 配额。
+除市场价格每次 5 点外，所有工具每次 1 点。升级到 0007 不会自动扩权，
+需分别 `admin grant "$CLIENT_ID" 工具名`。降级到 0006 会删除新增工具的授权。
+
+| 工具 | 查询内容 |
+|---|---|
+| `world_search` | 按中文服名查游戏世界编号，留空列出可用世界 |
+| `hunt_history` | 近 14 天公开狩猎时钟 |
+| `weather_forecast` | 按中文区域名或别名查当前及后续天气 |
+| `fishing_windows` | 按区域、前后天气和艾欧泽亚小时筛选未来 7 天的时段；需自行提供鱼的条件 |
+| `ocean_fishing` | 海钓报名时间和航线 |
+| `item_search` | 搜索中文物品及编号，需要访问 XIVAPI |
+| `market_price` | 按世界和物品编号获取 Universalis 挂牌价及数据更新时间 |
+
 标准、合作、内部应用每分钟分别 30、120、600 点，每个 UTC 日分别 2000、20000、100000 点，
 并发分别 3、10、30。Redis 不可用时拒绝工具调用。审计只记录应用、工具、状态、时间与耗时。
 

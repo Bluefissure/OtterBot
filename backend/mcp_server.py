@@ -11,17 +11,21 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import Field, SecretStr
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from backend.catalog import World
 from backend.config import Settings
 from backend.database import make_engine
 from backend.hunt_query import hunt_history
 from backend.mcp_quota import QuotaExceeded, quota
-from backend.mcp_registry import Principal, audit, authenticate
+from backend.market import item_search, market_price
+from backend.mcp_registry import TOOL_COSTS, Principal, audit, authenticate
+from backend.ocean import ocean_fishing
+from backend.weather import fishing_windows, weather_forecast
 
 
 class MCPSettings(Settings):
@@ -71,12 +75,12 @@ class ToolPolicy(MethodMiddleware):
         start = monotonic()
         status = 'error'
         # Never persist arbitrary client-provided names or arguments in the audit log.
-        tool = params.name if params.name == 'hunt_history' else 'unknown'
+        tool = params.name if params.name in TOOL_COSTS else 'unknown'
         try:
             if tool == 'unknown' or tool not in principal.tools:
                 status = 'forbidden'
                 raise MCPError(-32003, 'Tool not permitted')
-            async with asyncio.timeout(30), quota(self.redis, principal.client_id, principal.tier):
+            async with asyncio.timeout(30), quota(self.redis, principal.client_id, principal.tier, TOOL_COSTS[tool]):
                 result = await call_next(ctx, params)
                 if not isinstance(result, types.CallToolResult) or result.is_error:
                     raise MCPError(-32603, 'Tool failed')
@@ -109,6 +113,20 @@ def create_app(settings: MCPSettings | None = None):
             return await asyncio.to_thread(hunt_history, engine, world_id, limit=limit)
         except SQLAlchemyError:
             raise MCPError(-32603, 'Database unavailable') from None
+
+    read_only = types.ToolAnnotations(read_only_hint=True)
+
+    @server.tool(annotations=read_only)
+    def world_search(query: Annotated[str, Field(max_length=32)] = '') -> list[dict]:
+        """Resolve a Chinese server name to the numeric world_id for hunts and markets. Empty lists all."""
+        statement = select(World.world_id, World.name).where(World.world_id > 0).order_by(World.world_id)
+        if query.strip():
+            statement = statement.where(World.name.contains(query.strip(), autoescape=True))
+        with engine.connect() as db:
+            return [dict(row) for row in db.execute(statement).mappings()]
+
+    for function in (weather_forecast, fishing_windows, ocean_fishing, item_search, market_price):
+        server.tool(annotations=read_only)(function)
 
     security = TransportSecuritySettings(allowed_hosts=settings.mcp_allowed_hosts, allowed_origins=[])
     app = server.streamable_http_app(stateless_http=True, json_response=True,

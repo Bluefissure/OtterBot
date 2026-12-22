@@ -112,7 +112,7 @@ extra-dependencies = [
 [tool.hatch.envs.mcp]
 template = "api"
 extra-dependencies = [
-    "mcp>=2.4,<3", "redis>=7.4,<8",
+    "mcp>=2.4,<3", "redis>=7.4,<8", "httpx>=0.28,<1",
 ]
 [tool.hatch.envs.api-test]
 template = "api"

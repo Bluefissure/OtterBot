@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from backend.config import Settings
 from backend.database import make_engine
-from backend.mcp_registry import MCPAPIKey, MCPClient, MCPPermission, token_hash
+from backend.mcp_registry import TOOL_COSTS, MCPAPIKey, MCPClient, MCPPermission, token_hash
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -31,7 +31,7 @@ def _parser() -> argparse.ArgumentParser:
         sub = commands.add_parser(command)
         sub.add_argument("key_id" if command in ("rotate", "revoke-key") else "client_id", type=UUID)
         if command in ("grant", "revoke"):
-            sub.add_argument("tool", choices=("hunt_history",))
+            sub.add_argument("tool", choices=tuple(TOOL_COSTS))
         if command in ("issue", "rotate"):
             sub.add_argument("--ttl-days", type=int, default=90, help="new key lifetime in days (default: 90)")
         if command == "rotate":
