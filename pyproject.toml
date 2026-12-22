@@ -82,3 +82,25 @@ typecheck = "ty check --python-version 3.14 utils/hunt_relay/config.py utils/hun
 
 [tool.hatch.envs.runtime]
 dependencies = []
+
+[tool.hatch.envs.api]
+detached = true
+python = "3.14"
+installer = "uv"
+locked = true
+dependencies = [
+    "alembic>=1.16,<2",
+    "fastapi>=0.120,<1",
+    "psycopg[binary]>=3.3.9,<4",
+    "pydantic-settings>=2.10,<3",
+    "SQLAlchemy>=2.0,<3",
+    "uvicorn>=0.35,<1",
+]
+
+[tool.hatch.envs.api-test]
+template = "api"
+extra-dependencies = ["httpx>=0.28,<1", "ty"]
+
+[tool.hatch.envs.api-test.scripts]
+typecheck = "ty check --python-version 3.14 backend tests"
+test = "python -m unittest discover -s tests -v"
