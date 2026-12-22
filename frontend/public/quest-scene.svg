@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1600 360" preserveAspectRatio="xMidYMid slice">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#9ce1d5"/><stop offset=".7" stop-color="#fff9c7"/><stop offset="1" stop-color="#a4dfad"/></linearGradient>
+ <linearGradient id="haze"><stop stop-color="#e4f8ec"/><stop offset=".36" stop-color="#e8fae9"/><stop offset=".67" stop-color="#fff9d5" stop-opacity="0"/></linearGradient>
+ <linearGradient id="wood"><stop stop-color="#344f45"/><stop offset=".55" stop-color="#766349"/><stop offset="1" stop-color="#9c8053"/></linearGradient>
+ <linearGradient id="roof" x2=".3" y2="1"><stop stop-color="#ccdf72"/><stop offset="1" stop-color="#478a59"/></linearGradient>
+ <g id="bough"><path fill="#39836a" d="M0 0Q-40 47-87 25Q-148 69-166 10Q-214 4-194-42Q-187-77-120-73Q-78-123-34-78Q45-100 52-42Q95 1 0 0"/><path fill="#71b868" d="M-196-27Q-244-62-174-99Q-122-144-85-108Q-38-145 12-106Q68-114 57-52Q18-18-19-38Q-75 1-113-25Q-168 5-196-27"/><path fill="#acd868" d="M-187-63Q-163-122-106-102Q-62-146-27-99Q7-118 32-83Q-9-94-46-63Q-99-80-120-54Q-151-73-187-63"/></g>
+ <g id="hall" stroke="#62583d" stroke-width="4" stroke-linejoin="round">
+ <path fill="#f9d893" d="M-68 0H68L60 99H-60Z"/><path fill="#8f6643" d="M-71 10H71V21H-71ZM-73 84H73V99H-73Z"/>
+ <path fill="#5e5940" d="M-18 94V50Q0 19 18 50V94Z"/><path fill="#fff59b" d="M-50 43Q-41 26-32 43V67H-50ZM32 43Q41 26 50 43V67H32Z"/>
+ <path fill="url(#roof)" d="M0-110Q4-38 100-7Q0 40-100-7Q-8-32 0-110Z"/><path fill="none" stroke="#dbdc7d" d="M-73-11Q0 12 73-11M-46-27Q0-15 46-27M0-80Q-8-26-46-2M0-80Q8-26 46-2"/>
+ <path fill="#ffc968" d="M0-125L8-110L0-96L-8-110Z"/></g>
+ <g id="lamp" stroke="#735c39" stroke-width="3"><path d="M0-96V0"/><path fill="#ffdf71" d="M0-5Q-24 13 0 35Q24 13 0-5Z"/><path d="M-10 3H10M-9 26H9M0 35V46"/></g>
+ <path id="spark" fill="#fffead" d="M0-10Q1-1 7 0Q1 1 0 10Q-1 1-7 0Q-1-1 0-10"/>
+</defs>
+<path fill="url(#sky)" d="M0 0H1600V360H0Z"/>
+<circle fill="#fffdd7" cx="978" cy="99" r="65"/>
+<path fill="#83c5a1" opacity=".58" d="M0 244Q300 87 637 151Q769 70 902 193Q945 166 1010 209Q1092 157 1124 173Q1210 76 1600 92V319H0Z"/>
+<g opacity=".42" fill="#47967a"><path d="M590 0H745Q651 166 772 287L524 311Q690 185 590 0M1150 0H1234Q1152 175 1278 263H1075Q1177 113 1150 0"/><use xlink:href="#bough" x="906" y="61"/><use xlink:href="#bough" x="1240" y="33"/></g>
+<path fill="#74ae76" d="M0 269Q540 191 744 266Q859 206 1003 272Q1210 182 1600 205V360H0Z"/>
+<use xlink:href="#hall" transform="translate(1060 185) scale(.65)"/><use xlink:href="#hall" transform="translate(1367 150) scale(.86)"/>
+<path fill="url(#wood)" d="M766-30H885L856 55Q1004 20 1023-27H1070Q998 66 855 93Q802 225 941 274L679 298Q822 169 766-30"/>
+<path fill="none" stroke="#a48a55" stroke-width="8" d="M794 0Q840 189 764 246M837 104Q815 208 867 237"/>
+<use xlink:href="#lamp" x="926" y="117"/><use xlink:href="#bough" x="866" y="37"/><use xlink:href="#bough" x="755" y="64"/>
+<use xlink:href="#hall" transform="translate(826 192) scale(.92)"/>
+<path fill="#62bcb0" d="M0 298Q667 264 967 282T1600 255V360H0Z"/>
+<path stroke="#c8f4c3" stroke-width="4" stroke-linecap="round" d="M720 312H894M877 330H967M1034 309H1200M982 345H1101M1208 328H1350"/>
+<g stroke="#715138" stroke-width="6" fill="none"><path d="M897 269Q1052 201 1222 271M920 258V298M964 241V279M1010 232V270M1058 229V264M1106 233V271M1154 244V278M1195 254V300"/><path fill="#c88c51" d="M885 296Q1053 224 1239 294V318Q1053 241 885 321Z"/></g>
+<path fill="url(#wood)" d="M1447-20Q1480 152 1398 219Q1332 270 1215 292Q1395 273 1425 254Q1380 313 1306 334L1600 360V0Z"/>
+<path fill="none" stroke="#a27c51" stroke-width="10" d="M1543 0Q1523 205 1453 253M1494 0Q1504 178 1408 229"/>
+<use xlink:href="#lamp" x="1407" y="88"/><use xlink:href="#lamp" x="1544" y="145"/>
+<use xlink:href="#bough" x="1564" y="92"/><use xlink:href="#bough" x="1413" y="25"/><use xlink:href="#bough" x="1651" y="40"/>
+<use xlink:href="#bough" x="796" y="407"/><use xlink:href="#bough" x="1470" y="415"/><use xlink:href="#bough" x="1645" y="366"/>
+<path fill="url(#haze)" d="M0 0H1600V360H0Z"/>
+<use xlink:href="#spark" x="751" y="123"/><use xlink:href="#spark" x="961" y="191"/><use xlink:href="#spark" x="1433" y="168"/><use xlink:href="#spark" x="1509" y="253"/><use xlink:href="#spark" x="1118" y="90"/>
+</svg>

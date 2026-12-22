@@ -26,7 +26,11 @@ admin list-keys "$CLIENT_ID"
 ```
 
 签发和轮换只返回一次密钥，直接交付给应用的密钥管理器，不要记录输出。默认有效期 90 天。
-`admin rotate "$KEY_ID"` 允许新旧密钥重叠一小时；泄露时立即 `admin revoke-key "$KEY_ID"`。
+签发或轮换时可用 `--ttl-days` 指定 1–3650 天，或显式加 `--no-expiry` 选择无上限。
+应用所有者可在开发者中心添加、修改或清空密钥备注（最多 128 字），不要在备注中填写机密。
+`admin rotate "$KEY_ID"` 继承备注，默认允许新旧密钥重叠一小时；旧密钥即使原为永久也会到期，
+原剩余期限更短时不会延长。泄露时立即 `admin revoke-key "$KEY_ID"`。
+从 0012 降级到 0011 会清除备注并让永久密钥立即过期，已有有限期限不变。
 `admin revoke "$CLIENT_ID" hunt_history` 撤销工具权限，`admin disable "$CLIENT_ID"` 停用整个应用。
 
 每个请求都带 `Authorization: Bearer <应用密钥>`，不支持动态注册或 OAuth 登录。
@@ -79,6 +83,51 @@ admin list-keys "$CLIENT_ID"
 Redis 数据卷包含消息路由和对话数据，限制访问和备份留存；键过期不等于磁盘立即擦除。
 被动回复不调用狩猎主动订阅推送，也不能代替用户更改订阅。
 
+## 新版网站
+
+在 `frontend/` 使用 Node.js 24，执行 `npm ci`、`npm run build` 和 `npm run preview`。
+本机开发使用 `npm run dev`，`/api/` 代理到 `127.0.0.1:8001`。先对目标 PostgreSQL
+运行 `hatch run api:alembic upgrade head`，再用 `hatch run api:uvicorn backend.main:app --port 8001 --no-access-log` 启动 API。
+使用 Compose 时，完成数据库迁移后运行 `docker compose --profile frontend up -d --build frontend`；
+站点仅监听 `127.0.0.1:8080`，由外部 HTTPS 反向代理提供同源访问。不要记录 OAuth 回调的查询参数。
+上线前按 [Docker 入口与发布](docker.md#入口与发布) 配置可信代理、旧站分流和静态资源保留；
+默认直连模式忽略转发头，放在代理后会按代理地址共享邮箱限流。
+
+- 在 API 环境设置 `OTTERBOT_WEB_ORIGIN`（HTTPS 站点源，无尾斜杠）。未启用任何登录方式时仍可访问公开页面。
+  反向代理应覆盖客户端提供的转发头，API 仅信任受控代理的来源地址，以便按客户端限速。不要记录认证请求正文。
+- 邮箱登录和人工重置：数据库升级至 0011 或更新版本。已有的已验证邮箱账号可直接用密码登录，不依赖发信服务。
+  未配置 SMTP 时不开放邮箱注册或绑定。不会自动导入旧站账号，也不能用重置码注册。
+- 忘记密码的用户在交流群私聊管理员。管理员须通过已验证邮箱、已关联身份等独立渠道核实账号归属和私聊对象；
+  不能仅凭自报邮箱、昵称、QQ 号或截图签发。无法核实就拒绝，不向申请人透露账号是否存在。不要索要密码。
+  仅授权人员可在与 API 使用同一数据库的受控交互终端执行
+  `python -m backend.password_reset --reviewer <管理员标识>`，按提示输入已核实邮箱并确认。
+  终端必须关闭录屏和会话日志；不要通过群聊、工单、命令参数或日志传递重置码。
+  将重置码私发给本人，在个人中心「忘记密码」设置新密码。重置码 10 分钟内有效，单次使用，错误 5 次或重新签发即失效。
+  重设成功后退出所有设备。审核记录保留管理员标识、账号 ID、时间、错误次数和结果，不记录密码或重置码。
+- 如需启用邮箱注册和绑定，在 API 环境同时提供 `OTTERBOT_SMTP_HOST`、`OTTERBOT_SMTP_PORT`、
+  `OTTERBOT_SMTP_TLS`（`ssl` 通常用 465，`starttls` 通常用 587）、`OTTERBOT_SMTP_FROM`、
+  `OTTERBOT_SMTP_USERNAME` 和 `OTTERBOT_SMTP_PASSWORD`，重启 API。使用受信任证书和专用发信账号，
+  密码通过部署环境注入，不写入仓库。验证码有效期 10 分钟，每个邮箱每分钟最多申请一次、每小时最多五次。
+  即使启用 SMTP，密码重置仍须人工审核。
+- QQ 互联可选：设置 `OTTERBOT_QQ_CONNECT_APP_ID` 和 `OTTERBOT_QQ_CONNECT_APP_SECRET`，
+  登记回调地址为站点源加 `/api/account/callback`。已有账号请先登录再绑定另一种方式；不会按邮箱合并账号。
+- `SEE_API_KEY` 只交给 API 服务。图库列表需登录，上传到 S.EE 的原图链接则可公开访问；
+  从图库移除不会撤销外链。数据库升级不会自动导入历史图片或旧账号。
+- 如需补充公开领养名单，在 API 进程中设置 `OTTERBOT_PUBLIC_BOTS_FILE` 指向只读 UTF-8 JSON 数组文件。
+  容器部署需单独只读挂载该文件。仅允许公开的机器人记录，字段为 `public`（必须为 true）、
+  `name`、`user_id`（数字字符串）、`auto_accept_friend` 和 `auto_accept_invite`（布尔值）。
+  不要直接挂载旧版配置或数据库备份。
+- 在「我的领养」提交、更新或撤回申请。未登录时先到个人中心用邮箱和密码登录，或使用已启用的 QQ 登录。
+  每个账号最多两只，待核验的申请也占用名额。申请默认不公开，提交不代表机器人已接入。
+  网站不接收客户端密码、Token 或回调地址，也不会修改已有的 OneBot 配置。
+- 运营人员在与 API 使用相同数据库和公开名单的受限终端运行 `python -m backend.adoption list`，
+  不要公开输出。通过所填机器人 QQ 私下核对当前申请编号，独立确认申请人控制该账号、OneBot 已接入，
+  且昵称和自动接受设置与申请一致。若只读名单中已有相同号码，先从名单源移除该条目，
+  再运行 `python -m backend.adoption verify <申请UUID>`。仅核验通过且申请人同意公开的申请会展示。
+  修改昵称或自动接受设置会生成新申请编号，需要重新核验。仅修改公开范围无需重审。
+  取消核验用 `python -m backend.adoption revoke <申请UUID>`，原编号失效。撤回领养只删除本站记录，不会关闭客户端。
+- 开发者可提交应用、管理已批准应用的密钥。审批和授权仍通过管理员命令完成。
+
 ## 开发检查
 
 ```sh
@@ -96,6 +145,61 @@ CI 用同样的目标平台执行 `hatch env lock --check`，避免因不同 Lin
 ## 容器
 
 开发栈是 PostgreSQL 18、Redis 和 RabbitMQ 4.2，见 [Docker](docker.md)。这是空库，不导入线上 MySQL。
+
+## 群主管理
+
+「个人中心 → 我的群聊」仅管理已登记官方群的 Sonar 满血 S 级狩猎订阅。按服务器选择所有 S 级或具体版本，
+关闭某一项不会关闭其他匹配项。推送仍需单独启用接收、队列和发送进程。
+
+先为官方机器人申请[获取群基本信息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html)
+白名单。仅在已确认应用关联后向 API 安全注入 `QQ_APP_ID`、`QQ_APP_SECRET` 和 `OTTERBOT_GROUP_UNION_ISSUER`
+（群主统一标识的已核验签发范围）。现有群登记和同范围的 `union` 身份绑定只用于筛选候选，
+不会通过群号、群成员、开发者身份或网站登录自动登记。每次查看和修改都实时向 QQ 核对群和群主；
+未获权限、缺少群主统一标识或核验失败时不开放管理。
+
+Compose 仅将 `OTTERBOT_GROUP_QQ_APP_ID`、`OTTERBOT_GROUP_QQ_APP_SECRET` 映射为 API 内的
+`QQ_APP_ID`、`QQ_APP_SECRET`，另传同名 `OTTERBOT_GROUP_UNION_ISSUER`。默认留空，不继承
+agent 的凭据，也不使用 QQ 互联登录密钥。通过部署密钥管理单独授权最小权限应用，确认它能访问
+登记的应用范围内群 OpenID；不能隔离权限时不要开通。禁止把展开后的 Compose 配置写入日志。
+仅由授权管理员根据可审计的官方应用登记和同签发方身份核验记录维护 `OfficialGroup` 和 `union`
+绑定；退出群或授权撤销时同步撤销登记或绑定。上线用已登记测试群分别验证群主可见、非群主不可见和
+撤销后不可写，空列表不能证明核验成功。
+
+在已获授权的独立运行环境中，操作者可预注入 `QQ_APP_ID`、`QQ_APP_SECRET` 和受控测试群的
+`QQ_TEST_GROUP_OPENID`，使用 API Python 环境执行一次 `python -m backend.qq_group_info`。
+不要将值放入命令行或聊天。命令只换取访问令牌并查询一次群信息，不发送消息或修改群设置。
+输出仅含 HTTP 状态、业务码和两个群主字段是否存在。`11253` 表示无接口权限；
+只有群标识匹配且返回群主统一标识时退出码为 0，并不证明任意网站账号有管理权。
+缺少输入或网络失败时状态可为空，不能据此判断白名单。
+
+## 恢复旧图库索引
+
+旧图库要求登录，旧记录没有公开授权标记。仅在授权范围内恢复到同样要求登录的图库。
+此工具只恢复外链索引，不下载、探测或重新发布图片，不恢复失效的图片文件。不要提供数据库备份、凭据或用户资料。
+
+由有权限的管理员在隔离副本中只读提取 `ffxivbot_image` 的 `key` 和 `url`。
+若 `path` 已是完整地址，优先使用它；否则仅在 `url` 为空时用 `domain` 拼接 `path`。
+逐条确认收录权限并移除含个人信息或签名的链接，脱敏分类。仅保留 `key` 和 `url` 两字段。
+不要导出上传人、机器人、`img_hash` 或原始文件名。仅交付 UTF-8 JSONL，每行一个对象，例如：
+
+```json
+{"key":"合成","url":"https://gallery.invalid/demo.png"}
+```
+
+仅收 HTTPS 直链，域名限 `i.loli.net`、`s2.loli.net`、旧别名 `i.loli.io`（规范为 `i.loli.net`）
+和演练域名 `gallery.invalid`，不接受查询参数、片段或凭据。分类最多 32 字符。
+用 `POSTGRES_*` 指向已完成迁移的独立测试库，`--database` 必须与 `POSTGRES_DB` 一致。
+
+```sh
+hatch run api:python -m backend.import_gallery sample.jsonl --database gallery_test
+hatch run api:python -m backend.import_gallery sample.jsonl --database gallery_test --apply batch.json
+hatch run api:python -m backend.import_gallery sample.jsonl --database gallery_test --rollback batch.json
+```
+
+默认只预检，`missing` 为待新增数。同一地址在输入中有冲突则整批拒绝；库内已有地址始终跳过，
+不覆盖分类或归属。新增记录无所有者。每次写入使用全新回执文件，妥善保管原始输入和回执，
+仅对成功提交的批次回滚。回滚校验输入摘要、目标表、批次行号和行版本，任一记录已改动则整批拒绝。
+删除索引不会删除外链文件。
 
 ## 从 MySQL 5.7 迁移到 PostgreSQL 18
 

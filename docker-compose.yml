@@ -101,6 +101,16 @@ services:
     networks:
       - otterbot_network
     command: ["receive", "sonar"]
+  frontend:
+    profiles: ["frontend"]
+    build: ./frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - frontend_network
+    ports:
+      - "127.0.0.1:8080:80"
   api:
     build:
       context: .
@@ -111,8 +121,23 @@ services:
     environment:
       <<: *postgres
       POSTGRES_HOST: db
+      OTTERBOT_WEB_ORIGIN: ${OTTERBOT_WEB_ORIGIN:-}
+      QQ_APP_ID: ${OTTERBOT_GROUP_QQ_APP_ID:-}
+      QQ_APP_SECRET: ${OTTERBOT_GROUP_QQ_APP_SECRET:-}
+      OTTERBOT_GROUP_UNION_ISSUER: ${OTTERBOT_GROUP_UNION_ISSUER:-}
+      OTTERBOT_PUBLIC_BOTS_FILE: ${OTTERBOT_PUBLIC_BOTS_FILE:-}
+      OTTERBOT_QQ_CONNECT_APP_ID: ${OTTERBOT_QQ_CONNECT_APP_ID:-}
+      OTTERBOT_QQ_CONNECT_APP_SECRET: ${OTTERBOT_QQ_CONNECT_APP_SECRET:-}
+      OTTERBOT_SMTP_HOST: ${OTTERBOT_SMTP_HOST:-}
+      OTTERBOT_SMTP_PORT: ${OTTERBOT_SMTP_PORT:-}
+      OTTERBOT_SMTP_TLS: ${OTTERBOT_SMTP_TLS:-}
+      OTTERBOT_SMTP_FROM: ${OTTERBOT_SMTP_FROM:-}
+      OTTERBOT_SMTP_USERNAME: ${OTTERBOT_SMTP_USERNAME:-}
+      OTTERBOT_SMTP_PASSWORD: ${OTTERBOT_SMTP_PASSWORD:-}
+      SEE_API_KEY: ${SEE_API_KEY:-}
     networks:
       - otterbot_network
+      - frontend_network
     ports:
       - "127.0.0.1:8001:8001"
     healthcheck:
@@ -168,6 +193,7 @@ services:
       - otterbot_network
 networks:
   otterbot_network:
+  frontend_network:
 volumes:
   postgres18-data:
   agent-data:

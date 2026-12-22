@@ -17,6 +17,7 @@ utils/nohup.out
 utils/log
 utils/secret/
 .idea
+.lavish/
 *.swp
 lib/
 collectstatic/

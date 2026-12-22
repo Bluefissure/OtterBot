@@ -1,0 +1,17 @@
+# Opt-in for a dedicated host HTTPS proxy on the loopback-published port.
+services:
+  frontend:
+    environment:
+      EDGE_PROXY_IP: ${OTTERBOT_EDGE_GATEWAY:?Set the trusted host bridge IPv4 address}
+    networks:
+      frontend_network:
+        ipv4_address: ${OTTERBOT_FRONTEND_IP:?Reserve a frontend IPv4 address}
+  api:
+    environment:
+      FORWARDED_ALLOW_IPS: ${OTTERBOT_FRONTEND_IP:?Reserve a frontend IPv4 address}
+networks:
+  frontend_network:
+    ipam:
+      config:
+        - subnet: ${OTTERBOT_EDGE_SUBNET:?Select an unused private IPv4 subnet}
+          gateway: ${OTTERBOT_EDGE_GATEWAY:?Set the trusted host bridge IPv4 address}

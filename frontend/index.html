@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/tata.webp" />
+    <title>OtterBot</title>
+    <script>
+      try {
+        if (localStorage.getItem('otter-theme') === 'dark') document.documentElement.dataset.theme = 'dark'
+      } catch { /* Storage may be disabled. */ }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

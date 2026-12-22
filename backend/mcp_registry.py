@@ -49,7 +49,8 @@ class MCPAPIKey(Base):
     token_hash: Mapped[bytes] = mapped_column(unique=True)
     prefix: Mapped[str] = mapped_column(String(12))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str | None] = mapped_column(String(128))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -102,7 +103,7 @@ def authenticate(engine: Engine, token: str) -> Principal | None:
         match = db.execute(update(MCPAPIKey).where(
             MCPAPIKey.token_hash == token_hash(token),
             MCPAPIKey.revoked_at.is_(None),
-            MCPAPIKey.expires_at > func.now(),
+            MCPAPIKey.expires_at.is_(None) | (MCPAPIKey.expires_at > func.now()),
             MCPAPIKey.client_id == MCPClient.id,
             MCPClient.status == "active",
         ).values(last_used_at=func.now()).returning(MCPAPIKey.client_id, MCPClient.tier)).one_or_none()

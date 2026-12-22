@@ -1,0 +1,182 @@
+import asyncio
+import os
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import event, insert, select, update
+
+from backend import web_groups
+from backend.catalog import World
+from backend.config import Settings
+from backend.database import Base, make_engine
+from backend.identity import HuntSubscription, OfficialGroup, QQIdentity, User
+from backend.web_account import require_user
+
+URL = '/api/account/groups'
+WRITE = URL + '/1/subscriptions'
+BODY = {'world_id': 2, 'rank': 'S', 'enabled': True}
+GROUP = 'a' * 32
+
+
+@unittest.skipUnless(os.getenv('OTTERBOT_TEST_POSTGRES') == '1', 'isolated PostgreSQL required')
+class GroupTests(unittest.TestCase):
+    def setUp(self):
+        engine = self.engine = make_engine(Settings())
+        self.addCleanup(engine.dispose)
+        schema = 'groups_' + uuid4().hex
+        with engine.begin() as db:
+            db.exec_driver_sql(f'CREATE SCHEMA {schema}')
+
+        @self.addCleanup
+        def cleanup():
+            with engine.begin() as db:
+                db.exec_driver_sql(f'DROP SCHEMA {schema} CASCADE')
+
+        @event.listens_for(engine, 'begin')
+        def scope(db):
+            db.exec_driver_sql(f'SET LOCAL search_path TO {schema}')
+
+        Base.metadata.create_all(engine)
+        self.user = uuid4()
+        with engine.begin() as db:
+            db.execute(insert(User).values(id=self.user))
+            db.execute(insert(QQIdentity).values(kind='union', user_id=self.user, issuer='scope', subject='owner'))
+            db.execute(insert(OfficialGroup).values(id=1, app_id='bot', group_openid=GROUP,
+                       union_issuer='scope', owner_union_openid='owner'))
+            db.execute(insert(World).values(id=2, name='测试', area_id=1, group_id=1, alter_names='[]', world_id=22))
+        self.app = FastAPI()
+        self.app.state.engine = engine
+        self.app.include_router(web_groups.router, prefix='/api')
+        self.client = self.enterContext(TestClient(self.app, headers={'origin': 'https://test.invalid'}))
+        self.enterContext(patch.dict(os.environ, QQ_APP_ID='bot', QQ_APP_SECRET='test',
+                                      OTTERBOT_GROUP_UNION_ISSUER='scope', OTTERBOT_WEB_ORIGIN='https://test.invalid'))
+        self.app.dependency_overrides[require_user] = lambda: self.user
+        self.result: dict[str, object] = {'group_openid': GROUP, 'owner_union_openid': 'owner'}
+        self.calls = 0
+        client = httpx.AsyncClient
+        self.enterContext(patch('backend.qq_group_info.httpx.AsyncClient', lambda **kwargs: client(
+            transport=httpx.MockTransport(self.qq), **kwargs)))
+
+    def qq(self, req):
+        if req.url.path == '/app/getAppAccessToken':
+            return httpx.Response(200, json={'access_token': 'test'})
+        self.assertEqual(req.url.path, f'/v2/groups/{GROUP}/info')
+        self.assertEqual(req.headers['authorization'], 'QQBot test')
+        self.calls += 1
+        return httpx.Response(200, json=self.result)
+
+    def test_only_delivery_worlds_can_be_enabled_but_old_subscriptions_can_close(self):
+        with self.engine.begin() as db:
+            for key, game in [(3, 22), (4, 0), (5, -1)]:
+                db.execute(insert(World).values(id=key, name=str(key), world_id=game,
+                                                area_id=1, group_id=1, alter_names='[]'))
+                db.execute(insert(HuntSubscription).values(official_group_id=1, world_id=key,
+                                                           rank='S', enabled=True))
+        data = self.client.get(URL).json()
+        self.assertEqual(data['worlds'], [{'id': 2, 'name': '测试'}])
+        self.assertEqual([data['versions'][r] for r in ('90', '100')], ['6.0', '7.0'])
+        self.assertEqual([s['world_id'] for s in data['groups'][0]['subscriptions']], [3, 4, 5])
+        for key in (3, 4, 5):
+            body = BODY | {'world_id': key}
+            self.assertEqual(self.client.put(WRITE, json=body | {'enabled': False}).status_code, 204)
+            self.assertEqual(self.client.put(WRITE, json=body).status_code, 422)
+        self.assertEqual(self.client.get(URL).json()['groups'][0]['subscriptions'], [])
+
+    def test_slow_and_mismatched_groups_do_not_disclose_or_block_verified_group(self):
+        with self.engine.begin() as db:
+            for key, letter in [(2, 'b'), (3, 'c'), (4, 'd')]:
+                db.execute(insert(OfficialGroup).values(id=key, app_id='bot', group_openid=letter * 32,
+                           union_issuer='scope', owner_union_openid='owner'))
+        calls = []
+        cancelled = []
+
+        async def respond(req):
+            if req.method == 'POST':
+                return httpx.Response(200, json={'access_token': 'test'})
+            group = req.url.path.split('/')[3]
+            calls.append(group)
+            if group == GROUP:
+                try:
+                    await asyncio.sleep(3)
+                finally:
+                    cancelled.append(group)
+            return httpx.Response(200, json={
+                'group_openid': GROUP if group.startswith('c') else group,
+                'owner_union_openid': 'other' if group.startswith('d') else 'owner',
+                'group_name': 'verified' if group.startswith('b') else 'hidden',
+            })
+
+        with patch.object(self, 'qq', respond), patch.object(web_groups, '_VERIFY_SECONDS', 0.6):
+            result = self.client.get(URL)
+            self.assertTrue(result.json()['partial'])
+            self.assertEqual([g['id'] for g in result.json()['groups']], ['2'])
+            self.assertNotIn('hidden', result.text)
+            self.assertCountEqual(calls, [letter * 32 for letter in 'abcd'])
+            self.assertEqual(cancelled, [GROUP])
+            self.assertEqual(self.client.put(URL + '/3/subscriptions', json=BODY).status_code, 503)
+            self.assertEqual(self.client.put(URL + '/4/subscriptions', json=BODY).status_code, 404)
+            self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 503)
+            self.assertEqual(cancelled, [GROUP, GROUP])
+
+    def test_live_recheck_transfer_and_settings(self):
+        result = self.client.get(URL)
+        self.assertNotIn('openid', result.text)
+        self.assertEqual(result.json()['groups'], [{
+            'id': '1', 'role': 'owner', 'subscriptions': [], 'group_name': None,
+            'group_member_num': None, 'group_finger_memo': None, 'group_class_text': None, 'group_tags': None,
+        }])
+        self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 204)
+        self.assertEqual(self.client.get(URL).json()['groups'][0]['subscriptions'], [{'world_id': 2, 'rank': 'S'}])
+        self.assertEqual(self.client.put(WRITE, json=BODY | {'enabled': False}).status_code, 204)
+        self.result['owner_union_openid'] = 'other'
+        self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 404)
+        self.assertEqual(self.client.get(URL).json()['groups'], [])
+        self.assertEqual(self.calls, 6)
+        with self.engine.connect() as db:
+            self.assertIs(db.scalar(select(HuntSubscription.enabled)), False)
+
+    def test_profile_is_live_owner_only_and_does_not_control_authorization(self):
+        profile = {'group_name': '合成测试群', 'group_member_num': 17, 'group_finger_memo': '',
+                   'group_class_text': '', 'group_tags': []}
+        self.result.update(profile, owner_openid='private', union_group_openid='private')
+        expected = {'id': '1', 'role': 'owner', 'subscriptions': []}
+        self.assertEqual(self.client.get(URL).json()['groups'], [expected | profile])
+        self.assertEqual(self.calls, 1)
+        self.result.update(group_name='新群名', group_member_num=0, group_finger_memo='简介',
+                           group_class_text='游戏', group_tags=['测试'])
+        self.assertEqual(self.client.get(URL).json()['groups'], [
+            expected | {k: self.result[k] for k in profile}
+        ])
+        self.result.update(group_name=42, group_member_num=True, group_finger_memo=None,
+                           group_class_text=[], group_tags=['测试', 2])
+        self.assertEqual(self.client.get(URL).json()['groups'], [expected | dict.fromkeys(profile)])
+        self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 204)
+        self.result.update(profile, owner_union_openid='new-owner')
+        self.assertEqual(self.client.get(URL).json()['groups'], [])
+        self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 404)
+        self.assertEqual(self.calls, 6)
+
+    def test_no_fallback_on_incomplete_or_wrong_qq_response(self):
+        for response in ({'code': 11253}, {'group_openid': GROUP, 'owner_openid': 'owner'},
+                         {'group_openid': 'another', 'owner_union_openid': 'owner'}):
+            self.result = dict(response)
+            self.assertEqual(self.client.get(URL).status_code, 503)
+            self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 503)
+        with self.engine.connect() as db:
+            self.assertIsNone(db.scalar(select(HuntSubscription.enabled)))
+
+    def test_scope_membership_login_and_origin(self):
+        self.assertEqual(self.client.put(WRITE, headers={'origin': 'https://wrong.invalid'}, json=BODY).status_code, 403)
+        for kind, issuer in [('connect', 'scope'), ('group_member', 'scope'), ('union', 'wrong')]:
+            with self.engine.begin() as db:
+                db.execute(update(QQIdentity).values(kind=kind, issuer=issuer))
+            self.assertEqual(self.client.get(URL).json()['groups'], [])
+            self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 404)
+        self.app.dependency_overrides.clear()
+        self.assertEqual(self.client.get(URL).status_code, 401)
+        self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 401)
+        self.assertEqual(self.calls, 0)
