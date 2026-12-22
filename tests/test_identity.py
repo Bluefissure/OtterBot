@@ -46,6 +46,30 @@ class IdentityPostgresTests(unittest.TestCase):
         with self.assertRaises(IntegrityError), self.db.begin_nested():
             self.db.execute(delete(identity.User).where(identity.User.id == first))
 
+    def test_union_lookups_require_matching_scope(self):
+        user = insert(identity.User).returning(identity.User.id)
+        first, second = self.db.scalar(user), self.db.scalar(user)
+        binding = identity.QQIdentity
+        link = insert(binding).values(kind="union", issuer="one", subject="U_1", user_id=first)
+        self.db.execute(link)
+        self.db.execute(link.values(issuer="two", user_id=second))
+        with self.assertRaises(IntegrityError), self.db.begin_nested():
+            self.db.execute(link.values(user_id=second))
+        lookup = binding.by_union_openid("one", "U_1").with_only_columns(binding.user_id)
+        self.assertEqual(self.db.scalars(lookup).all(), [first])
+
+        group = identity.OfficialGroup
+        add = insert(group).values(group_openid="AB" * 16, union_group_openid="G_1")
+        with self.assertRaises(IntegrityError), self.db.begin_nested():
+            self.db.execute(add.values(app_id="missing"))
+        self.db.execute(add.values(app_id="a", union_issuer="one", owner_union_openid="U_1"))
+        self.db.execute(add.values(app_id="b", union_issuer="one"))
+        self.db.execute(add.values(app_id="c", union_issuer="two"))
+        lookup_groups = group.by_union_group_openid("one", "G_1").with_only_columns(group.app_id)
+        self.assertCountEqual(self.db.scalars(lookup_groups).all(), ["a", "b"])
+        owners = select(group.app_id).where(group.union_issuer == "one", group.owner_union_openid == "U_1")
+        self.assertEqual(self.db.scalars(owners).all(), ["a"])
+
     def test_official_push_requires_opt_in_and_protects_subscribed_world(self):
         group = identity.OfficialGroup
         subscription = identity.HuntSubscription

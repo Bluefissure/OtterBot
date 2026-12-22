@@ -50,6 +50,12 @@ hatch run api-test:python -m backend.import_legacy
 不靠相同字符串推断账号，也不要求 UnionID。官方群须重新登记和订阅，推送默认关闭。
 正在使用的世界不能直接移除；先处理相关订阅，否则 `--prune` 会回滚。
 
+绑定第三方应用后，QQ 可能下发 `union_openid`、`union_group_openid` 和
+`owner_union_openid`。只在已确认的同一签发范围内进行关联。用户统一标识保存为
+`qq_identities` 中 `kind=union` 的独立记录，`issuer` 表示范围，`subject` 保存原值。
+群和群主的统一标识使用 `union_issuer` 指明范围。没有统一标识时仍使用应用内 OpenID；
+相同的群统一标识可以对应多个应用的群记录，不自动合并订阅。
+
 ## 手动运行
 
 不需要编译数据库客户端。`psycopg` 使用二进制轮子。
