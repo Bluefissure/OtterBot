@@ -1,0 +1,78 @@
+:root {
+  font: 16px/1.6 system-ui, sans-serif;
+  color: #203f4e;
+  background: #f1f7f9;
+  --accent: #087e7d;
+  --muted: #59707d;
+  --line: #e1ecef;
+}
+* { box-sizing: border-box; }
+body, h1 { margin: 0; }
+a { color: inherit; text-decoration: none; }
+button, input { font: inherit; color: inherit; background: none; border: none; padding: 0; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.wrap { width: min(91%, 1360px); margin: auto; }
+header, .panel { background: white; }
+.bar, .brand, nav, nav a, .kicker, .tools, .filters, .search, .site { display: flex; align-items: center; }
+.bar { gap: 5%; }
+.brand { font-size: 25px; font-weight: 750; letter-spacing: -.8px; }
+.brand img { width: 67px; margin-right: 8px; }
+.brand svg { color: #e6a541; align-self: flex-start; margin-top: 12px; }
+nav { gap: clamp(18px, 3.4vw, 60px); }
+nav a { min-height: 76px; position: relative; font-weight: 550; }
+nav a:hover, nav a.active, p a { color: var(--accent); }
+nav a.active::after, button[aria-pressed=true]::after {
+  content: ''; position: absolute; inset: auto 7% 0; height: 3px; background: #12b1a3; border-radius: 4px;
+}
+.login { margin-left: auto; color: white; background: var(--accent); border-radius: 30px; padding: 8px 26px; }
+.hero { background: #e2f6ff url(/limsa.webp) center 36% / cover no-repeat; }
+.hero .wrap { position: relative; height: clamp(235px, 19vw, 340px); padding-top: clamp(42px, 4vw, 75px); overflow: hidden; }
+.mascot { position: absolute; height: 91%; right: 13%; bottom: 0; }
+.kicker { gap: 10px; color: var(--accent); font-size: 13px; font-weight: 750; letter-spacing: 4px; }
+h1 { font: bold clamp(36px, 3.8vw, 62px)/1.5 'Songti SC', 'Noto Serif CJK SC', serif; letter-spacing: .06em; margin-top: 8px; }
+.panel { position: relative; margin-top: -48px; border-radius: 24px; box-shadow: 0 14px 45px #26495c10; margin-bottom: 60px; }
+.tools { justify-content: space-between; border-bottom: 1px solid var(--line); padding: 0 32px; }
+.filters { gap: 32px; }
+.filters button { position: relative; padding: 24px 0; font-weight: 600; color: var(--muted); }
+.filters button:is(:hover, [aria-pressed=true]) { color: var(--accent); }
+.search { background: #f5f9fa; border-radius: 12px; gap: 10px; padding: 10px 15px; color: var(--muted); font-size: 14px; }
+.search input { min-width: 0; flex: 1; }
+.search button { display: grid; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 18px; padding: 30px; }
+.site { gap: 16px; padding: 24px 20px; border: 1px solid var(--line); border-radius: 18px; }
+.site:hover { border-color: #73ccc4; background: #f9fffe; }
+.site > svg { margin-left: auto; color: var(--muted); }
+strong { font-size: 18px; }
+small { display: block; color: var(--muted); margin-top: 3px; }
+.symbol { display: grid; place-items: center; width: 52px; height: 52px; background: color-mix(in srgb, currentColor 10%, white); border-radius: 16px; }
+.teal { color: var(--accent); }
+.gold { color: #b87510; }
+.blue { color: #347ac9; }
+.rose { color: #c05b71; }
+.violet { color: #7d68c7; }
+p { padding: 0 0 56px; text-align: center; }
+@media (max-width: 940px) {
+  .bar { flex-wrap: wrap; }
+  nav { order: 1; width: 100%; justify-content: space-between; gap: 0; }
+  nav a { min-height: 46px; font-size: clamp(12px, 3.5vw, 16px); }
+  .brand { font-size: 21px; }
+  .brand img { width: 52px; }
+  .login { font-size: 14px; padding: 6px 17px; }
+  .hero { background-position: 32% center; }
+  .mascot { right: 4%; }
+  .tools { flex-direction: column; align-items: stretch; padding: 16px 20px 0; }
+  .search { order: -1; }
+  .filters { justify-content: space-between; gap: 0; font-size: 14px; }
+  .filters button { padding: 14px 0; }
+  .grid { padding: 16px; gap: 12px; }
+}
+@media (max-width: 560px) {
+  .hero { background-image: linear-gradient(90deg, #e7f9ff 5%, transparent 78%), url(/limsa.webp); background-position: 55% center; }
+  .hero .wrap { height: 195px; padding-top: 36px; }
+  .mascot { height: auto; width: 45%; right: 0; bottom: 24px; }
+  .panel { margin-top: -36px; border-radius: 18px; }
+  .site { padding: 15px 12px; gap: 10px; }
+  .symbol { width: 40px; height: 40px; border-radius: 12px; }
+  small { font-size: 12px; }
+}
