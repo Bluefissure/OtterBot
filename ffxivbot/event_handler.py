@@ -55,7 +55,7 @@ class EventHandler(object):
             (group, group_created) = QQGroup.objects.get_or_create(group_id=group_id)
             # self-ban in group
             if int(time.time()) < group.ban_till:
-                raise Exception("{} banned by group:{}".format(self_id, group_id))
+                raise Exception("{} banned by group:{}".format(receive["self_id"], group_id))
             group_commands = json.loads(group.commands)
             group_bots = json.loads(group.bots)
 
