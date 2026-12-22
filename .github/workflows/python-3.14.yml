@@ -2,7 +2,7 @@ name: Python 3.14
 
 on:
   push:
-    branches: [v2, 'build/**']
+     branches: [v2, 'build/**', 'infra/**']
   pull_request:
     branches: [v2]
 
@@ -48,6 +48,13 @@ jobs:
         hatch env lock --check
         hatch run typecheck
         hatch run test
+    - name: Check FastAPI against PostgreSQL 18
+      env:
+        OTTERBOT_TEST_POSTGRES: "1"
+        POSTGRES_PASSWORD: ci-postgres-password
+      run: |
+        hatch run api-test:typecheck
+        hatch run api-test:test
     - name: Build Python distributions
       run: hatch build
     - name: Build documentation

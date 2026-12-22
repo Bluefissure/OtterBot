@@ -16,6 +16,25 @@ services:
       retries: 12
     networks:
       - otterbot_network
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *postgres
+      POSTGRES_HOST: db
+    networks:
+      - otterbot_network
+    ports:
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/health/ready', timeout=8)"]
+      interval: 10s
+      timeout: 9s
+      retries: 6
   web:
     container_name : otterbot-web
     build: .
