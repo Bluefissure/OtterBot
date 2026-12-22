@@ -16,6 +16,20 @@ services:
       retries: 12
     networks:
       - otterbot_network
+  relay:
+    profiles: ["relay"]
+    build:
+      context: .
+      dockerfile: Dockerfile.relay
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *postgres
+      POSTGRES_HOST: db
+    networks:
+      - otterbot_network
+    command: ["receive", "sonar"]
   api:
     build:
       context: .

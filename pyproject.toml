@@ -97,9 +97,26 @@ dependencies = [
     "uvicorn>=0.35,<1",
 ]
 
+[tool.hatch.envs.relay]
+template = "api"
+extra-dependencies = [
+    "paho-mqtt>=1.6.1,<2",
+    "pika>=1.5.1,<2",
+    "Pillow>=13.0.0,<14",
+    "python-dotenv>=1.2.4,<2",
+    "PyYAML>=6.0.4,<7",
+    "requests>=2.34.2,<3",
+    "websockets>=17.4,<18",
+]
+
 [tool.hatch.envs.api-test]
 template = "api"
-extra-dependencies = ["httpx>=0.28,<1", "ty", "PyMySQL>=1.1,<2"]
+extra-dependencies = [
+    "httpx>=0.28,<1", "ty", "PyMySQL>=1.1,<2",
+    "paho-mqtt>=1.6.1,<2", "pika>=1.5.1,<2", "Pillow>=13.0.0,<14",
+    "python-dotenv>=1.2.4,<2", "PyYAML>=6.0.4,<7",
+    "requests>=2.34.2,<3", "websockets>=17.4,<18",
+]
 
 [tool.hatch.envs.api-test.scripts]
 typecheck = "ty check --python-version 3.14 backend tests"

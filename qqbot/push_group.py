@@ -26,6 +26,10 @@ class PushError(Exception):
     pass
 
 
+class UncertainPushError(PushError, TimeoutError):
+    """The request may have succeeded. Never retry it automatically."""
+
+
 def _read_config(path):
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -114,6 +118,16 @@ class GroupPush:
         self.root = ROOT if root is None else root
         self.settings = _read_config(self.root / "push_targets.yaml")
         self._bot = None
+        self._config = None
+
+    def _bot_config(self):
+        if self._config is None:
+            self._config = _read_config(self.root / "config.yaml")
+        return self._config
+
+    @property
+    def app_id(self):
+        return str(self._bot_config()["app_id"])
 
     def group_id(self, alias):
         groups = self.settings.get("groups")
@@ -129,7 +143,7 @@ class GroupPush:
         payload = {"markdown": {"content": markdown, "force_verify_image_resource": True}} if markdown else None
         try:
             if self._bot is None:
-                self._bot = QQBot(_read_config(self.root / "config.yaml"))
+                self._bot = QQBot(self._bot_config())
             else:
                 self._bot._refresh_token()
         except (KeyError, ValueError, requests.RequestException):
@@ -137,8 +151,13 @@ class GroupPush:
         try:
             response = self._bot.send_group_message(group_id, content=text, markdown=payload)
         except requests.RequestException as exc:
-            raise PushError(f"QQ 发送结果未知：{type(exc).__name__}；未重试") from None
-        return _response_field(response, "id", "QQ 群推送")
+            raise UncertainPushError(f"QQ 发送结果未知：{type(exc).__name__}；未重试") from None
+        try:
+            return _response_field(response, "id", "QQ 群推送")
+        except PushError as exc:
+            if 400 <= response.status_code < 500 and response.status_code != 408:
+                raise
+            raise UncertainPushError(str(exc)) from None
 
 
 def _push(args):

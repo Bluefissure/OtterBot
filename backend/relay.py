@@ -1,0 +1,94 @@
+"""Standalone ingestion, outbox publisher and official QQ consumer."""
+
+import argparse
+import logging
+import math
+import os
+import signal
+from pathlib import Path
+
+from sqlalchemy import Engine
+
+from backend.config import Settings
+from backend.database import make_engine
+from backend.relay_store import RelayStore
+from utils.hunt_relay.config import load_settings
+from utils.hunt_relay.protocol import HuntEvent
+
+LOG = logging.getLogger(__name__)
+
+
+def receive(engine: Engine, args: argparse.Namespace) -> int:
+    settings = load_settings(args.config, source=args.source)
+    store = RelayStore(engine, shadow=not args.enqueue)
+
+    def ingest(event: HuntEvent) -> None:
+        LOG.info("%s", store(event))
+
+    if args.source == "bird":
+        from utils.hunt_relay.transport import MqttListener
+
+        assert settings.mqtt is not None
+        listener = MqttListener(**settings.mqtt, handler=ingest, include_fates=True)
+    else:
+        from utils.hunt_relay.sonar import SonarListener
+
+        listener = SonarListener(settings.sonar_url, ingest)
+
+    previous = {sig: signal.signal(sig, lambda *_: listener.stop())
+                for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        LOG.info("Listening: source=%s shadow=%s", args.source, not args.enqueue)
+        return listener.run(duration=args.duration)
+    finally:
+        listener.stop()
+        for sig, callback in previous.items():
+            signal.signal(sig, callback)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(dest="role", required=True)
+    receiver = commands.add_parser("receive", allow_abbrev=False)
+    receiver.add_argument("source", choices=("sonar", "bird"))
+    receiver.add_argument("--config", type=Path)
+    receiver.add_argument("--duration", type=float, help="Limit a shadow run in seconds")
+    receiver.add_argument("--enqueue", action="store_true", help="Enable official Sonar outbox writes")
+    commands.add_parser("publish")
+    worker = commands.add_parser("worker", allow_abbrev=False)
+    worker.add_argument("--send", action="store_true", required=True)
+    worker.add_argument("--qq-root", type=Path, required=True)
+    args = parser.parse_args(argv)
+    amqp_url = os.environ.get("AMQP_URL")
+    if args.role == "receive":
+        if args.enqueue and args.source != "sonar":
+            parser.error("only Sonar can enqueue official pushes")
+        if args.duration is not None and (args.enqueue or not math.isfinite(args.duration) or args.duration <= 0):
+            parser.error("--duration requires a positive finite shadow interval")
+    elif not amqp_url:
+        parser.error("publisher and worker require AMQP_URL")
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("pika").setLevel(logging.WARNING)
+    engine = make_engine(Settings())
+    try:
+        if args.role == "receive":
+            return receive(engine, args)
+        from backend.relay_queue import consume, publish
+
+        assert amqp_url
+        if args.role == "publish":
+            publish(engine, amqp_url)
+        else:
+            from backend.relay_worker import DeliveryWorker
+            from qqbot.push_group import GroupPush
+
+            push = GroupPush(args.qq_root)
+            consume(amqp_url, DeliveryWorker(engine, app_id=push.app_id, push=push))
+        return 0
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
