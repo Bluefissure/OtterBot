@@ -1,29 +1,48 @@
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useSearchParams } from 'react-router'
-import { ArrowUpRight, BookOpen, Coffee, Compass, Map, MessagesSquare, Search, Ship, Sparkles, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { ArrowUpRight, BookOpen, Coffee, Compass, Map, MessagesSquare, Moon, Search, Sparkles, Sun, X } from 'lucide-react'
 import './style.css'
 
-const legacy = 'https://xn--v9x.net'
 const pages = [
-  ['獭獭列表', '/tata/'], ['任务流程', '/quest/'], ['狩猎时钟', '/hunt/sonar/'], ['獭之图库', '/image/'],
+  { id: 'tata', title: '獭獭列表', label: 'OTTER BOT', Page: lazy(() => import('./routes/tata')) },
+  { id: 'quest', title: '任务流程', label: 'QUEST MAP', Page: lazy(() => import('./routes/quest')) },
+  { id: 'hunt', title: '狩猎时钟', label: 'HUNT CLOCK', Page: lazy(() => import('./routes/hunt')) },
+  { id: 'image', title: '獭之图库', label: 'GALLERY', Page: lazy(() => import('./routes/image')) },
+  { id: 'links', title: '友情链接', label: 'FRIENDS', Page: Friends },
+  { id: 'developer', title: '开发者中心', label: 'DEVELOPERS', Page: lazy(() => import('./routes/developer')) },
+  { id: 'account', title: '个人中心', label: 'MY ACCOUNT', Page: lazy(() => import('./routes/account')) },
 ]
 const resources = [
   { name: '灰机 Wiki', url: 'https://ff14.huijiwiki.com/wiki/首页', category: '攻略资料', icon: BookOpen, color: 'teal' },
   { name: 'NGA', url: 'https://bbs.nga.cn/thread.php?fid=-362960', category: '玩家社区', icon: MessagesSquare, color: 'gold' },
   { name: '素素攻略站', url: 'https://www.ffxiv.cn/', category: '攻略资料', icon: Map, color: 'blue' },
   { name: '肥肥咖啡', url: 'https://www.ffcafe.cn/', category: '实用工具', icon: Coffee, color: 'rose' },
-  { name: '飞艇坪', url: 'https://www.ffxiv.co/', category: '实用工具', icon: Ship, color: 'violet' },
 ]
 const categories = ['全部', ...new Set(resources.map(site => site.category))]
 
 function Header() {
+  const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark')
+  function toggleTheme() {
+    const theme = dark ? 'light' : 'dark'
+    document.documentElement.dataset.theme = theme
+    setDark(!dark)
+    try {
+      localStorage.setItem('otter-theme', theme)
+    } catch { /* Keep the current theme even without storage. */ }
+  }
   return <header><div className="wrap bar">
     <Link className="brand" to="/"><img src="/tata.webp" alt="" />OtterBot<Sparkles size={16} /></Link>
-    <nav aria-label="主导航">
-      {pages.map(([name, path]) => <a key={path} href={legacy + path}>{name}</a>)}
-      <NavLink to="/links/">友情链接</NavLink>
+    <nav className="primary" aria-label="主导航">
+      {pages.slice(0, 5).map(({ id, title }) => <NavLink key={id} to={`/${id}/`}>{title}</NavLink>)}
     </nav>
-    <a className="login" href={`${legacy}/login/`}>登录旧站</a>
+    <div className="actions">
+      <button className="theme" aria-label="深色模式" aria-pressed={dark} title={dark ? '切换浅色模式' : '切换深色模式'} onClick={toggleTheme}>
+        {dark ? <Sun size={21} /> : <Moon size={21} />}
+      </button>
+      <NavLink className="developers" to="/developer/">开发者中心</NavLink>
+      <NavLink className="login" to="/account/">个人中心</NavLink>
+    </div>
   </div></header>
 }
 
@@ -39,13 +58,7 @@ function Friends() {
     else next.delete(key)
     setParams(next, { replace: true })
   }
-  return <main>
-    <section className="hero"><div className="wrap">
-      <div className="kicker"><Compass size={18} /> FRIENDS</div>
-      <h1>友情链接</h1>
-      <img className="mascot" src="/tata.webp" alt="" />
-    </div></section>
-    <section className="wrap panel" aria-label="站点目录">
+  return <section className="wrap panel friends" aria-label="站点目录">
       <div className="tools">
         <div className="filters">{categories.map(item =>
           <button key={item} aria-pressed={category === item} onClick={() => filter('category', item === '全部' ? '' : item)}>{item}</button>
@@ -63,13 +76,31 @@ function Friends() {
       )}</div>
       {!sites.length && <p role="status">没有匹配的站点。<Link to="/links/">清除筛选</Link></p>}
     </section>
+}
+
+function PageLayout({ id, title, label, Page }: typeof pages[number]) {
+  const scene = id === 'links' || id === 'tata' ? '/limsa.webp' : `/${id}-scene.svg`
+  const mascot = id === 'links' ? '/otter.svg' : `/${id}.svg`
+  useEffect(() => {
+    document.title = `${title} · OtterBot`
+    window.scrollTo(0, 0)
+  }, [title])
+  return <main className={`page-${id}`}>
+    <section className="hero" style={{ backgroundImage: `var(--shade), url(${scene})` }}>
+      <div className="wrap">
+        <div className="kicker"><Compass size={18} /> {label}</div>
+        <h1>{title}</h1>
+        <img className="mascot" src={mascot} alt="" />
+      </div>
+    </section>
+    <Suspense fallback={<p role="status">加载中…</p>}><Page /></Suspense>
   </main>
 }
 
 function App() {
   return <BrowserRouter><Header /><Routes>
-    <Route path="/" element={<Navigate to="/links/" replace />} />
-    <Route path="/links/" element={<Friends />} />
+    <Route path="/" element={<Navigate to="/tata/" replace />} />
+    {pages.map(page => <Route key={page.id} path={`/${page.id}/`} element={<PageLayout {...page} />} />)}
     <Route path="*" element={<p>未找到页面。<Link to="/links/">返回友情链接</Link></p>} />
   </Routes></BrowserRouter>
 }

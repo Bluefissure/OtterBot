@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy.exc import SQLAlchemyError
 
+from . import web_account, web_developer, web_hunt, web_image, web_quest, web_tata
 from .config import Settings
 from .database import make_engine
 
@@ -25,6 +26,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(lifespan=lifespan)
+for module in (web_account, web_developer, web_hunt, web_image, web_quest, web_tata):
+    app.include_router(module.router, prefix="/api")
 
 
 @app.get("/health/live")

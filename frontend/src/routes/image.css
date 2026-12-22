@@ -1,0 +1,42 @@
+.ig {
+  --iris: #5947a5;
+  --tint: #f0edff;
+  --paper: #fff;
+  padding: clamp(16px, 3vw, 38px);
+  background: var(--paper);
+}
+[data-theme=dark] .ig { --iris: #c4baff; --tint: #343457; --paper: #1c2b3c; }
+.ig :is(button, a) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 9px 15px; border-radius: 14px; cursor: pointer; color: var(--iris); }
+.ig :is(button, a):hover, .ig [aria-pressed=true] { background: var(--tint); }
+.ig .ig-primary, .ig .ig-primary:hover { background: linear-gradient(115deg,#6550b8,#4169bd); color: white; font-weight: 600; }
+.ig .ig-primary:hover { filter: brightness(1.1); }
+.ig button:disabled { opacity: .45; cursor: default; }
+.ig-toolbar, .ig-actions, .ig-filters, .ig h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ig h2 { margin: 0 auto 0 0; font-size: 21px; overflow-wrap: anywhere; }
+.ig-filters { padding: 18px 0; margin-top: 16px; border-top: 1px solid var(--line); max-height: 155px; overflow: auto; }
+.ig-filters button { overflow-wrap: anywhere; font-size: 14px; }
+.ig-grid { columns: 260px; column-gap: 16px; }
+.ig-grid button { position: relative; display: block; overflow: hidden; padding: 0; width: 100%; margin-bottom: 16px; break-inside: avoid; background: var(--tint); }
+.ig-grid img { width: 100%; display: block; min-height: 95px; object-fit: cover; }
+.ig-grid button:hover img { filter: brightness(.86); }
+.ig-grid button span:last-child { position: absolute; bottom: 10px; left: 10px; max-width: 85%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding: 3px 10px; background: #201941b8; color: white; border-radius: 10px; font-size: 13px; }
+.ig-foot, .ig-empty, .ig-broken { text-align: center; color: var(--muted); display: block; padding: 18px 0; }
+.ig-empty, .ig-broken { padding: 56px 0; }
+.ig-empty svg { color: var(--iris); }
+.ig-empty h2 { justify-content: center; margin-top: 12px; color: var(--iris); }
+.ig dialog { color: inherit; background: var(--paper); border: none; border-radius: 22px; padding: 22px; max-width: min(94vw, 1050px); max-height: 92dvh; }
+.ig dialog::backdrop { background: #100c31b8; }
+.ig dialog img { display: block; margin: 14px auto; max-height: 67dvh; max-width: 100%; }
+.ig-actions { justify-content: center; }
+.ig form { display: grid; gap: 14px; width: min(430px, 77vw); margin-top: 16px; }
+.ig form p, .ig small { margin: 0; color: var(--muted); font-size: 14px; }
+.ig input:not([type=checkbox]) { display: block; padding: 10px; margin-top: 6px; border-radius: 10px; background: var(--tint); width: 100%; }
+.ig input[type=checkbox] { accent-color: var(--iris); }
+.ig [role=alert] { color: var(--iris); }
+@media(max-width: 620px) {
+  .ig-grid { columns: 2; column-gap: 10px; }
+  .ig-grid button { margin-bottom: 10px; }
+  .ig-toolbar h2 { font-size: 18px; }
+  .ig-toolbar button, .ig-actions button { padding: 8px; font-size: 14px; }
+  .ig dialog { padding: 14px; }
+}

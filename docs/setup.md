@@ -79,6 +79,25 @@ admin list-keys "$CLIENT_ID"
 Redis 数据卷包含消息路由和对话数据，限制访问和备份留存；键过期不等于磁盘立即擦除。
 被动回复不调用狩猎主动订阅推送，也不能代替用户更改订阅。
 
+## 新版网站
+
+在 `frontend/` 使用 Node.js 24，执行 `npm ci`、`npm run build` 和 `npm run preview`。
+本机开发使用 `npm run dev`，`/api/` 代理到 `127.0.0.1:8001`。先对目标 PostgreSQL
+运行 `hatch run api:alembic upgrade head`，再用 `hatch run api:uvicorn backend.main:app --port 8001 --no-access-log` 启动 API。
+使用 Compose 时，完成数据库迁移后运行 `docker compose --profile frontend up -d --build frontend`；
+站点仅监听 `127.0.0.1:8080`，由外部 HTTPS 反向代理提供同源访问。不要记录 OAuth 回调的查询参数。
+
+- 在 API 环境设置 `OTTERBOT_WEB_ORIGIN`（HTTPS 站点源，无尾斜杠）、`OTTERBOT_QQ_CONNECT_APP_ID`
+  和 `OTTERBOT_QQ_CONNECT_APP_SECRET`。在 QQ 互联登记回调地址为站点源加 `/api/account/callback`。
+  未配置时仍可访问公开页面；开发者中心和图库需要登录。
+- `SEE_API_KEY` 只交给 API 服务。图库列表需登录，上传到 S.EE 的原图链接则可公开访问；
+  从图库移除不会撤销外链。数据库升级不会自动导入历史图片或旧账号。
+- 如需补充公开领养名单，在 API 进程中设置 `OTTERBOT_PUBLIC_BOTS_FILE` 指向只读 UTF-8 JSON 数组文件。
+  容器部署需单独只读挂载该文件。仅允许公开的机器人记录，字段为 `public`（必须为 true）、
+  `name`、`user_id`（数字字符串）、`auto_accept_friend` 和 `auto_accept_invite`（布尔值）。
+  不要直接挂载旧版配置或数据库备份。
+- 开发者可提交应用、管理已批准应用的密钥。审批和授权仍通过管理员命令完成。
+
 ## 开发检查
 
 ```sh

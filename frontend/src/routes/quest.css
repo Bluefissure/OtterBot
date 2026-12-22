@@ -1,0 +1,26 @@
+.quest-page.wrap.panel { --pine:#23644d; --mint:#edf7ee; --fern:#c4decd; padding:clamp(14px,3vw,38px); margin-bottom:40px; border-radius:24px; color:inherit; }
+[data-theme=dark] .quest-page.wrap.panel { --pine:#a3e7bf; --mint:#203e36; --fern:#406253; background:#172e2b; }
+.quest-page .qp-row, .quest-page :is(button,a,.qp-search) { display:flex; align-items:center; gap:8px; }
+.quest-page .qp-row { flex-wrap:wrap; }
+.quest-page :is(button,select,.qp-search) { padding:8px 14px; border-radius:12px; color:var(--pine); background:var(--mint); font:inherit; border:1px solid transparent; }
+.quest-page select { border-color:var(--fern); cursor:pointer; }
+.quest-page button:hover,.quest-page button[aria-pressed=true] { background:#286c50; color:white; }
+.quest-page button:disabled { opacity:.45; cursor:default; }
+.quest-page .qp-search { flex:1 1 300px; border-color:var(--fern); }
+.quest-page input { min-width:0; flex:1; }
+.quest-page input::placeholder,.quest-page small { color:var(--muted); }
+.quest-page .qp-list { padding:14px 0; border-bottom:1px solid var(--fern); }
+.quest-page .qp-list>div+div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:8px; margin-top:10px; }
+.quest-page .qp-list>div+div button { display:block; text-align:left; }
+.quest-page .qp-list small { display:block; color:inherit; }
+.quest-page .qp-info { margin:24px 0 14px; gap:14px; }
+.quest-page .qp-info strong { font-size:1.3rem; }
+.quest-page a { color:var(--pine); font-weight:650; }
+.quest-page .qp-controls { font-size:14px; }
+.quest-page .qp-controls button:last-child { margin-left:auto; }
+.quest-page .qp-map { display:flex; overflow:auto; cursor:grab; user-select:none; height:clamp(310px,48vh,590px); margin:16px 0 8px; background:radial-gradient(var(--fern) 1px,transparent 1.4px) 0 0/18px 18px var(--mint); border-radius:16px; border:1px solid var(--fern); }
+.quest-page .qp-map:active { cursor:grabbing; }
+.quest-page .qp-map svg { margin:auto; flex:none; max-width:none; }
+.quest-page .qp-map g { cursor:pointer; }
+.quest-page .qp-map g:hover rect { stroke:#d99a3f; stroke-width:3; }
+@media(max-width:600px) { .quest-page .qp-search { flex-basis:100%; } .quest-page .qp-controls :is(select,button) { padding:7px; } }

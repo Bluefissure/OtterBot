@@ -91,6 +91,8 @@ locked = true
 dependencies = [
     "alembic>=1.16,<2",
     "fastapi>=0.120,<1",
+    "httpx>=0.28,<1",
+    "Pillow>=13.0.0,<14",
     "psycopg[binary]>=3.3.9,<4",
     "pydantic-settings>=2.10,<3",
     "SQLAlchemy>=2.0,<3",
@@ -102,7 +104,6 @@ template = "api"
 extra-dependencies = [
     "paho-mqtt>=1.6.1,<2",
     "pika>=1.5.1,<2",
-    "Pillow>=13.0.0,<14",
     "python-dotenv>=1.2.4,<2",
     "PyYAML>=6.0.4,<7",
     "requests>=2.34.2,<3",
@@ -112,7 +113,7 @@ extra-dependencies = [
 [tool.hatch.envs.mcp]
 template = "api"
 extra-dependencies = [
-    "mcp>=2.4,<3", "redis>=7.4,<8", "httpx>=0.28,<1",
+    "mcp>=2.4,<3", "redis>=7.4,<8",
 ]
 [tool.hatch.envs.agent]
 detached = true
@@ -134,8 +135,8 @@ extra-dependencies = [
     # aiofile 3.14 requires caio 1.0, with no wheel on the glibc 2.31 lock host.
     "aiofile>=3.12.3,<3.14",
     "mcp>=2.4,<3", "redis>=7.4,<8",
-    "httpx>=0.28,<1", "ty", "PyMySQL>=1.1,<2",
-    "paho-mqtt>=1.6.1,<2", "pika>=1.5.1,<2", "Pillow>=13.0.0,<14",
+    "ty", "PyMySQL>=1.1,<2",
+    "paho-mqtt>=1.6.1,<2", "pika>=1.5.1,<2",
     "python-dotenv>=1.2.4,<2", "PyYAML>=6.0.4,<7",
     "requests>=2.34.2,<3", "websockets>=17.4,<18",
 ]

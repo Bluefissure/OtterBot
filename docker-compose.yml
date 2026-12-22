@@ -101,6 +101,16 @@ services:
     networks:
       - otterbot_network
     command: ["receive", "sonar"]
+  frontend:
+    profiles: ["frontend"]
+    build: ./frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - otterbot_network
+    ports:
+      - "127.0.0.1:8080:80"
   api:
     build:
       context: .
@@ -111,6 +121,11 @@ services:
     environment:
       <<: *postgres
       POSTGRES_HOST: db
+      OTTERBOT_WEB_ORIGIN: ${OTTERBOT_WEB_ORIGIN:-}
+      OTTERBOT_PUBLIC_BOTS_FILE: ${OTTERBOT_PUBLIC_BOTS_FILE:-}
+      OTTERBOT_QQ_CONNECT_APP_ID: ${OTTERBOT_QQ_CONNECT_APP_ID:-}
+      OTTERBOT_QQ_CONNECT_APP_SECRET: ${OTTERBOT_QQ_CONNECT_APP_SECRET:-}
+      SEE_API_KEY: ${SEE_API_KEY:-}
     networks:
       - otterbot_network
     ports:

@@ -13,22 +13,30 @@ button, input { font: inherit; color: inherit; background: none; border: none; p
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .wrap { width: min(91%, 1360px); margin: auto; }
-header, .panel { background: white; }
-.bar, .brand, nav, nav a, .kicker, .tools, .filters, .search, .site { display: flex; align-items: center; }
-.bar { gap: 5%; }
+#root > header, .panel { background: white; }
+.bar, .brand, .primary, .primary a, .kicker, .tools, .filters, .search, .site { display: flex; align-items: center; }
+.bar { gap: 3%; }
 .brand { font-size: 25px; font-weight: 750; letter-spacing: -.8px; }
 .brand img { width: 67px; margin-right: 8px; }
 .brand svg { color: #e6a541; align-self: flex-start; margin-top: 12px; }
-nav { gap: clamp(18px, 3.4vw, 60px); }
-nav a { min-height: 76px; position: relative; font-weight: 550; }
-nav a:hover, nav a.active, p a { color: var(--accent); }
-nav a.active::after, button[aria-pressed=true]::after {
+.primary { gap: clamp(18px, 2.7vw, 48px); }
+.primary a { min-height: 76px; position: relative; font-weight: 550; }
+.primary a:hover, .primary a.active, .developers:is(:hover, .active), p a { color: var(--accent); }
+.primary a.active::after, .filters button[aria-pressed=true]::after {
   content: ''; position: absolute; inset: auto 7% 0; height: 3px; background: #12b1a3; border-radius: 4px;
 }
-.login { margin-left: auto; color: white; background: var(--accent); border-radius: 30px; padding: 8px 26px; }
-.hero { background: #e2f6ff url(/limsa.webp) center 36% / cover no-repeat; }
+.actions { display: flex; align-items: center; margin-left: auto; gap: 12px; }
+.theme { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--accent); }
+.theme:hover { background: var(--line); }
+.login { color: white; background: #087e7d; border-radius: 30px; padding: 8px 26px; }
+.hero {
+  --shade: linear-gradient(90deg, #ecfaff 0%, #ecfaffcc 18%, transparent 50%);
+  background: #e2f6ff center 40% / cover no-repeat;
+}
+:is(.page-hunt, .page-quest) .hero .wrap { height: 192px; padding-top: 28px; }
+:is(.page-hunt, .page-quest) .hero h1 { font-size: clamp(32px, 3vw, 44px); }
 .hero .wrap { position: relative; height: clamp(235px, 19vw, 340px); padding-top: clamp(42px, 4vw, 75px); overflow: hidden; }
-.mascot { position: absolute; height: 91%; right: 13%; bottom: 0; }
+.mascot { position: absolute; height: 73%; right: 15%; bottom: 32px; }
 .kicker { gap: 10px; color: var(--accent); font-size: 13px; font-weight: 750; letter-spacing: 4px; }
 h1 { font: bold clamp(36px, 3.8vw, 62px)/1.5 'Songti SC', 'Noto Serif CJK SC', serif; letter-spacing: .06em; margin-top: 8px; }
 .panel { position: relative; margin-top: -48px; border-radius: 24px; box-shadow: 0 14px 45px #26495c10; margin-bottom: 60px; }
@@ -43,19 +51,39 @@ h1 { font: bold clamp(36px, 3.8vw, 62px)/1.5 'Songti SC', 'Noto Serif CJK SC', s
 .site { gap: 16px; padding: 24px 20px; border: 1px solid var(--line); border-radius: 18px; }
 .site:hover { border-color: #73ccc4; background: #f9fffe; }
 .site > svg { margin-left: auto; color: var(--muted); }
-strong { font-size: 18px; }
-small { display: block; color: var(--muted); margin-top: 3px; }
+.site strong { font-size: 18px; }
+.site small { display: block; color: var(--muted); margin-top: 3px; }
 .symbol { display: grid; place-items: center; width: 52px; height: 52px; background: color-mix(in srgb, currentColor 10%, white); border-radius: 16px; }
 .teal { color: var(--accent); }
 .gold { color: #b87510; }
 .blue { color: #347ac9; }
 .rose { color: #c05b71; }
-.violet { color: #7d68c7; }
-p { padding: 0 0 56px; text-align: center; }
-@media (max-width: 940px) {
+.friends p, #root > p, main > p[role=status] { padding: 0 0 56px; text-align: center; }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  color: #ecf5fb;
+  background: #111c29;
+  --accent: #6be1cf;
+  --muted: #adbfce;
+  --line: #34465b;
+}
+[data-theme=dark] #root > header, [data-theme=dark] .panel { background: #1c2b3c; }
+[data-theme=dark] .hero {
+  --shade: linear-gradient(100deg, #122335 8%, #163357ab 53%, #2a25567a);
+  background-color: #182f4a;
+}
+[data-theme=dark] .hero h1 { text-shadow: 0 2px 8px #102136; }
+[data-theme=dark] .theme { color: #ffda78; }
+[data-theme=dark] .search { background: #111f30; }
+[data-theme=dark] .site:hover { background: #223d4a; }
+[data-theme=dark] .symbol { background: color-mix(in srgb, currentColor 14%, #182739); }
+[data-theme=dark] .gold { color: #ffce7f; }
+[data-theme=dark] .blue { color: #86beff; }
+[data-theme=dark] .rose { color: #ffacbd; }
+@media (max-width: 1100px) {
   .bar { flex-wrap: wrap; }
-  nav { order: 1; width: 100%; justify-content: space-between; gap: 0; }
-  nav a { min-height: 46px; font-size: clamp(12px, 3.5vw, 16px); }
+  .primary { order: 1; width: 100%; justify-content: space-between; gap: 0; }
+  .primary a { min-height: 46px; font-size: clamp(12px, 3.5vw, 16px); }
   .brand { font-size: 21px; }
   .brand img { width: 52px; }
   .login { font-size: 14px; padding: 6px 17px; }
@@ -68,11 +96,20 @@ p { padding: 0 0 56px; text-align: center; }
   .grid { padding: 16px; gap: 12px; }
 }
 @media (max-width: 560px) {
-  .hero { background-image: linear-gradient(90deg, #e7f9ff 5%, transparent 78%), url(/limsa.webp); background-position: 55% center; }
+  .hero { --shade: linear-gradient(90deg, #e7f9ff 5%, #e7f9ffcc 32%, transparent 78%); background-position: 55% center; }
+  .brand { font-size: clamp(15px, 4.5vw, 21px); }
+  .brand img { width: 40px; margin: 0; }
+  .brand svg { display: none; }
+  .bar { gap: 0; padding-top: 6px; }
+  .developers, .login { font-size: 12px; padding: 6px; }
+  .theme { width: 32px; }
+  .hero h1 { font-size: clamp(25px, 7.4vw, 36px); }
   .hero .wrap { height: 195px; padding-top: 36px; }
-  .mascot { height: auto; width: 45%; right: 0; bottom: 24px; }
+  .actions { gap: 3px; }
+  .mascot { height: auto; width: 40%; max-width: 168px; right: 4%; bottom: 28px; }
+  [data-theme=dark] .hero { --shade: linear-gradient(90deg, #122335 5%, #142f53aa 80%); }
   .panel { margin-top: -36px; border-radius: 18px; }
   .site { padding: 15px 12px; gap: 10px; }
   .symbol { width: 40px; height: 40px; border-radius: 12px; }
-  small { font-size: 12px; }
+  .site small { font-size: 12px; }
 }

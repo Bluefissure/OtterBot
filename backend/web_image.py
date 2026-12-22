@@ -1,0 +1,123 @@
+import hashlib
+import os
+from io import BytesIO
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from PIL import Image, ImageOps
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
+
+from backend.database import session_scope
+from backend.gallery import GalleryImage
+from backend.web_account import require_origin, require_user
+
+router = APIRouter(prefix="/image")
+PAGE = 24
+LIMIT = 8 * 1024 * 1024
+REPEATED = "Image upload repeated limit, this image exists at: "
+
+
+@router.get("")
+def gallery(request: Request, response: Response, category: str = "", mine: bool = False,
+            before: int | None = Query(None, gt=0, le=2147483647), user_id: UUID = Depends(require_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    query = select(GalleryImage)
+    if mine:
+        query = query.where(GalleryImage.owner_id == user_id)
+    if category:
+        query = query.where(GalleryImage.category == category)
+    if before:
+        query = query.where(GalleryImage.id < before)
+    with session_scope(request.app.state.engine) as session:
+        rows = session.scalars(query.order_by(GalleryImage.id.desc()).limit(PAGE + 1)).all()
+        categories = session.scalars(select(GalleryImage.category).distinct().order_by(GalleryImage.category)).all()
+        return {
+            "items": [{"id": row.id, "url": row.url, "category": row.category,
+                       "mine": row.owner_id == user_id} for row in rows[:PAGE]],
+            "next": rows[PAGE - 1].id if len(rows) > PAGE else None,
+            "categories": categories,
+            "upload": bool(os.getenv("SEE_API_KEY", "").strip()),
+        }
+
+
+def _convert(body: BytesIO) -> bytes:
+    try:
+        with Image.open(body, formats=("JPEG", "PNG", "WEBP")) as source:
+            if source.width * source.height > 16_000_000 or getattr(source, "is_animated", False):
+                raise HTTPException(422, "仅支持 1600 万像素以内的静态图片。")
+            ImageOps.exif_transpose(source, in_place=True)
+            image = source.convert("RGBA" if source.has_transparency_data else "RGB")
+            image.info.clear()
+            out = BytesIO()
+            image.save(out, "WEBP", quality=90)
+            return out.getvalue()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise HTTPException(422, "图片损坏或格式不支持，请使用 JPG、PNG 或 WebP。") from None
+
+
+def _publish(request: Request, body: BytesIO, token: str, category: str, user_id: UUID):
+    payload = _convert(body)
+    name = hashlib.sha256(payload).hexdigest()[:24] + ".webp"
+    try:
+        result = httpx.post("https://s.ee/api/v1/file/upload", headers={"Authorization": token},
+                            files={"smfile": (name, payload, "image/webp")}, timeout=30)
+    except httpx.HTTPError:
+        raise HTTPException(502, "图床连接失败，无法确认上传结果。") from None
+    if result.status_code in (401, 403):
+        raise HTTPException(503, "图床授权失败，请联系管理员。")
+    if result.status_code in (413, 429):
+        raise HTTPException(result.status_code, "图片过大或上传过于频繁，请缩小图片或稍后再试。")
+    if not result.is_success:
+        raise HTTPException(502, "图床上传失败，请稍后再试。")
+    try:
+        data = result.json()
+        if str(data.get("message", "")).startswith(REPEATED):
+            raise HTTPException(409, "图床已存在这张图片，请勿重复上传。")
+        if data.get("success") is not True:
+            raise HTTPException(502, "图床未接受图片，请检查格式或图床额度。")
+        url = data["data"]["url"]
+        if not isinstance(url, str) or len(url) > 1024:
+            raise ValueError
+        parts = urlsplit(url)
+        if parts.scheme != "https" or not parts.hostname or parts.username is not None:
+            raise ValueError
+    except (ValueError, AttributeError, KeyError, TypeError):
+        raise HTTPException(502, "图床未返回有效的图片地址。") from None
+    try:
+        with session_scope(request.app.state.engine) as session:
+            session.add(GalleryImage(owner_id=user_id, category=category, url=url))
+    except IntegrityError:
+        raise HTTPException(409, "无法保存，图片可能已收录。") from None
+    return {"url": url}
+
+
+@router.post("", dependencies=[Depends(require_origin)], status_code=201)
+async def upload(request: Request, category: str, public_consent: bool, user_id: UUID = Depends(require_user)):
+    token = os.getenv("SEE_API_KEY", "").strip()
+    if not token:
+        raise HTTPException(503, "未配置 S.EE 图床，上传暂不可用。")
+    if not public_consent:
+        raise HTTPException(400, "请确认同意图片公开。")
+    category = category.strip()
+    if not category.isprintable() or not 1 <= len(category) <= 32:
+        raise HTTPException(422, "分类需为 1 至 32 个可打印字符。")
+    with BytesIO() as body:
+        async for chunk in request.stream():
+            if body.tell() + len(chunk) > LIMIT:
+                raise HTTPException(413, "图片大小不能超过 8 MiB。")
+            body.write(chunk)
+        return await run_in_threadpool(_publish, request, body, token, category, user_id)
+
+
+@router.delete("/{image_id}", dependencies=[Depends(require_origin)], status_code=204)
+def remove(request: Request, image_id: int = Path(gt=0, le=2147483647), user_id: UUID = Depends(require_user)):
+    with session_scope(request.app.state.engine) as session:
+        image = session.scalar(select(GalleryImage).where(
+            GalleryImage.id == image_id, GalleryImage.owner_id == user_id).with_for_update())
+        if image is None:
+            raise HTTPException(404, "未找到你上传的图片。")
+        session.delete(image)
