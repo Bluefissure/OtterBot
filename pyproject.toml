@@ -114,9 +114,19 @@ template = "api"
 extra-dependencies = [
     "mcp>=2.4,<3", "redis>=7.4,<8", "httpx>=0.28,<1",
 ]
+[tool.hatch.envs.agent]
+detached = true
+python = "3.14"
+installer = "uv"
+locked = true
+dependencies = [
+    "pydantic-ai-slim[mcp,openai,anthropic]>=2.83,<3",
+    "mcp>=2.4,<3", "redis>=7.4,<8", "pydantic-settings>=2.10,<3",
+]
 [tool.hatch.envs.api-test]
 template = "api"
 extra-dependencies = [
+    "pydantic-ai-slim[mcp,openai,anthropic]>=2.83,<3",
     "mcp>=2.4,<3", "redis>=7.4,<8",
     "httpx>=0.28,<1", "ty", "PyMySQL>=1.1,<2",
     "paho-mqtt>=1.6.1,<2", "pika>=1.5.1,<2", "Pillow>=13.0.0,<14",

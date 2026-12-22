@@ -49,6 +49,21 @@ admin list-keys "$CLIENT_ID"
 标准、合作、内部应用每分钟分别 30、120、600 点，每个 UTC 日分别 2000、20000、100000 点，
 并发分别 3、10、30。Redis 不可用时拒绝工具调用。审计只记录应用、工具、状态、时间与耗时。
 
+## Pydantic AI 游戏助手
+
+单独使用 `agent` 环境。`AGENT_PROVIDER` 可选 `openai`（默认，支持兼容接口）和
+`anthropic`，通过 `AGENT_MODEL` 选择模型，`AGENT_BASE_URL` 可覆盖供应商地址。
+独立注入 `AGENT_API_KEY` 和 `AGENT_MCP_KEY`，后者为已审核应用的密钥，按需授权上述工具。
+`AGENT_MCP_URL` 默认 `http://127.0.0.1:8002/mcp`；跨主机务必使用可信 HTTPS 地址。
+`AGENT_REDIS_URL` 指向会话库。应用、群和用户共同隔离上下文，私聊不复用群聊；
+最近 4 轮可见问答在 Redis 保留 30 分钟。不把路由标识作为提示词发送给模型。
+用户文本和工具结果会发给所选模型供应商，部署前确认其数据政策。
+
+默认每轮最多 5 次模型请求、10 次工具调用、16000 个累计 token、40 秒。
+可用 `AGENT_REQUESTS`、`AGENT_TOOL_CALLS`、`AGENT_TOKENS`、`AGENT_TIMEOUT` 调整。
+支持定价的模型还可设置 `AGENT_COST_USD`。用量按模型响应统计，最后一次调用可能超出阈值；
+需要严格账单上限时也要在供应商侧设置。
+
 ## 开发检查
 
 ```sh
