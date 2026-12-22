@@ -20,6 +20,22 @@ def _response(status, body):
 
 
 class PushGroupTests(unittest.TestCase):
+    def test_uncertain_send_is_not_a_safe_retry(self):
+        push = push_group.GroupPush(self.root)
+        self.assertEqual(push.app_id, "123")
+        with patch.object(QQBot, "_refresh_token"), patch.object(QQBot, "send_group_message") as send:
+            for status in (200, 408, 500):
+                send.return_value = _response(status, {})
+                with self.subTest(status=status), self.assertRaises(TimeoutError):
+                    push.send(push.group_id("test"), text="test")
+            send.return_value = _response(403, {"code": 123})
+            with self.assertRaises(push_group.PushError) as rejected:
+                push.send(push.group_id("test"), text="test")
+            self.assertNotIsInstance(rejected.exception, TimeoutError)
+            send.side_effect = requests.Timeout()
+            with self.assertRaises(TimeoutError):
+                push.send(push.group_id("test"), text="test")
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

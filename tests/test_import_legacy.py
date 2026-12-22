@@ -113,6 +113,18 @@ class LegacyImportTests(unittest.TestCase):
         self.assertEqual(self.pg.execute('SELECT subject FROM qq_identities').fetchall(), [('example',)])
         self.assertEqual(self.pg.execute('SELECT world_id, enabled FROM hunt_subscriptions').fetchall(), [(7, True)])
 
+    def test_prune_preserves_native_relay_history(self):
+        reconcile(self.source, self.pg, apply=True)
+        self.pg.execute("INSERT INTO hunt_history (id, world_id, monster_id, source, time) "
+                        "VALUES (-1, 7, 6, 'sonar', 105)")
+        self.mysql.execute("DELETE FROM ffxivbot_huntlog")
+        diff = reconcile(self.source, self.pg, apply=True, prune=True)['hunt_history']
+        self.assertEqual(diff.extra, 2)
+        self.assertEqual(self.pg.execute('SELECT id FROM hunt_history').fetchall(), [(-1,)])
+        self.mysql.execute("INSERT INTO ffxivbot_huntlog VALUES (-1,7,6,1,'manual',98)")
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            reconcile(self.source, self.pg, apply=True)
+
     def test_late_fk_error_rolls_back_every_table(self):
         self.mysql.execute('UPDATE ffxivbot_huntlog SET server_id=999 WHERE id=10')
         with self.assertRaises(psycopg.errors.ForeignKeyViolation):

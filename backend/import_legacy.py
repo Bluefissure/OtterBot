@@ -49,6 +49,8 @@ class Projection:
         self.name = table.name
         self.query = query
         self.target = sql.Identifier(table.name)
+        # MySQL auto-increments are positive; native relay rows use a descending sequence.
+        self.history = table.name == "hunt_history"
         self.stage = sql.Identifier("snapshot_" + table.name)
         self.columns = tuple(table.columns.keys())
         self.keys = tuple(table.primary_key.columns.keys())
@@ -71,9 +73,12 @@ class Projection:
         pg.execute(sql.SQL("ALTER TABLE {} ADD PRIMARY KEY ({})").format(
             self.stage, sql.SQL(", ").join(map(sql.Identifier, self.keys))
         ))
+        if self.history:
+            pg.execute(sql.SQL("ALTER TABLE {} ADD CHECK (id > 0)").format(self.stage))
         pg.execute(sql.SQL("ANALYZE {}").format(self.stage))
 
     def compare(self, pg: psycopg.Cursor) -> Difference:
+        target = sql.SQL("(SELECT * FROM {} WHERE id > 0)").format(self.target) if self.history else self.target
         pg.execute(sql.SQL("""
             SELECT count(s.{key}), count(t.{key}),
                    count(*) FILTER (WHERE t.{key} IS NULL),
@@ -81,14 +86,15 @@ class Projection:
                                     AND t.* IS DISTINCT FROM s.*),
                    count(*) FILTER (WHERE s.{key} IS NULL)
               FROM {target} t FULL JOIN {stage} s ON {join}
-        """).format(key=sql.Identifier(self.keys[0]), target=self.target, stage=self.stage, join=self.join))
+        """).format(key=sql.Identifier(self.keys[0]), target=target, stage=self.stage, join=self.join))
         row = pg.fetchone()
         assert row is not None
         return Difference(*row)
 
     def prune(self, pg: psycopg.Cursor) -> None:
-        pg.execute(sql.SQL("DELETE FROM {} t WHERE NOT EXISTS (SELECT FROM {} s WHERE {})")
-                   .format(self.target, self.stage, self.join))
+        scope = sql.SQL("t.id > 0 AND ") if self.history else sql.SQL("")
+        pg.execute(sql.SQL("DELETE FROM {} t WHERE {}NOT EXISTS (SELECT FROM {} s WHERE {})")
+                   .format(self.target, scope, self.stage, self.join))
 
     def merge(self, pg: psycopg.Cursor) -> None:
         updates = sql.SQL(", ").join(

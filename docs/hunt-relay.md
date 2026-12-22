@@ -1,5 +1,42 @@
 # 狩猎转发
 
+## v2 独立接收与官方推送
+
+新入口不依赖 Django、Channels 或 Redis。先按[环境配置](setup.md)设置 PostgreSQL 18，
+在独立验证库上运行 `hatch run api:alembic upgrade head`，导入世界、区域和怪物目录。
+不要让旧站和新站同时对外发送。
+
+```sh
+hatch run relay:python -m backend.relay receive sonar --duration 60
+hatch run relay:python -m backend.relay receive bird --duration 60
+```
+
+Bird 使用下文的 MQTT 配置，Sonar 可用 `SONAR_API` 覆盖地址。可传 `--config` 指定来源配置。
+默认只收不发：写入狩猎历史，不生成推送任务，也不连接 RabbitMQ 或 QQ。省略 `--duration`
+持续接收。容器可用 `docker compose run --rm --build relay receive sonar --duration 60`。
+对照旧站日志中的来源及 `世界编号_目标编号_分线` 核验。新历史使用负 ID，旧库同步和
+`--prune` 只处理正 ID。并行验收使用独立库，不能直接合计两条链路的重复观测。
+
+同一来源、世界、目标和分线一小时内记一次。特殊 FATE 解析后只记录日志，不写狩猎历史，
+不推送官方群。只有 Sonar 满血且等级为数字加 S 的狩猎可以推送，推送去重与历史分开。
+要启用发送，需显式运行以下三个独立进程，用进程管理器在异常退出时重启。仅发布进程
+和消费者需要 `AMQP_URL`，使用专用 RabbitMQ 虚拟主机；仅消费者需要 QQ 配置目录
+（`config.yaml`、`push_targets.yaml` 及图片中继凭据，见[官方 QQ 群](official-qq.md)）。
+
+```sh
+hatch run relay:python -m backend.relay receive sonar --enqueue
+hatch run relay:python -m backend.relay publish
+hatch run relay:python -m backend.relay worker --send --qq-root /run/otterbot/qq
+```
+
+消费者按机器人应用、世界记录 ID、等级（例如 `90S` 或通配 `S`）匹配已启用订阅。
+RabbitMQ 队列 `otterbot.relay` 仅传递任务 ID。明确失败最多尝试三次，最终转到
+`otterbot.relay.dead`。超时或进程中断可能使发送结果未知；先核查 `relay_deliveries`
+中长期 `sent_at IS NULL` 的记录，不要直接重发。未完成的任务在停机期间可能积压，
+恢复发送前检查待投递时间和队列，避免推送过期消息。
+
+## 旧版群和频道转发
+
 `utils/hunt_relay/` 处理 Bird MQTT 和 Sonar WebSocket。两条来源共用狩猎查询、Redis 去重，以及旧的 QQ 群和频道出口。Bird 的特殊 FATE 只发到已订阅的旧群；Sonar 继续支持群和已配置频道里的特殊 FATE。官方 QQ 群是单独的、需要主动开启的 Sonar 出口。
 
 在仓库根目录、项目 Python 环境中：

@@ -2,7 +2,7 @@ name: Python 3.14
 
 on:
   push:
-    branches: [v2, 'build/**', 'infra/**', 'migration/**']
+    branches: [v2, 'build/**', 'infra/**', 'migration/**', 'refactor/**']
   pull_request:
     branches: [v2]
 
@@ -63,6 +63,7 @@ jobs:
       env:
         OTTERBOT_TEST_POSTGRES: "1"
         OTTERBOT_TEST_MYSQL: "1"
+        OTTERBOT_TEST_AMQP_URL: "amqp://guest:guest@127.0.0.1:5672/%2F"
         MYSQL_PORT: "3307"
         MYSQL_DATABASE: migration_test
         MYSQL_USER: migration_test
