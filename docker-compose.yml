@@ -16,6 +16,20 @@ services:
       retries: 12
     networks:
       - otterbot_network
+  hunt-retention:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: &postgres_client
+      <<: *postgres
+      POSTGRES_HOST: db
+    networks:
+      - otterbot_network
+    command: ["python", "-m", "backend.hunt_retention"]
   mcp:
     profiles: ["mcp", "agent"]
     build:
@@ -29,8 +43,7 @@ services:
       redis:
         condition: service_started
     environment:
-      <<: *postgres
-      POSTGRES_HOST: db
+      <<: *postgres_client
       MCP_REDIS_URL: redis://redis:6379/0
     networks:
       - otterbot_network
@@ -96,21 +109,28 @@ services:
       db:
         condition: service_healthy
     environment:
-      <<: *postgres
-      POSTGRES_HOST: db
+      <<: *postgres_client
     networks:
       - otterbot_network
     command: ["receive", "sonar"]
   frontend:
     profiles: ["frontend"]
     build: ./frontend
+    environment:
+      WEB_HOST: ${OTTERBOT_WEB_HOST:-v2.xn--v9x.net}
+      READ_ONLY: ${OTTERBOT_WEB_READ_ONLY:-0}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
     depends_on:
       api:
         condition: service_healthy
     networks:
       - frontend_network
     ports:
-      - "127.0.0.1:8080:80"
+      - "127.0.0.1:8080:8080"
   api:
     build:
       context: .
@@ -119,8 +139,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      <<: *postgres
-      POSTGRES_HOST: db
+      <<: *postgres_client
       OTTERBOT_WEB_ORIGIN: ${OTTERBOT_WEB_ORIGIN:-}
       QQ_APP_ID: ${OTTERBOT_GROUP_QQ_APP_ID:-}
       QQ_APP_SECRET: ${OTTERBOT_GROUP_QQ_APP_SECRET:-}
@@ -128,6 +147,8 @@ services:
       OTTERBOT_PUBLIC_BOTS_FILE: ${OTTERBOT_PUBLIC_BOTS_FILE:-}
       OTTERBOT_QQ_CONNECT_APP_ID: ${OTTERBOT_QQ_CONNECT_APP_ID:-}
       OTTERBOT_QQ_CONNECT_APP_SECRET: ${OTTERBOT_QQ_CONNECT_APP_SECRET:-}
+      OTTERBOT_QQ_CONNECT_REDIRECT_URI: ${OTTERBOT_QQ_CONNECT_REDIRECT_URI:-}
+      OTTERBOT_QQ_BRIDGE_SECRET: ${OTTERBOT_QQ_BRIDGE_SECRET:-}
       OTTERBOT_SMTP_HOST: ${OTTERBOT_SMTP_HOST:-}
       OTTERBOT_SMTP_PORT: ${OTTERBOT_SMTP_PORT:-}
       OTTERBOT_SMTP_TLS: ${OTTERBOT_SMTP_TLS:-}
@@ -135,6 +156,7 @@ services:
       OTTERBOT_SMTP_USERNAME: ${OTTERBOT_SMTP_USERNAME:-}
       OTTERBOT_SMTP_PASSWORD: ${OTTERBOT_SMTP_PASSWORD:-}
       SEE_API_KEY: ${SEE_API_KEY:-}
+      OTTERBOT_ADMIN_USER_IDS: ${OTTERBOT_ADMIN_USER_IDS:-}
     networks:
       - otterbot_network
       - frontend_network
@@ -156,8 +178,7 @@ services:
       rabbit:
         condition: service_started
     environment:
-      <<: *postgres
-      POSTGRES_HOST: db
+      <<: *postgres_client
       IS_DOCKER: Docker
       FFXIVBOT_ROOT: /FFXIVBOT/
       TULING_API_KEY: 123
@@ -195,5 +216,7 @@ networks:
   otterbot_network:
   frontend_network:
 volumes:
+  caddy_data:
+  caddy_config:
   postgres18-data:
   agent-data:

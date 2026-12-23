@@ -29,7 +29,7 @@
 .developer .dev-row input { min-width: 0; max-width: 100%; flex: 1 1 12em; }
 .developer form { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .developer form label:last-of-type { grid-column: 1/-1; }
-.developer :is(input,textarea,[data-slot=select-trigger]) { color: inherit; background: var(--wash); padding: 10px; font: inherit; border: 1px solid var(--line); border-radius: 10px; }
+.developer :is(input,textarea,[data-slot=select-trigger]) { color: inherit; background: var(--wash); padding: 10px; font: inherit; border: 1px solid var(--field-line); border-radius: 10px; }
 .developer [data-slot=select-trigger] { justify-content: space-between; }
 .developer form :is(input,textarea,[data-slot=select-trigger]) { width: 100%; margin-top: 6px; }
 .developer dialog { color: inherit; width: min(440px,92vw); padding: 26px; border: 0; border-radius: 22px; }

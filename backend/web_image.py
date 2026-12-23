@@ -1,5 +1,4 @@
 import hashlib
-import os
 from io import BytesIO
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -11,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
+from backend.config import see_api_key, web_admin_ids
 from backend.database import session_scope
 from backend.gallery import GalleryImage
 from backend.web_account import require_origin, require_user
@@ -26,6 +26,7 @@ def gallery(request: Request, response: Response, category: str = "", mine: bool
             keyword: str = Query("", max_length=32),
             before: int | None = Query(None, gt=0, le=2147483647), user_id: UUID = Depends(require_user)):
     response.headers["Cache-Control"] = "private, no-store"
+    admin = str(user_id) in web_admin_ids()
     query = select(GalleryImage)
     if mine:
         query = query.where(GalleryImage.owner_id == user_id)
@@ -37,13 +38,14 @@ def gallery(request: Request, response: Response, category: str = "", mine: bool
         query = query.where(GalleryImage.id < before)
     with session_scope(request.app.state.engine) as session:
         rows = session.scalars(query.order_by(GalleryImage.id.desc()).limit(PAGE + 1)).all()
-        categories = session.scalars(select(GalleryImage.category).distinct().order_by(GalleryImage.category)).all()
+        page = rows[:PAGE]
         return {
             "items": [{"id": row.id, "url": row.url, "category": row.category,
-                       "mine": row.owner_id == user_id} for row in rows[:PAGE]],
+                       "mine": row.owner_id == user_id,
+                       "can_delete": admin or row.owner_id == user_id} for row in page],
             "next": rows[PAGE - 1].id if len(rows) > PAGE else None,
-            "categories": categories,
-            "upload": bool(os.getenv("SEE_API_KEY", "").strip()),
+            "categories": sorted({row.category for row in page}),
+            "upload": bool(see_api_key()),
         }
 
 
@@ -100,7 +102,7 @@ def _publish(request: Request, body: BytesIO, token: str, category: str, user_id
 
 @router.post("", dependencies=[Depends(require_origin)], status_code=201)
 async def upload(request: Request, category: str, public_consent: bool, user_id: UUID = Depends(require_user)):
-    token = os.getenv("SEE_API_KEY", "").strip()
+    token = see_api_key()
     if not token:
         raise HTTPException(503, "未配置 S.EE 图床，上传暂不可用。")
     if not public_consent:
@@ -113,14 +115,16 @@ async def upload(request: Request, category: str, public_consent: bool, user_id:
             if body.tell() + len(chunk) > LIMIT:
                 raise HTTPException(413, "图片大小不能超过 8 MiB。")
             body.write(chunk)
-        return await run_in_threadpool(_publish, request, body, token, category, user_id)
+        return await run_in_threadpool(_publish, request, body, token.get_secret_value(), category, user_id)
 
 
 @router.delete("/{image_id}", dependencies=[Depends(require_origin)], status_code=204)
 def remove(request: Request, image_id: int = Path(gt=0, le=2147483647), user_id: UUID = Depends(require_user)):
     with session_scope(request.app.state.engine) as session:
-        image = session.scalar(select(GalleryImage).where(
-            GalleryImage.id == image_id, GalleryImage.owner_id == user_id).with_for_update())
+        query = select(GalleryImage).where(GalleryImage.id == image_id)
+        if str(user_id) not in web_admin_ids():
+            query = query.where(GalleryImage.owner_id == user_id)
+        image = session.scalar(query.with_for_update())
         if image is None:
-            raise HTTPException(404, "未找到你上传的图片。")
+            raise HTTPException(404, "未找到可移除的图片。")
         session.delete(image)

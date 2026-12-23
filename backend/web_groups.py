@@ -1,7 +1,6 @@
 """QQ group settings. Local owner metadata is only a candidate index."""
 
 import asyncio
-import os
 from typing import Annotated
 from uuid import UUID
 
@@ -12,9 +11,10 @@ from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from backend.catalog import Monster, World
+from backend.config import group_union_issuer, qq_connect_app_id, qq_group_settings
 from backend.database import session_scope
 from backend.hunt_catalog import VERSIONS, delivery_worlds
-from backend.identity import HuntSubscription, OfficialGroup, QQIdentity
+from backend.identity import HuntSubscription, OfficialGroup, QQIdentity, group_owner_binding
 from backend.qq_group_info import GroupUnavailable, group_client, group_info
 from backend.web_account import HEADERS, require_origin, require_user
 from utils.hunt_relay.official import accepts_rank
@@ -23,9 +23,11 @@ router = APIRouter(prefix='/account/groups')
 
 
 def _candidates(user_id: UUID):
+    issuer = group_union_issuer()
+    linked = issuer if issuer and issuer.strip() and issuer == qq_connect_app_id() else None
     return select(OfficialGroup.id, OfficialGroup.app_id, OfficialGroup.group_openid,
                   OfficialGroup.union_issuer, OfficialGroup.owner_union_openid).join(
-        QQIdentity, and_(QQIdentity.kind == 'union', QQIdentity.user_id == user_id,
+        QQIdentity, and_(group_owner_binding(linked), QQIdentity.user_id == user_id,
                          QQIdentity.issuer == OfficialGroup.union_issuer,
                          QQIdentity.subject == OfficialGroup.owner_union_openid))
 
@@ -62,16 +64,14 @@ async def _lookup(app, secret, candidates):
 def _verify(rows):
     if not rows:
         return {}, False
-    app = os.getenv('QQ_APP_ID')
-    secret = os.getenv('QQ_APP_SECRET')
-    issuer = os.getenv('OTTERBOT_GROUP_UNION_ISSUER')
+    config = qq_group_settings()
     error = HTTPException(503, '暂时无法向 QQ 核验群主身份，请稍后再试。', headers=HEADERS)
-    if not app or not secret or not issuer:
+    if config is None:
         raise error
-    candidates = [r for r in rows if r.app_id == app and r.union_issuer == issuer]
+    candidates = [r for r in rows if r.app_id == config.app_id and r.union_issuer == config.union_issuer]
     if not candidates:
         raise error
-    results = asyncio.run(_lookup(app, secret, candidates))
+    results = asyncio.run(_lookup(config.app_id, config.app_secret.get_secret_value(), candidates))
     verified = {row: results[row] for row in candidates
                 if row in results and results[row].union_owner == row.owner_union_openid}
     partial = len(results) != len(rows)

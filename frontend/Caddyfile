@@ -1,0 +1,95 @@
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+	log default {
+		output discard
+	}
+	servers {
+		strict_sni_host on
+		enable_full_duplex
+	}
+	servers :8080 {
+		enable_full_duplex
+		trusted_proxies static {$EDGE_PROXY_IP:0.0.0.0/32}
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+(site) {
+	root * /srv/current
+	header {
+		Referrer-Policy same-origin
+		X-Content-Type-Options nosniff
+	}
+	@write {
+		expression `"{$READ_ONLY:0}" != "0"`
+		not method GET HEAD
+	}
+	# Match the original request before Caddy normalizes slashes and dot segments.
+	@ambiguous expression `{http.request.orig_uri}.matches("(?i)^[^?]*(//|/[.]{1,2}(/|[?]|$)|%2f|%5c|%2e)")`
+	@spa path_regexp spa `^/(index[.]html|(tata|quest|hunt|image|links|developer|account(/groups)?)/?)?$`
+	@readonly expression `"{$READ_ONLY:0}" != "0"`
+	@private not path_regexp public `^/api/(quest/(search|[0-9]+(/path/[0-9]+)?)|tata|image|account/(status|me))$`
+	@large expression `{http.request.header.Content-Length} != "" && int({http.request.header.Content-Length}) > 20971520`
+	@unknown not host localhost 127.0.0.1 {$WEB_HOST:v2.xn--v9x.net}
+	route {
+		respond @unknown 421
+		respond @write 405
+		respond @ambiguous 404
+		respond /assets 404
+		respond /assets/ 404
+		respond /api 404
+		respond /api/qqcallback* 404
+		handle /api/* {
+			route {
+				route @readonly {
+					respond @private 404
+					request_header -Cookie
+					request_header -Authorization
+					request_header -X-HTTP-Method-Override
+					header -Set-Cookie
+				}
+				respond @large 413
+				request_body {
+					max_size 20971520
+				}
+				request_header -Forwarded
+				request_header -X-Forwarded-*
+				reverse_proxy {$API_UPSTREAM:api:8001} {
+					header_up X-Forwarded-For {client_ip}
+					header_up X-Real-IP {client_ip}
+					flush_interval -1
+				}
+			}
+		}
+		handle @spa {
+			request_header -If-None-Match
+			request_header -If-Modified-Since
+			header {
+				Cache-Control "no-store"
+				-ETag
+				-Last-Modified
+			}
+			rewrite * /index.html
+			file_server
+		}
+		handle /assets/* {
+			@missing not file {path}
+			root @missing /srv/previous
+			header {
+				match status 2xx
+				Cache-Control "public, max-age=31536000, immutable"
+			}
+			file_server
+		}
+		file_server
+	}
+}
+
+:8080 {
+	import site
+}
+
+import sites/*.caddy

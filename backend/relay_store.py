@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 from datetime import datetime, timedelta
+from time import time
 
 from sqlalchemy import BigInteger, DateTime, Engine, Index, Sequence, Text, extract, func, select, text
 from sqlalchemy.dialects.postgresql import JSONB, insert
@@ -103,8 +104,11 @@ class RelayStore:
             outbox = "shadow" if self.shadow else "ineligible"
             if not self.shadow and accepts_event(event) and accepts_rank(rank):
                 outbox = "duplicate"
+                # Shared by Bird and Sonar. Keep the deployed key so existing claims
+                # and a still-running Sonar receiver arbitrate the same one-hour window.
                 if _claim(session, f"official:sonar:{key}"):
                     session.add(RelayOutbox(payload={
+                        "queued_at": time(),
                         "world_id": world_id, "rank": rank, "event": asdict(event),
                         "server_name": server_name, "name": name,
                         "territory_name": territory_name, "map_id": map_id,

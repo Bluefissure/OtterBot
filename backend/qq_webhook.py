@@ -14,6 +14,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from fastapi import FastAPI, HTTPException, Request
 from starlette.types import Lifespan
 
+from qqbot.group_event import offer_group_event
+
 
 @dataclass(frozen=True)
 class Incoming:
@@ -115,6 +117,7 @@ def create_webhook(
             raise HTTPException(401, "Missing or stale QQ signature")
         if event["op"] == 0:
             message = _message(app_id, event)
+            offer_group_event(app_id, event)
             if message is not None:
                 await handler(message)
         return {"op": 12, "d": 0}

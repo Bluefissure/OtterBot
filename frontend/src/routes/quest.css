@@ -3,7 +3,7 @@
 .quest-page .qp-row, .quest-page :is(button,a,.qp-search) { display:flex; align-items:center; gap:8px; }
 .quest-page .qp-row { flex-wrap:wrap; }
 .quest-page .qp-modes { margin-bottom:18px; }
-.quest-page .qp-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:14px; }
+.quest-page .qp-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:14px; margin-top:10px; }
 .quest-page .qp-choice { display:flex; gap:10px; align-items:center; margin-bottom:10px; overflow-wrap:anywhere; background:var(--mint); padding:10px; border-radius:12px; min-height:64px; }
 .quest-page .qp-choice b { color:white; background:#23644d; padding:5px 8px; border-radius:8px; flex:none; }
 .quest-page .qp-choice button { flex:none; margin-left:auto; border-color:var(--fern); padding:7px; }
@@ -40,13 +40,14 @@
 .quest-page .qp-list small { display:block; color:inherit; }
 .quest-page .qp-info { margin:24px 0 14px; gap:14px; }
 .quest-page .qp-info strong { font-size:1.3rem; }
-.quest-page a { color:var(--pine); font-weight:650; }
+.quest-page .qp-info a { color:var(--pine); font-weight:650; }
 .quest-page .qp-controls { font-size:14px; }
 .quest-page .qp-controls button:last-child { margin-left:auto; }
 .quest-page .qp-map { display:flex; overflow:auto; cursor:grab; user-select:none; height:clamp(310px,48vh,590px); margin:16px 0 8px; background:radial-gradient(var(--fern) 1px,transparent 1.4px) 0 0/18px 18px var(--mint); border-radius:16px; border:1px solid var(--fern); }
 .quest-page .qp-map:active { cursor:grabbing; }
-.quest-page .qp-map { container-type:size; }
+.quest-page .qp-map { container-type:size; overscroll-behavior-x:contain; }
 .quest-page .qp-map svg { margin:50cqh 50cqw; flex:none; max-width:none; }
-.quest-page .qp-map g { cursor:pointer; }
+.quest-page .qp-map g { cursor:pointer; scroll-margin:6px; }
 .quest-page .qp-map g:hover rect { stroke:#d99a3f; stroke-width:3; }
+.quest-page .qp-map g rect.qp-located { stroke:#ff8618; stroke-width:8; }
 @media(max-width:600px) { .quest-page .qp-search { flex-basis:100%; } .quest-page .qp-controls button { padding:7px; } }

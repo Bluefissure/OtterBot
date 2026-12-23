@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Fingerprint, KeyRound, LogOut, ShieldCheck, Users } from 'lucide-react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
+import { loginReturn, rememberQQLogin, takeQQLogin } from '../login-return'
 import './account.css'
 
 type Binding = { kind: string; bound_at: string; key: string }
@@ -44,12 +45,15 @@ function AuthForm({ initial, registration }: { initial: keyof typeof modes; regi
         form.reset()
         setMode('login')
         setNote(reset ? '密码已重设，所有设备已退出。请使用新密码登录。' : '邮箱已验证，请使用新密码登录。')
-      } else location.replace('/account/')
+      } else {
+        const target = mode === 'login' ? loginReturn(location.search) : null
+        location.replace(target ?? '/account/')
+      }
     } catch { setNote('请求失败，请稍后重试。') }
     finally { setBusy(false) }
   }
 
-  return <form className="acct-form" key={mode} onSubmit={event => {
+  return <form className="acct-form" onSubmit={event => {
     event.preventDefault()
     void submit(event.currentTarget, verify && !sent)
   }}>
@@ -68,10 +72,10 @@ function AuthForm({ initial, registration }: { initial: keyof typeof modes; regi
       <label>邮箱<input type="email" name="email" autoComplete="username" maxLength={254} required
         onChange={() => { setSent(false); setNote('') }}/></label>}
     {(reset || (verify && sent)) && <label>{reset ? '管理员签发的重置码' : '邮箱验证码'}
-      <input name="code" autoComplete="one-time-code" required pattern="[0-9a-fA-F]{16}" maxLength={16}
+      <input key={mode} name="code" autoComplete="one-time-code" required pattern="[0-9a-fA-F]{16}" maxLength={16}
         placeholder={reset ? '16 位重置码' : '16 位验证码'}/></label>}
     {(!verify || sent) && <label>{verify || reset ? '设置新密码（12–128 位）' : '本站密码'}
-      <input type="password" name="password" required minLength={verify || reset ? 12 : 1} maxLength={128}
+      <input key={mode} type="password" name="password" required minLength={verify || reset ? 12 : 1} maxLength={128}
         autoComplete={verify || reset ? 'new-password' : 'current-password'}/></label>}
     {note && <p role="status">{note}</p>}
     <button className="acct-primary" disabled={busy}>{verify && !sent ? '发送验证码' : modes[mode]}</button>
@@ -84,22 +88,44 @@ export default function AccountPage() {
   const [available, setAvailable] = useState<Availability>()
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
-  const error = errors[new URLSearchParams(location.search).get('error') ?? '']
+  const { search } = useLocation()
+  const error = errors[new URLSearchParams(search).get('error') ?? '']
 
   useEffect(() => {
     const controller = new AbortController()
     const options = { signal: controller.signal }
     async function load() {
       const result = await fetch(api + 'me', options)
-      if (result.ok) setUser(await result.json())
-      else if (result.status === 401) {
+      if (controller.signal.aborted) return
+      const target = takeQQLogin()
+      if (result.ok) {
+        const account: Account = await result.json()
+        if (controller.signal.aborted) return
+        if (target && account.bindings.some(binding => binding.kind === 'connect')) {
+          location.replace(target)
+          return
+        }
+        setUser(account)
+      } else if (result.status === 401) {
         const status = await fetch(api + 'status', options)
         if (!status.ok) throw new Error()
         setAvailable(await status.json())
       } else throw new Error()
     }
-    load().catch(() => { if (!controller.signal.aborted) setFailure('无法读取账号状态，请检查网络或稍后重试。') })
-    return () => controller.abort()
+    load().catch(() => {
+      if (!controller.signal.aborted) {
+        rememberQQLogin(null)
+        setFailure('无法读取账号状态，请检查网络或稍后重试。')
+      }
+    })
+    function restored(event: PageTransitionEvent) {
+      if (event.persisted) rememberQQLogin(null)
+    }
+    window.addEventListener('pageshow', restored)
+    return () => {
+      controller.abort()
+      window.removeEventListener('pageshow', restored)
+    }
   }, [])
 
   async function logout(everywhere = false) {
@@ -140,11 +166,15 @@ export default function AccountPage() {
             {!user.email && (user.email_verification_available ? <AuthForm initial="attach"/> :
               <p>暂不开放邮箱绑定。请保留当前登录方式。</p>)}
           </> : available?.email_available || available?.login_available ? <>
-            {available.email_available && <AuthForm initial="login" registration={available.email_verification_available}/>}
             {available.login_available && <>
-              <p>首次使用 QQ 登录会创建独立账号。已有邮箱账号？请先用邮箱登录，再绑定 QQ 互联。</p>
-              <a href={api + 'login'}>使用 QQ 互联登录</a>
+              <p id="qq-login-notice">首次使用 QQ 登录会创建独立账号。已有邮箱账号？请先用邮箱登录，再绑定 QQ 互联。</p>
+              <a href={api + 'login'} aria-describedby="qq-login-notice" onClick={event => {
+                if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                  rememberQQLogin(loginReturn(search))
+                }
+              }}>使用 QQ 互联登录</a>
             </>}
+            {available.email_available && <AuthForm initial="login" registration={available.email_verification_available}/>}
           </> : <>
             <p role="status">本站暂未启用登录方式。</p>
             <button className="acct-primary" onClick={() => location.reload()}>重新检查登录服务</button>

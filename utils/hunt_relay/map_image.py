@@ -41,6 +41,8 @@ def _pixel(x, y, size_factor):
 
 def _image(data):
     with Image.open(BytesIO(data), formats=["PNG"]) as image:
+        if max(image.size) > 2 * MAP_SIZE:
+            raise ValueError("Oversized map asset")
         return image.convert("RGBA")
 
 
@@ -83,14 +85,14 @@ class HuntMapRenderer:
             try:
                 data = self._download(relative)
                 fresh = decode(data)
-            except (OSError, HTTPException, ValueError):
-                LOGGER.warning("Could not refresh Bird map asset %s", relative, exc_info=True)
+            except (OSError, HTTPException, ValueError) as exc:
+                LOGGER.warning("Bird map refresh failed error=%s", type(exc).__name__)
                 self._retry_at[relative] = time.monotonic() + RETRY_DELAY
                 return saved
             try:
                 self._save(path, data)
-            except OSError:
-                LOGGER.warning("Could not save Bird map asset %s", path, exc_info=True)
+            except OSError as exc:
+                LOGGER.warning("Bird map cache failed error=%s", type(exc).__name__)
                 self._retry_at[relative] = time.monotonic() + RETRY_DELAY
             return fresh
 
@@ -167,7 +169,7 @@ class HuntMapRenderer:
             image.alpha_composite(sprite, (mx - sprite.width // 2, my - sprite.height // 2))
             if marker.get("dataType") == 3:
                 label = _name(marker.get("name") or {})
-                if label:
+                if label and FONT_PATH.is_file():
                     if font is None:
                         font = ImageFont.truetype(str(FONT_PATH), size=20)
                     draw.text((mx, my + 15), label, font=font, anchor="mt", fill="white",

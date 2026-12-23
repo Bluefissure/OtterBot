@@ -3,12 +3,13 @@
 import argparse
 import logging
 import math
-import os
+import secrets
 import signal
 from pathlib import Path
 
 from sqlalchemy import Engine
 
+from backend import config
 from backend.config import Settings
 from backend.database import make_engine
 from backend.relay_store import RelayStore
@@ -29,7 +30,10 @@ def receive(engine: Engine, args: argparse.Namespace) -> int:
         from utils.hunt_relay.transport import MqttListener
 
         assert settings.mqtt is not None
-        listener = MqttListener(**settings.mqtt, handler=ingest, include_fates=True)
+        # Use a distinct MQTT session for each receiver, including during cutover.
+        listener = MqttListener(**settings.mqtt, handler=ingest,
+                                client_id="ob2" + secrets.token_hex(10), live_only=True,
+                                include_fates=not config.bird_hunts_only())
     else:
         from utils.hunt_relay.sonar import SonarListener
 
@@ -53,18 +57,20 @@ def main(argv=None) -> int:
     receiver.add_argument("source", choices=("sonar", "bird"))
     receiver.add_argument("--config", type=Path)
     receiver.add_argument("--duration", type=float, help="Limit a shadow run in seconds")
-    receiver.add_argument("--enqueue", action="store_true", help="Enable official Sonar outbox writes")
+    receiver.add_argument("--enqueue", action="store_true", help="Enable official hunt outbox writes")
     commands.add_parser("publish")
     worker = commands.add_parser("worker", allow_abbrev=False)
     worker.add_argument("--send", action="store_true", required=True)
-    worker.add_argument("--qq-root", type=Path, required=True)
+    worker.add_argument("--qq-root", type=Path, help="Legacy file configuration instead of environment")
+    worker.add_argument("--after-outbox-id", type=int, required=True,
+                        help="Send only newer tasks to matching subscribed groups")
     args = parser.parse_args(argv)
-    amqp_url = os.environ.get("AMQP_URL")
+    amqp_url = config.amqp_url()
     if args.role == "receive":
-        if args.enqueue and args.source != "sonar":
-            parser.error("only Sonar can enqueue official pushes")
         if args.duration is not None and (args.enqueue or not math.isfinite(args.duration) or args.duration <= 0):
             parser.error("--duration requires a positive finite shadow interval")
+    elif args.role == "worker" and not 0 <= args.after_outbox_id < 2**63:
+        parser.error("worker requires a nonnegative bigint outbox watermark")
     elif not amqp_url:
         parser.error("publisher and worker require AMQP_URL")
 
@@ -83,8 +89,9 @@ def main(argv=None) -> int:
             from backend.relay_worker import DeliveryWorker
             from qqbot.push_group import GroupPush
 
-            push = GroupPush(args.qq_root)
-            consume(amqp_url, DeliveryWorker(engine, app_id=push.app_id, push=push))
+            push = GroupPush(args.qq_root, environment=args.qq_root is None)
+            consume(amqp_url, DeliveryWorker(engine, app_id=push.app_id, push=push,
+                                             after_outbox_id=args.after_outbox_id))
         return 0
     finally:
         engine.dispose()

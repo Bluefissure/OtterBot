@@ -140,7 +140,7 @@ class ServiceTests(unittest.TestCase):
         event = replace(self.event, source="sonar", full_health=True)
         self.repo.resolve.side_effect = lambda current: SimpleNamespace(
             event=current, rank="100S", server_name="幻影群岛", name="测试狩猎",
-            territory_name="地图", image_bytes=b"map", image_url="https://example.invalid/map",
+            territory_name="地图", image_bytes=b"map",
         )
         for pending in (
             self.event,
@@ -156,6 +156,7 @@ class ServiceTests(unittest.TestCase):
             relay(pending)
         self.assertEqual(push.send.call_count, 3)
         self.assertIn("分线 1", push.send.call_args.kwargs["markdown"])
+        self.assertTrue(push.send.call_args.kwargs["markdown"].endswith("\n\n![map](https://example.invalid/map)"))
         self.repo.record.assert_not_called()
         self.assertEqual(set(self.redis.values), {
             "qq-official:sonar:test-group:hunt:1044_13150_0",

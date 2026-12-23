@@ -1,5 +1,8 @@
 import asyncio
 import json
+import os
+import socket
+import tempfile
 import unittest
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -43,6 +46,7 @@ def signed(body: bytes, timestamp: str = str(NOW)) -> dict[str, str]:
 class WebhookTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("backend.qq_webhook.time", return_value=NOW))
+        self.enterContext(patch.dict(os.environ, OTTERBOT_GROUP_SOCKET=""))
         self.handler = AsyncMock()
         app = create_webhook(APP, SECRET, self.handler)
         self.client = self.enterContext(TestClient(app))
@@ -76,6 +80,28 @@ class WebhookTests(unittest.TestCase):
             self.assertEqual(response.json(), {"op": 12, "d": 0})
             self.handler.assert_awaited_once_with(expected)
             self.handler.reset_mock()
+
+    def test_only_verified_group_dispatches_reach_private_registry(self):
+        group = "A" * 32
+        event = {**GROUP, "d": {**GROUP_DATA, "group_openid": group, "owner_union_openid": "untrusted"}}
+        path = self.enterContext(tempfile.TemporaryDirectory()) + "/events.sock"
+        receiver = self.enterContext(socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM))
+        receiver.bind(path)
+        receiver.setblocking(False)
+        os.environ["OTTERBOT_GROUP_SOCKET"] = path
+        body = json.dumps(event).encode()
+        for headers in ({}, signed(body, str(NOW - 301)), {**signed(body), "X-Bot-Appid": "other"}):
+            self.assertEqual(self.client.post("/qq", content=body, headers=headers).status_code, 401)
+        direct = {"author": {"user_openid": "private"}, "id": "dm", "content": "hello", "group_openid": group}
+        self.assertEqual(self.post({**DIRECT, "d": direct}).status_code, 200)
+        self.assertEqual(self.post({**event, "d": {"group_openid": group}}).status_code, 400)
+        with self.assertRaises(BlockingIOError):
+            receiver.recv(128)
+        self.handler.reset_mock()
+        for kind, action in (("GROUP_AT_MESSAGE_CREATE", "+"), ("GROUP_ADD_ROBOT", "+"), ("GROUP_DEL_ROBOT", "-")):
+            self.assertEqual(self.post({**event, "t": kind}).json(), {"op": 12, "d": 0})
+            self.assertEqual(receiver.recv(128), f"{action}{APP}:{group}".encode())
+        self.handler.assert_awaited_once_with(replace(GROUP_MESSAGE, group_id=group))
 
     def test_wrong_app_missing_bad_or_tampered_signature(self):
         body = json.dumps(GROUP).encode()

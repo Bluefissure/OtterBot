@@ -43,7 +43,7 @@ admin list-keys "$CLIENT_ID"
 | 工具 | 查询内容 |
 |---|---|
 | `world_search` | 按中文服名查游戏世界编号，留空列出可用世界 |
-| `hunt_history` | 近 14 天公开狩猎时钟 |
+| `hunt_history` | 近 7 天公开狩猎时钟 |
 | `weather_forecast` | 按中文区域名或别名查当前及后续天气 |
 | `fishing_windows` | 按区域、前后天气和艾欧泽亚小时筛选未来 7 天的时段；需自行提供鱼的条件 |
 | `ocean_fishing` | 海钓报名时间和航线 |
@@ -85,11 +85,34 @@ Redis 数据卷包含消息路由和对话数据，限制访问和备份留存�
 
 ## 新版网站
 
+新版网站的狩猎时钟仅登录后可见。`/api/hunt` 的 GET 和 POST 均需有效网站会话；
+未登录、会话过期或已撤销时返回 401。正常站点须转发同源会话 Cookie，禁止缓存时钟响应。
+若为时钟单独配置数据库只读角色，除目录和狩猎历史外，还需所在 schema 的 `USAGE`
+和 `web_sessions` 的 `SELECT`（`token_hash`、`user_id`、`expires_at`），无需会话写权限。
+只读演示入口不开放时钟。
+
+### 配置管理
+
+v2 的变量和默认值集中在 `backend/config.py`。网站、群登记、MCP、Agent 和中继按各自职责读取，
+不要把所有服务的密钥合到一个文件。开发、验收、正式环境各自使用独立的数据库和配置；
+只读预览不是另一套可写生产服务。开发时由进程环境注入；Compose 部署时用
+`docker compose --env-file /受控目录/环境名.env --profile frontend up -d frontend`，
+只传递 `docker-compose.yml` 中明确列出的服务变量。更改环境后需重建受影响的容器，
+不能只执行 `restart`。不要把展开的 Compose 配置、凭据或生产账号提交到仓库。
+
+| 作用域 | 配置入口 |
+| --- | --- |
+| 站点、图库、账号、邮件 | `OTTERBOT_WEB_*`、`OTTERBOT_ADMIN_USER_IDS`、`SEE_API_KEY`、`OTTERBOT_QQ_CONNECT_*`、`OTTERBOT_QQ_BRIDGE_SECRET`、`OTTERBOT_SMTP_*`、`OTTERBOT_PUBLIC_BOTS_FILE` |
+| 群管理、登记 | 网站 Compose 的 `OTTERBOT_GROUP_QQ_APP_ID/SECRET` 映射到进程的 `QQ_APP_ID/SECRET`，另有 `OTTERBOT_GROUP_UNION_ISSUER`、登记器 `OTTERBOT_GROUP_SOCKET` |
+| 数据、MCP、Agent | `POSTGRES_*`、`MCP_*`、`AGENT_*`；Agent 自己的机器人身份与网站互联分开 |
+| 狩猎 | `AMQP_URL`、`BIRD_HUNTS_ONLY`、`BIRD_MAP_CACHE_DIR`；接收源授权由 `--config` 绑定，发送器独立绑定 QQ 和图片中继 |
+
 在 `frontend/` 使用 Node.js 24，执行 `npm ci`、`npm run build` 和 `npm run preview`。
 本机开发使用 `npm run dev`，`/api/` 代理到 `127.0.0.1:8001`。先对目标 PostgreSQL
 运行 `hatch run api:alembic upgrade head`，再用 `hatch run api:uvicorn backend.main:app --port 8001 --no-access-log` 启动 API。
 使用 Compose 时，完成数据库迁移后运行 `docker compose --profile frontend up -d --build frontend`；
-站点仅监听 `127.0.0.1:8080`，由外部 HTTPS 反向代理提供同源访问。不要记录 OAuth 回调的查询参数。
+Caddy 默认仅发布 `127.0.0.1:8080`，可按下文链接为同一实例增开回环 HTTPS 8443 或接入外部 HTTPS 代理。
+设置 `OTTERBOT_WEB_HOST` 为登记的单个域名，`OTTERBOT_WEB_READ_ONLY=1` 可限制为匿名只读。不要记录 OAuth 回调的查询参数。
 上线前按 [Docker 入口与发布](docker.md#入口与发布) 配置可信代理、旧站分流和静态资源保留；
 默认直连模式忽略转发头，放在代理后会按代理地址共享邮箱限流。
 
@@ -110,7 +133,18 @@ Redis 数据卷包含消息路由和对话数据，限制访问和备份留存�
   密码通过部署环境注入，不写入仓库。验证码有效期 10 分钟，每个邮箱每分钟最多申请一次、每小时最多五次。
   即使启用 SMTP，密码重置仍须人工审核。
 - QQ 互联可选：设置 `OTTERBOT_QQ_CONNECT_APP_ID` 和 `OTTERBOT_QQ_CONNECT_APP_SECRET`，
-  登记回调地址为站点源加 `/api/account/callback`。已有账号请先登录再绑定另一种方式；不会按邮箱合并账号。
+  已有账号请先登录再绑定另一种方式；不会按邮箱合并账号。以下两种回调方式二选一：
+  - 直连：登记站点源加 `/api/account/callback`。不设置 `OTTERBOT_QQ_CONNECT_REDIRECT_URI` 和 `OTTERBOT_QQ_BRIDGE_SECRET`。
+  - 与旧站共用 QQ 应用：保留登记地址 `https://xn--v9x.net/api/qqcallback`，先部署支持签名转发的旧站回调。
+    新站 API 设置 `OTTERBOT_WEB_ORIGIN=https://v2.xn--v9x.net` 和
+    `OTTERBOT_QQ_CONNECT_REDIRECT_URI=https://xn--v9x.net/api/qqcallback`。两站通过安全部署渠道注入相同的
+    `OTTERBOT_QQ_BRIDGE_SECRET`（独立随机生成，至少 32 个非空白可打印 ASCII 字符，不能复用 QQ 应用密钥）。
+    旧站只将验证通过的新站请求转到 `https://v2.xn--v9x.net/api/account/callback`。两站时钟须同步，授权有效期 5 分钟。
+    只设置一项或配置不合法会停用 QQ 登录和绑定，不会回退到直连。两站和代理均须禁用回调查询串与重定向头日志，
+    不缓存回调。不要把密钥写入仓库。更新配置后重启相关服务并重新发起登录。
+- `OTTERBOT_ADMIN_USER_IDS` 为本站管理员账号 UUID，多个用英文逗号分隔，默认无管理员。
+  图库列表与删除服务须配置相同的值。管理员可从预览中移除任意图库记录（包括历史图片），
+  普通用户仅能移除自己的上传。操作不会删除图床原图，也不会改变“我的上传”的归属。
 - `SEE_API_KEY` 只交给 API 服务。图库列表需登录，上传到 S.EE 的原图链接则可公开访问；
   从图库移除不会撤销外链。数据库升级不会自动导入历史图片或旧账号。
 - 如需补充公开领养名单，在 API 进程中设置 `OTTERBOT_PUBLIC_BOTS_FILE` 指向只读 UTF-8 JSON 数组文件。
@@ -152,17 +186,34 @@ CI 用同样的目标平台执行 `hatch env lock --check`，避免因不同 Lin
 关闭某一项不会关闭其他匹配项。推送仍需单独启用接收、队列和发送进程。
 
 先为官方机器人申请[获取群基本信息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html)
-白名单。仅在已确认应用关联后向 API 安全注入 `QQ_APP_ID`、`QQ_APP_SECRET` 和 `OTTERBOT_GROUP_UNION_ISSUER`
-（群主统一标识的已核验签发范围）。现有群登记和同范围的 `union` 身份绑定只用于筛选候选，
-不会通过群号、群成员、开发者身份或网站登录自动登记。每次查看和修改都实时向 QQ 核对群和群主；
-未获权限、缺少群主统一标识或核验失败时不开放管理。
+白名单。管理员须先在平台确认机器人关联的 QQ 互联网站应用，再向 API 安全注入 `QQ_APP_ID`、
+`QQ_APP_SECRET`，将 `OTTERBOT_GROUP_UNION_ISSUER` 明确设为该 **QQ 互联应用 ID**，不是机器人 ID。
+只有它与网站 `OTTERBOT_QQ_CONNECT_APP_ID` 完全一致，才可用该应用的登录 OpenID 匹配
+`owner_union_openid`（不是 `unionid`）。原有同签发范围的已核验 `union` 绑定仍可使用；
+两种绑定冲突时拒绝管理，不能靠新增或覆盖绑定绕过冲突。
+
+登录只筛选已登记的候选群，不自动登记。每次查看和修改都实时向 QQ 核对群和群主，再重查本地登记与绑定。
+群信息接口未提供可核验的普通管理员身份；群管理员、群成员、开发者均不因此获得权限。
+接口无权限、缺少群主统一标识、已转让或核验失败时，不向原群主开放管理。
 
 Compose 仅将 `OTTERBOT_GROUP_QQ_APP_ID`、`OTTERBOT_GROUP_QQ_APP_SECRET` 映射为 API 内的
 `QQ_APP_ID`、`QQ_APP_SECRET`，另传同名 `OTTERBOT_GROUP_UNION_ISSUER`。默认留空，不继承
 agent 的凭据，也不使用 QQ 互联登录密钥。通过部署密钥管理单独授权最小权限应用，确认它能访问
 登记的应用范围内群 OpenID；不能隔离权限时不要开通。禁止把展开后的 Compose 配置写入日志。
-仅由授权管理员根据可审计的官方应用登记和同签发方身份核验记录维护 `OfficialGroup` 和 `union`
-绑定；退出群或授权撤销时同步撤销登记或绑定。上线用已登记测试群分别验证群主可见、非群主不可见和
+
+在带有上述机器人配置、相同 `OTTERBOT_GROUP_UNION_ISSUER` 和 `POSTGRES_*` 的 API 环境中登记：
+
+- 授权管理员执行 `hatch run api:python -m backend.group_registry import < 私有清单`，每行一个已核实属于本应用的
+  `group_openid`，不接收用户提交的群号或身份。`hatch run api:python -m backend.group_registry refresh`
+  刷新本应用全部已登记群。两者只输出汇总，退出码 0 表示全部核实，1 表示有失权或失败，2 表示配置或清单无效。
+- 按加群或群内 @ 事件异步登记时，在同机运行 `hatch run api:python -m backend.group_registry listen`，与现有 QQ 进程
+  均设置 `OTTERBOT_GROUP_SOCKET=/run/ob-group-registry/events.sock`，不要再启动第二个机器人。
+  父目录归监听进程 UID 所有（0700），套接字权限 0600，发送端须为同一 UID 或宿主机 root。
+
+停机或过载时可能漏掉事件；存量群可用 `refresh` 补查，未登记群可重新 @ 机器人。核实转让后替换候选群主；
+退群、群接口失权或同群缺少有效 `owner_union_openid` 时清除旧候选，保留群记录和订阅。
+超时、限流或返回其他群时不更新登记，也不能用旧记录代替实时核验。
+上线用已登记测试群分别验证群主可见、非群主不可见和
 撤销后不可写，空列表不能证明核验成功。
 
 在已获授权的独立运行环境中，操作者可预注入 `QQ_APP_ID`、`QQ_APP_SECRET` 和受控测试群的
@@ -186,8 +237,9 @@ agent 的凭据，也不使用 QQ 互联登录密钥。通过部署密钥管理�
 {"key":"合成","url":"https://gallery.invalid/demo.png"}
 ```
 
-仅收 HTTPS 直链，域名限 `i.loli.net`、`s2.loli.net`、旧别名 `i.loli.io`（规范为 `i.loli.net`）
-和演练域名 `gallery.invalid`，不接受查询参数、片段或凭据。分类最多 32 字符。
+仅收 HTTPS 直链，域名限 `i.loli.net`、`s2.loli.net`、`cdn.sa.net`、`vip1.loli.io`、
+`vip1.loli.net`、`vip2.loli.io`、`vip2.loli.net`、旧别名 `i.loli.io` 和演练域名 `gallery.invalid`。
+仅 `i.loli.io` 规范为 `i.loli.net`，其余域名原样保留。不接受查询参数、片段或凭据。分类最多 32 字符。
 用 `POSTGRES_*` 指向已完成迁移的独立测试库，`--database` 必须与 `POSTGRES_DB` 一致。
 
 ```sh
@@ -292,6 +344,14 @@ hatch run api-test:python -m backend.import_legacy
 源账号只需要 `ffxivbot_server`、`ffxivbot_territory`、`ffxivbot_monster`、
 `ffxivbot_huntlog` 的读取权限。保留旧记录 ID，区分服务器记录 ID 与游戏世界编号。
 历史只接收 `bird`、`sonar`、`manual` 和 `maintain`，不带上传者或群成员信息。
+迁移、网站和 MCP 查询只取最近 7 天的狩猎及维护记录，按 Unix 秒滚动计算：
+`当前秒 - 604800 < 记录时间 <= 当前秒`，不按自然日切分。实时中继仍按接收时间记录。
+预检将目标库中源快照不再包含的过期正 ID 历史单列为 `expired`，有差异时退出码为 1。
+`--apply` 自动清除这些过期记录，无需 `--prune`；其他 `extra`（包括未来时间的记录）仍受保护。
+
+迁移完成后运行 `docker compose up -d --build hunt-retention`（非 Compose 部署运行
+`python -m backend.hunt_retention` 并保持进程运行）。服务启动时立即清理，之后每小时清理一次，
+失败后 60 秒重试。两次清理之间已过期的记录不会出现在查询中。
 
 旧账号、权限、封禁、个人设置、群和订阅不导入。切换前单独备份并限制访问，
 由管理员复核封禁和授权策略。工具不会创建这份备份，也不需要读取它。

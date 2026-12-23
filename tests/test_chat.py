@@ -11,7 +11,8 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, UserProm
 from pydantic_ai.models.function import FunctionModel
 from redis.asyncio import Redis
 
-from backend.chat import Chat, ChatSettings, Conversation, ConversationBusy
+from backend.chat import Chat, Conversation, ConversationBusy
+from backend.config import ChatSettings
 
 
 @unittest.skipUnless(os.getenv('OTTERBOT_TEST_REDIS_URL'), 'Requires isolated Redis')

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Camera, ChevronLeft, ChevronRight, ExternalLink, Images, LogIn, Trash2, Upload, X } from 'lucide-react'
-import { Choice } from '../components/ui/select'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { Camera, ChevronLeft, ChevronRight, ExternalLink, Images, Trash2, Upload, X } from 'lucide-react'
+import { LoginRequired } from '../components/login-required'
 import './image.css'
 
-type Photo = { id: number; category: string; url: string; mine: boolean }
-type Page = { items: Photo[]; next: number | null; categories: string[]; upload: boolean }
+type Photo = { id: number; category: string; url: string; mine: boolean; can_delete: boolean; width?: number | null; height?: number | null }
+type Page = { items: Photo[]; next: number | null; upload: boolean }
 const api = '/api/image'
 
 async function failure(response: Response) {
@@ -12,43 +12,106 @@ async function failure(response: Response) {
   return typeof body?.detail === 'string' ? body.detail : `图库暂时无法访问（${response.status}）`
 }
 
-function Picture({ photo }: { photo: Photo }) {
+function Picture({ photo, queued }: { photo: Photo; queued?: boolean }) {
   const [failed, setFailed] = useState(false)
   return failed ? <span className="ig-broken">外链图片暂不可用</span> :
-    <img src={photo.url} alt={photo.category} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+    <img src={queued ? undefined : photo.url} alt={photo.category} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
 }
 
-function GalleryLogin() {
-  const [status, setStatus] = useState<'loading' | 'available' | 'disabled' | 'error'>('loading')
-  useEffect(() => {
-    if (status !== 'loading') return
-    const controller = new AbortController()
-    async function check() {
-      const response = await fetch('/api/account/status', { signal: controller.signal })
-      if (!response.ok) throw new Error()
-      const data = await response.json()
-      const available = data.email_available === true || data.login_available === true
-      if (!controller.signal.aborted) setStatus(available ? 'available' : 'disabled')
-    }
-    check().catch(() => { if (!controller.signal.aborted) setStatus('error') })
-    return () => controller.abort()
-  }, [status])
+function PhotoGrid({ items, open }: { items: Photo[]; open: (index: number) => void }) {
+  const grid = useRef<HTMLDivElement>(null)
+  const frontier = useRef<HTMLDivElement>(null)
+  const append = useRef<(items: Photo[]) => void>(null)
 
-  return <div className="ig-empty" role="status"><Camera size={44} /><h2>登录后浏览獭之图库</h2>
-    {status === 'loading' && <p>正在检查登录方式…</p>}
-    {status === 'available' && <a className="ig-primary" href="/account/"><LogIn size={17} />前往账号中心登录</a>}
-    {status === 'disabled' && <p>本站暂未开放登录，无法浏览图库。</p>}
-    {status === 'error' && <p>无法检查登录方式。<button onClick={() => setStatus('loading')}>重试</button></p>}
+  useLayoutEffect(() => {
+    const root = grid.current!
+    const placed = new Map<HTMLElement, number>()
+    let photos: Photo[] = []
+    let next = 0
+    let near = false
+    let width = 0, gap = 0, cardWidth = 0
+    let heights: number[] = []
+
+    function place(card: HTMLElement, ratio: number) {
+      const column = heights.indexOf(Math.min(...heights))
+      const height = ratio ? Math.max(95, cardWidth * ratio) : 138
+      card.style.left = `${column * (cardWidth + gap)}px`
+      card.style.top = `${heights[column]}px`
+      card.style.height = `${height}px`
+      card.style.visibility = 'visible'
+      heights[column] += height + gap
+      placed.set(card, ratio)
+    }
+
+    function fill() {
+      if (!heights.length) return
+      while (next < photos.length) {
+        const { width: w, height: h, url } = photos[next]
+        const ratio = w && h && w > 0 && h > 0 ? h / w : 0
+        // Only unknowns consume slots. Let native lazy loading pace the frontier.
+        if (!ratio && (!near || next - placed.size >= heights.length)) break
+        const card = root.children[next++] as HTMLElement
+        if (ratio) place(card, ratio)
+        card.querySelector('img')!.src = url
+      }
+      root.style.height = `${Math.max(95, Math.max(...heights) - gap)}px`
+      root.style.setProperty('--frontier', `${Math.min(...heights)}px`)
+    }
+
+    // Only reveal a card once its slot is final. A slow image never holds up its peers.
+    function settle(event: Event) {
+      const image = event.target as HTMLImageElement
+      const card = image.parentElement!
+      if (placed.has(card)) return
+      place(card, image.naturalWidth ? image.naturalHeight / image.naturalWidth : 0)
+      fill()
+    }
+
+    const proximity = new IntersectionObserver(([entry]) => {
+      near = entry.isIntersecting
+      if (near) fill()
+    }, { rootMargin: '400px 0px' })
+    const observer = new ResizeObserver(([entry]) => {
+      if (width === entry.contentRect.width) return
+      width = entry.contentRect.width
+      gap = parseFloat(getComputedStyle(root).columnGap)
+      const count = Math.max(2, Math.floor((width + gap) / (260 + gap)))
+      cardWidth = (width - gap * (count - 1)) / count
+      root.style.setProperty('--card-width', `${cardWidth}px`)
+      heights = Array(count).fill(0)
+      placed.forEach((ratio, card) => place(card, ratio))
+      fill()
+    })
+    observer.observe(frontier.current!)
+    proximity.observe(frontier.current!)
+    root.addEventListener('load', settle, true)
+    root.addEventListener('error', settle, true)
+    append.current = items => { photos = items; fill() }
+    return () => {
+      proximity.disconnect()
+      observer.disconnect()
+      root.removeEventListener('load', settle, true)
+      root.removeEventListener('error', settle, true)
+    }
+  }, [])
+  useLayoutEffect(() => { append.current!(items) }, [items])
+
+  return <div className="ig-grid" ref={grid}>
+    {items.map((item, i) => <button key={item.id} onClick={() => open(i)}>
+      <Picture photo={item} queued /><span>{item.category}</span>
+    </button>)}
+    <div ref={frontier} className="ig-frontier" />
   </div>
 }
 
 export default function ImageGallery() {
   const [page, setPage] = useState<Page>()
   const [mine, setMine] = useState(false)
-  const [category, setCategory] = useState('')
-  const [keyword, setKeyword] = useState('')
+  const [term, setTerm] = useState('')
+  const [exact, setExact] = useState(false)
   const [draft, setDraft] = useState('')
-  const [uploadCategory, setUploadCategory] = useState('')
+  const category = exact ? term : ''
+  const keyword = exact ? '' : term
   const [revision, refresh] = useState(0)
   const [cursor, setCursor] = useState<number>()
   const [loading, setLoading] = useState(true)
@@ -70,8 +133,15 @@ export default function ImageGallery() {
     dialog.current?.close()
     setLocked(true)
     setPage(undefined)
+    setCursor(undefined)
+    setIndex(null)
+    setTerm('')
+    setDraft('')
+    setError('')
+    setModalError('')
   }
   useEffect(() => {
+    if (locked) return
     const controller = new AbortController()
     const params = new URLSearchParams({ category, mine: String(mine) })
     if (keyword) params.set('keyword', keyword)
@@ -81,10 +151,13 @@ export default function ImageGallery() {
     async function load() {
       try {
         const response = await fetch(`${api}?${params}`, { signal: controller.signal })
+        if (controller.signal.aborted) return
         if (response.status === 401) return lock()
         if (!response.ok) throw new Error(await failure(response))
-        const data: Page = await response.json()
-        if (!controller.signal.aborted) setPage(old => cursor && old ? { ...data, items: old.items.concat(data.items) } : data)
+        const { items, next, upload }: Page = await response.json()
+        if (!controller.signal.aborted) setPage(old => ({
+          items: cursor && old ? old.items.concat(items) : items, next, upload,
+        }))
       } catch (e) {
         if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '加载失败')
       } finally {
@@ -93,19 +166,18 @@ export default function ImageGallery() {
     }
     void load()
     return () => controller.abort()
-  }, [category, keyword, mine, cursor, revision])
+  }, [category, keyword, mine, cursor, revision, locked])
 
-  function search(term: string) {
-    setDraft(term)
-    if (term === keyword && !category) return
-    setKeyword(term)
-    setCategory('')
+  function search(value: string, matchExactly = exact) {
+    setDraft(value)
+    setExact(matchExactly)
+    if (value === term && (!term || matchExactly === exact)) return
+    setTerm(value)
     reset()
   }
 
   function open(i: number | null) {
     setIndex(i)
-    if (i === null) setUploadCategory(page?.categories.includes(category) ? category : '')
     setModalError('')
     dialog.current?.showModal()
   }
@@ -119,9 +191,9 @@ export default function ImageGallery() {
       dialog.current?.close()
       if (options.method === 'POST') {
         setMine(true)
-        setKeyword('')
+        setTerm('')
         setDraft('')
-        setCategory('')
+        setExact(false)
       }
       reset()
     } catch {
@@ -135,64 +207,59 @@ export default function ImageGallery() {
     const form = new FormData(event.currentTarget)
     const file = form.get('file') as File
     if (file.size > 8388608) return setModalError('图片大小不能超过 8 MiB。')
-    const name = uploadCategory || form.get('newCategory')?.toString().trim()
+    const name = form.get('category')?.toString().trim()
     if (!name) return setModalError('请输入分类名称。')
     const params = new URLSearchParams({ category: name, public_consent: String(form.has('public')) })
     void change(`${api}?${params}`, { method: 'POST', body: file })
   }
 
+  if (locked) return <LoginRequired returnTo="/image/" />
   return <section className="wrap panel ig">
-    {locked ? <GalleryLogin /> : <>
       <div className="ig-toolbar">
         <h2><Images /> 水獭相册</h2>
         <button aria-pressed={mine} onClick={() => { setMine(!mine); reset() }}>我的上传</button>
         {page?.upload && <button className="ig-primary" onClick={() => open(null)}><Upload size={16} />上传图片</button>}
       </div>
       <form className="ig-search" role="search" onSubmit={event => { event.preventDefault(); search(draft.trim()) }}>
-        <input type="search" aria-label="按分类关键词搜索图片" placeholder="输入分类关键词" maxLength={32}
+        <input type="search" aria-label="按分类关键词搜索图片" placeholder={exact ? '输入完整分类名称' : '输入分类关键词'} maxLength={32}
           value={draft} onChange={event => {
             const value = event.target.value
-            if (!value && keyword) search('')
+            if (!value && term) search('')
             else setDraft(value)
           }} />
+        <label><input type="checkbox" checked={exact} onChange={e => search(draft.trim(), e.target.checked)} />精确分类</label>
         <button className="ig-primary">搜索</button>
-        {(keyword || draft) && <button type="button" onClick={() => search('')}>清空</button>}
+        {(term || draft) && <button type="button" onClick={() => search('', false)}>清空</button>}
       </form>
       {page && <>
-        {!page.upload && <p>未配置 S.EE 图床，暂不可上传。</p>}
-        {keyword && <p role="status">搜索结果：{keyword}</p>}
-        <div className="ig-filters">{['', ...page.categories].map(c => <button key={c} aria-pressed={!keyword && category === c}
-          onClick={() => { setKeyword(''); setDraft(''); setCategory(c); reset() }}>{c || '全部分类'}</button>)}
-          {category && !page.categories.includes(category) && <span>{category}</span>}</div>
-        {page.items.length ? <div className="ig-grid">{page.items.map((item, i) =>
-          <button key={item.id} onClick={() => open(i)}><Picture photo={item} /><span>{item.category}</span></button>
-        )}</div> : <div className="ig-empty"><Camera size={42} /><p>{keyword ? '没有匹配的图片' : mine ? '还没有符合条件的上传' : '这里还没有图片'}</p></div>}
+        {term && <p role="status">{exact ? '精确分类' : '搜索结果'}：{term}</p>}
+        {page.items.length ? <PhotoGrid items={page.items} open={open} /> :
+          <div className="ig-empty"><Camera size={42} /><p>{term ? '没有匹配的图片' : mine ? '还没有符合条件的上传' : '这里还没有图片'}</p></div>}
       </>}
       <div className="ig-foot" role="status">{loading ? '正在加载…' : error ? <>{error} <button onClick={() => refresh(n => n + 1)}>重试</button></> :
         page?.next ? <button onClick={() => setCursor(page.next!)}>加载更多</button> : !!page?.items.length && '已全部加载'}</div>
-    </>}
     <dialog ref={dialog} aria-label={photo ? '图片预览' : '上传图片'} onCancel={e => { if (busy) e.preventDefault() }}
       onClose={() => { setIndex(null); dialog.current?.querySelector('form')?.reset() }}>
       <div className="ig-toolbar"><h2>{photo?.category || '上传图片'}</h2><button disabled={busy} aria-label="关闭" onClick={() => dialog.current?.close()}><X /></button></div>
       {photo && index !== null && page ? <>
         <Picture key={photo.id} photo={photo} />
-        <p>浏览图库需要登录。原图由外部图床托管，持有直链的人可能无需登录即可查看。</p>
         <div className="ig-actions">
           <button aria-label="上一张" disabled={busy || !index} onClick={() => open(index - 1)}><ChevronLeft /></button>
           <button aria-label="下一张" disabled={busy || index === page.items.length - 1} onClick={() => open(index + 1)}><ChevronRight /></button>
+          <button disabled={busy} onClick={() => {
+            dialog.current?.close()
+            search(photo.category, true)
+          }}>查看同分类</button>
           <a href={photo.url} target="_blank" rel="noreferrer"><ExternalLink size={16} />查看原图</a>
-          {photo.mine && <button disabled={busy} onClick={() => {
-            if (confirm('从图库移除这张图片？S.EE 公开外链仍然有效，移除后可能无法重复上传。')) void change(`${api}/${photo.id}`, { method: 'DELETE' })
-          }}><Trash2 size={16} />移除</button>}
+          {photo.can_delete && <button disabled={busy} onClick={() => {
+            if (confirm('从本站图库移除这张图片？所有人都将无法在图库中看到它，图床原图不会被删除。')) void change(`${api}/${photo.id}`, { method: 'DELETE' })
+          }}><Trash2 size={16} />{photo.mine ? '移除' : '管理员移除'}</button>}
         </div>
       </> : <form key={`${revision}:${category}`} onSubmit={upload}>
         <label>选择静态图片<input name="file" type="file" required accept="image/png,image/jpeg,image/webp" /></label>
         <small>JPG、PNG 或 WebP · 最大 8 MiB / 1600 万像素</small>
-        {!!page?.categories.length && <div>分类
-          <Choice className="ig-category" label="分类" value={uploadCategory} onChange={setUploadCategory}
-            options={[{ value: '', label: '新建分类' }, ...page.categories.map(value => ({ value, label: value }))]} />
-        </div>}
-        {!uploadCategory && <label>新分类名称<input name="newCategory" type="text" required maxLength={32} /></label>}
+        <label>分类名称<input name="category" type="text" required maxLength={32} defaultValue={category}
+          placeholder="输入已有分类或新建分类" /></label>
         <p>图片会去除元数据并转换为 WebP 上传至 S.EE。任何人都可通过公开外链访问，移出图库也不会删除外链。请勿上传私人资料。</p>
         <label><input name="public" type="checkbox" required /> 我有权分享并同意公开此图片</label>
         <button className="ig-primary" disabled={busy || !page?.upload}>{busy ? '正在上传…' : '确认上传'}</button>

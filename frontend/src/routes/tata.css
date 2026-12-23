@@ -87,7 +87,7 @@
 .tata-editor { background: var(--tint); }
 .tata-editor input:not([type=checkbox]), .tata-editor [data-slot=select-trigger] {
   display: flex; align-items: center; justify-content: space-between;
-  width: 100%; padding: 9px 12px; margin-top: 5px; border: 1px solid var(--line);
+  width: 100%; padding: 9px 12px; margin-top: 5px; border: 1px solid var(--field-line);
   border-radius: 12px; font-size: 16px; font-weight: 400;
 }
 .tata-editor input:read-only:not([type=checkbox]) { color: var(--muted); }

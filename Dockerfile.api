@@ -6,6 +6,7 @@ ARG ENVIRONMENT=api
 COPY pylock.${ENVIRONMENT}.toml ./pylock.toml
 RUN uv pip sync --system --no-cache pylock.toml
 COPY backend/ backend/
+COPY --chmod=0644 qqbot/group_event.py qqbot/
 COPY utils/hunt_relay/ utils/hunt_relay/
 COPY alembic.ini ./
 RUN chmod -R a+rX backend utils alembic.ini

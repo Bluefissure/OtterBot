@@ -77,7 +77,8 @@ class HuntQueryTests(unittest.TestCase):
 
     def test_window_precedes_maintenance_and_ties_are_stable(self):
         self.history(
-            (7, 1, 1, "bird", 14 * DAY), (7, 1, 2, "manual", 14 * DAY - 1),
+            (7, 1, 1, "bird", 7 * DAY), (7, 1, 2, "manual", 7 * DAY - 1),
+            (7, 1, 1, "bird", -1), (7, None, None, "maintain", -1),
             (7, 2, 0, "sonar", 90), (7, None, None, "maintain", 40),
             (7, None, None, "maintain", 15), (7, 1, 3, "manual", 15),
         )
@@ -89,6 +90,10 @@ class HuntQueryTests(unittest.TestCase):
             ("Bravo3", 3, NOW - 15, NOW + 45, NOW + 105),
         ])
         self.assertEqual(hunt_history(self.engine, 1044, 1), rows[:1])
+
+    def test_current_second_is_included(self):
+        self.history((7, 1, 1, "bird", 0))
+        self.assertEqual(hunt_history(self.engine, 1044)[0]["kill_timestamp"], NOW)
 
     def test_limits_and_newest_first(self):
         self.history(*[(7, 1, i, "manual", i) for i in range(1, 52)])

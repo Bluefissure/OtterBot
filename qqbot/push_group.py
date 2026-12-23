@@ -71,7 +71,9 @@ def _image_markdown(settings, root, stream, target):
     if base.query or base.fragment:
         raise PushError("relay_url 不能包含查询参数或片段")
     relay = relay.rstrip("/")
-    token = os.environ.get("QBOT_RELAY_TOKEN") or dotenv_values(root / ".push.env").get("QBOT_RELAY_TOKEN")
+    token = os.environ.get("QBOT_RELAY_TOKEN")
+    if not token and root is not None:
+        token = dotenv_values(root / ".push.env").get("QBOT_RELAY_TOKEN")
     if not token:
         raise PushError("图片推送需要 QBOT_RELAY_TOKEN")
 
@@ -114,11 +116,21 @@ def _image_markdown(settings, root, stream, target):
 
 
 class GroupPush:
-    def __init__(self, root=None):
-        self.root = ROOT if root is None else root
-        self.settings = _read_config(self.root / "push_targets.yaml")
+    def __init__(self, root=None, *, environment=False):
         self._bot = None
-        self._config = None
+        if environment:
+            for key in ("QQ_APP_ID", "QQ_APP_SECRET", "QBOT_RELAY_URL", "QBOT_RELAY_TOKEN"):
+                if not os.environ.get(key, "").strip():
+                    raise PushError(f"缺少 {key}")
+            relay = os.environ["QBOT_RELAY_URL"]
+            _https_url(relay, "QBOT_RELAY_URL")
+            self.root = None
+            self.settings = {"relay_url": relay}
+            self._config = {"app_id": os.environ["QQ_APP_ID"], "app_secret": os.environ["QQ_APP_SECRET"]}
+        else:
+            self.root = ROOT if root is None else root
+            self.settings = _read_config(self.root / "push_targets.yaml")
+            self._config = None
 
     def _bot_config(self):
         if self._config is None:

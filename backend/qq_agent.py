@@ -9,12 +9,12 @@ from hashlib import sha256
 from time import time
 
 from fastapi import HTTPException
-from pydantic import Field, SecretStr
 from pydantic_ai.exceptions import UsageLimitExceeded
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from backend.chat import Chat, ChatSettings, Conversation, ConversationBusy, build_agent
+from backend.chat import Chat, Conversation, ConversationBusy, build_agent
+from backend.config import BotSettings
 from backend.qq_webhook import Incoming, QQReplies, create_webhook
 
 log = logging.getLogger(__name__)
@@ -32,11 +32,6 @@ redis.call('EXPIRE', KEYS[2], 300)
 redis.call('SET', KEYS[1], '1', 'EX', 900)
 return 1
 """
-
-
-class BotSettings(ChatSettings):
-    qq_app_id: str = Field(min_length=1)
-    qq_app_secret: SecretStr = Field(min_length=1)
 
 
 def _scope(event: Incoming) -> Conversation:

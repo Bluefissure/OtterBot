@@ -43,4 +43,4 @@ python -m utils.hunt_relay --source sonar --target official --group test --world
 
 试跑读取实时上报并解析命中的狩猎，但不登录 QQ，不写 Redis 或狩猎日志，也不发送。监听器不会自动启动。群已经同意接收后，把 `--dry-run --duration 15` 换成 `--send`。
 
-只有所选世界里的满血 S 级会发送。同一世界、同一怪物、同一分线一小时内去重。不同怪物、世界或分线各自发送，没有按群冷却。失败的上报不排队补发。发送模式需要 Sonar relay JSON 里的 Redis。可点地图通过现有图片和跳转中转打开原始 Sonar 地图。
+只有所选世界里的满血 S 级会发送。同一世界、同一怪物、同一分线一小时内去重。不同怪物、世界或分线各自发送，没有按群冷却。失败的上报不排队补发。发送模式需要 Sonar relay JSON 里的 Redis。狩猎推送只显示地图图片，不附加跳转链接。

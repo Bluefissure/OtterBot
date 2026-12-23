@@ -13,7 +13,10 @@ import psycopg
 from backend.config import Settings
 
 
-LINK = re.compile(r"https://(i\.loli\.io|i\.loli\.net|s2\.loli\.net|gallery\.invalid)/[A-Za-z0-9_./-]+")
+LINK = re.compile(
+    r"https://(i\.loli\.io|i\.loli\.net|s2\.loli\.net|cdn\.sa\.net|"
+    r"vip[12]\.loli\.(?:io|net)|gallery\.invalid)/[A-Za-z0-9_./-]+"
+)
 
 
 def _unique(pairs):

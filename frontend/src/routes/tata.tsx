@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { LoginRequired } from '../components/login-required'
 import {
   ArrowUpRight, BadgeCheck, BookOpen, Check, ChevronRight, Copy, Fish, LifeBuoy,
   MessageCircle, RefreshCw, Sailboat, Search, Shell, Users, X,
@@ -13,9 +14,10 @@ const feedback = 'https://qm.qq.com/q/aHiuHAboeQ'
 const officialQQ = '2854203480'
 const inviteGroup = `https://qun.qq.com/qunpro/robot/qunshare?robot_uin=${officialQQ}`
 const inviteGuild = 'https://qun.qq.com/qunpro/robot/share?robot_appid=102006036'
-const sections = [
+const showOneBotAdoption = false
+const sections = ([
   ['', '獭獭列表'], ['manage', '我的领养'], ['use', '使用指南'], ['adopt', '领养指南'],
-] as const
+] as const).filter(([id]) => showOneBotAdoption || (id !== 'manage' && id !== 'adopt'))
 
 interface Bot {
   name: string
@@ -113,6 +115,7 @@ function Manage() {
         ...(payload && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
       })
       if (response.status === 401) {
+        setEditing(undefined)
         setBots('guest')
         return
       }
@@ -139,18 +142,7 @@ function Manage() {
 
   if (!bots) return <div className="tata-status" role="status">正在读取领养记录…</div>
   if (bots === 'error') return <div className="tata-status" role="alert">无法加载领养记录。<button className="tata-text" onClick={refresh}>重试</button></div>
-  if (bots === 'guest') return <div className="tata-guide">
-    <div>
-      <h2>登录后领养獭獭</h2>
-      <p>前往个人中心，使用邮箱和密码登录，也可在启用后选择 QQ 登录。已有领养记录？请用提交时的账号登录。</p>
-      <Link to="/account/" className="tata-primary">去个人中心登录<ChevronRight /></Link>
-    </div>
-    <div>
-      <h2>领养前需要什么？</h2>
-      <p>准备自己的机器人 QQ 号和能持续运行 OneBot 客户端的设备。登录不代表已核验机器人归属。</p>
-      <Link className="tata-text" to="?view=adopt">查看领养指南<ChevronRight /></Link>
-    </div>
-  </div>
+  if (bots === 'guest') return <LoginRequired returnTo="/tata/?view=manage" />
 
   return <>
     <div className="tata-row">
@@ -268,7 +260,7 @@ function Directory({ query, update }: { query: string, update: (key: 'view' | 'q
           <button className="tata-text" onClick={() => update('view', 'use')}>查看指令<ChevronRight /></button>
         </div>
       </article>
-      {!keyword && <article className="tata-adopt">
+      {showOneBotAdoption && !keyword && <article className="tata-adopt">
         <div className="tata-profile">
           <span className="tata-icon"><Sailboat /></span>
           <div><h2>领养一只獭獭</h2><p>在本站申请，用自己的 QQ 号运行 OneBot 客户端。</p></div>
@@ -328,6 +320,7 @@ function Guide({ adopt }: { adopt: boolean }) {
 
 export default function Tata() {
   const [params, setParams] = useSearchParams()
+  const search = useRef<HTMLInputElement>(null)
   const view = sections.find(([id]) => id === params.get('view'))?.[0] ?? ''
   const query = params.get('q') ?? ''
   function update(key: 'view' | 'q', value: string) {
@@ -335,13 +328,14 @@ export default function Tata() {
     if (value) next.set(key, value)
     else next.delete(key)
     setParams(next, { replace: key === 'q' })
+    if (key === 'q' && !value) search.current?.focus()
   }
   return <section className="wrap panel tata" aria-label="獭獭目录">
     <div className="tools">
       <div className="filters">{sections.map(([id, title]) =>
         <button key={id} aria-pressed={view === id} onClick={() => update('view', id)}>{title}</button>)}</div>
       {!view && <label className="search"><Search size={18} />
-        <input aria-label="搜索獭獭" placeholder="搜索獭獭昵称或 QQ 号" value={query} onChange={event => update('q', event.target.value)} />
+        <input ref={search} aria-label="搜索獭獭" placeholder="搜索獭獭昵称或 QQ 号" value={query} onChange={event => update('q', event.target.value)} />
         {query && <button aria-label="清空搜索" onClick={() => update('q', '')}><X size={16} /></button>}
       </label>}
     </div>

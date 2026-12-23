@@ -5,11 +5,15 @@
   --accent: #087e7d;
   --muted: #59707d;
   --line: #e1ecef;
+  --field-line: #72828c;
+  --placeholder: #506674;
 }
 * { box-sizing: border-box; }
 body, h1 { margin: 0; }
 a { color: inherit; text-decoration: none; }
 button, input { font: inherit; color: inherit; background: none; border: none; padding: 0; }
+input::placeholder, textarea::placeholder { color: var(--placeholder); opacity: 1; }
+.search, .ig input:not([type=checkbox]) { border: 1px solid var(--field-line); }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .wrap { width: min(91%, 1360px); margin: auto; }
@@ -44,7 +48,7 @@ button { cursor: pointer; }
 .filters button:is(:hover, [aria-pressed=true]) { color: var(--accent); }
 .search { background: #f5f9fa; border-radius: 12px; gap: 10px; padding: 10px 15px; color: var(--muted); font-size: 14px; }
 .search input { min-width: 0; flex: 1; }
-.search button { display: grid; }
+.search button { display: grid; place-items: center; width: 44px; height: 44px; margin: -11px -14px -11px -8px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 18px; padding: 30px; }
 .site { gap: 16px; padding: 24px 20px; border: 1px solid var(--line); border-radius: 18px; }
 .site:hover { border-color: #73ccc4; background: #f9fffe; }
@@ -64,6 +68,8 @@ button { cursor: pointer; }
   --accent: #6be1cf;
   --muted: #adbfce;
   --line: #34465b;
+  --field-line: #8da0b3;
+  --placeholder: var(--muted);
 }
 [data-theme=dark] #root > header, [data-theme=dark] .panel { background: #1c2b3c; }
 [data-theme=dark] .hero {
@@ -99,8 +105,8 @@ button { cursor: pointer; }
   .brand img { width: 40px; margin: 0; }
   .brand svg { display: none; }
   .bar { gap: 0; padding-top: 6px; }
-  .developers, .login { font-size: 12px; padding: 6px; }
-  .theme { width: 32px; }
+  .developers, .login { display: grid; place-items: center; min-height: 44px; font-size: 12px; padding: 0 5px; }
+  .theme { width: 44px; height: 44px; }
   .hero h1 { font-size: min(32px, 9.3vw); }
   .actions { gap: 3px; }
   .mascot { height: auto; width: 40%; max-width: 168px; right: 4%; bottom: 28px; }

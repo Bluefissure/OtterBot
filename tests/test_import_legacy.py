@@ -14,6 +14,8 @@ from backend.config import Settings
 from backend.database import make_engine
 from backend.import_legacy import LegacySettings, reconcile
 
+NOW = 1_800_000_000
+
 
 @unittest.skipUnless(
     os.getenv("OTTERBOT_TEST_MYSQL") == os.getenv("OTTERBOT_TEST_POSTGRES") == "1",
@@ -21,6 +23,7 @@ from backend.import_legacy import LegacySettings, reconcile
 )
 class LegacyImportTests(unittest.TestCase):
     def setUp(self):
+        self.clock = self.enterContext(patch("backend.import_legacy.time", return_value=NOW))
         self.source = self.enterContext(LegacySettings().connect())
         self.source.autocommit(True)
         self.mysql = self.enterContext(self.source.cursor())
@@ -35,7 +38,8 @@ class LegacyImportTests(unittest.TestCase):
             "INSERT INTO ffxivbot_server VALUES (7,'测试服',NULL,1,25,'[]',1044)",
             "INSERT INTO ffxivbot_territory VALUES (2,'区域','[]',NULL,5)",
             "INSERT INTO ffxivbot_monster VALUES (6,'Test','怪物',2,'S',1,2,3,4,'',600)",
-            "INSERT INTO ffxivbot_huntlog VALUES (10,7,6,1,'bird',100),(11,7,6,2,'kill',101),(12,7,6,1,'Bird',102),(13,NULL,6,2,'maintain',103)",
+            f"INSERT INTO ffxivbot_huntlog VALUES (10,7,6,1,'bird',{NOW - 5}),(11,7,6,2,'kill',{NOW - 4}),"
+            f"(12,7,6,1,'Bird',{NOW - 3}),(13,NULL,6,2,'maintain',{NOW - 2})",
         ):
             self.mysql.execute(statement)
 
@@ -74,7 +78,7 @@ class LegacyImportTests(unittest.TestCase):
         self.assertTrue(all(d.matches for d in reconcile(self.source, self.pg, apply=True).values()))
 
         self.mysql.execute("UPDATE ffxivbot_server SET name='新服' WHERE id=7")
-        self.mysql.execute("INSERT INTO ffxivbot_huntlog VALUES (5,7,6,1,'manual',98)")
+        self.mysql.execute("INSERT INTO ffxivbot_huntlog VALUES (5,7,6,1,'manual',%s)", (NOW - 7,))
         delta = reconcile(self.source, self.pg, apply=True)
         self.assertEqual(delta['worlds'].changed, 1)
         self.assertEqual(delta['hunt_history'].missing, 1)
@@ -84,6 +88,47 @@ class LegacyImportTests(unittest.TestCase):
             reconcile(self.source, self.pg, apply=True)
         self.assertEqual(reconcile(self.source, self.pg, apply=True, prune=True)['hunt_history'].extra, 1)
         self.assertEqual(self.pg.execute('SELECT id FROM hunt_history ORDER BY id').fetchall(), [(5,), (13,)])
+
+    def test_rolling_window_expires_only_unmatched_legacy_history(self):
+        cutoff = NOW - 604800
+        self.mysql.execute("DELETE FROM ffxivbot_huntlog")
+        self.mysql.executemany(
+            "INSERT INTO ffxivbot_huntlog VALUES (%s,7,6,1,%s,%s)",
+            [(1, "bird", cutoff), (2, "sonar", cutoff + 1), (3, "manual", NOW),
+             (4, "maintain", NOW + 1), (5, "maintain", cutoff), (6, "maintain", cutoff + 1)],
+        )
+        self.pg.execute("INSERT INTO hunt_history (id, source, time) VALUES (-1,'bird',%s)", (cutoff,))
+        initial = reconcile(self.source, self.pg, apply=True)['hunt_history']
+        self.assertEqual((initial.source, initial.missing), (3, 3))
+        self.assertEqual(self.pg.execute('SELECT id FROM hunt_history ORDER BY id').fetchall(),
+                         [(-1,), (2,), (3,), (6,)])
+
+        self.clock.return_value = NOW + 1
+        preview = reconcile(self.source, self.pg)
+        diff = preview['hunt_history']
+        self.assertEqual((diff.source, diff.target, diff.missing, diff.extra, diff.expired), (2, 3, 1, 0, 2))
+        self.assertEqual(self.pg.execute('SELECT id FROM hunt_history ORDER BY id').fetchall(),
+                         [(-1,), (2,), (3,), (6,)])
+        self.assertEqual(reconcile(self.source, self.pg, apply=True), preview)
+        self.assertEqual(self.pg.execute('SELECT id FROM hunt_history ORDER BY id').fetchall(),
+                         [(-1,), (3,), (4,)])
+        self.assertTrue(reconcile(self.source, self.pg, apply=True)['hunt_history'].matches)
+
+    def test_expiry_does_not_authorize_pruning_other_extras(self):
+        reconcile(self.source, self.pg, apply=True)
+        self.pg.execute("UPDATE hunt_history SET time=%s WHERE id=10", (NOW - 604800,))
+        self.pg.execute("INSERT INTO hunt_history (id, source, time) VALUES "
+                        "(20,'bird',%s),(21,'manual',%s)", (NOW - 604800, NOW + 1))
+        diff = reconcile(self.source, self.pg)['hunt_history']
+        self.assertEqual((diff.changed, diff.expired, diff.extra), (1, 1, 1))
+        with self.assertRaisesRegex(ValueError, 'prune'):
+            reconcile(self.source, self.pg, apply=True)
+        self.assertEqual(self.pg.execute('SELECT id FROM hunt_history ORDER BY id').fetchall(),
+                         [(10,), (13,), (20,), (21,)])
+        self.pg.execute('DELETE FROM hunt_history WHERE id=21')
+        reconcile(self.source, self.pg, apply=True)
+        self.assertEqual(self.pg.execute('SELECT id, time FROM hunt_history ORDER BY id').fetchall(),
+                         [(10, NOW - 5), (13, NOW - 2)])
 
     def test_reparent_and_swap_monster_names(self):
         self.mysql.execute("INSERT INTO ffxivbot_monster VALUES (8,'Other','怪物二',2,'A',1,2,3,4,'',601)")
@@ -121,7 +166,7 @@ class LegacyImportTests(unittest.TestCase):
         diff = reconcile(self.source, self.pg, apply=True, prune=True)['hunt_history']
         self.assertEqual(diff.extra, 2)
         self.assertEqual(self.pg.execute('SELECT id FROM hunt_history').fetchall(), [(-1,)])
-        self.mysql.execute("INSERT INTO ffxivbot_huntlog VALUES (-1,7,6,1,'manual',98)")
+        self.mysql.execute("INSERT INTO ffxivbot_huntlog VALUES (-1,7,6,1,'manual',%s)", (NOW - 7,))
         with self.assertRaises(psycopg.errors.CheckViolation):
             reconcile(self.source, self.pg, apply=True)
 

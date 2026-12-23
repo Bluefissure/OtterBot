@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, RefreshCw, Search, Star, Telescope, X } from 'lucide-react'
+import { LoginRequired } from '../components/login-required'
 import { Choice } from '../components/ui/select'
 import './hunt.css'
 
@@ -20,6 +21,7 @@ type Target = {
 type Snapshot = {
   now: number; world_id: number; maintenance: number | null; targets: Target[]
   worlds: { id: number; name: string; area: number }[]
+  versions: string[]; counts: [number, number, number]; total: number; next_transition: number | null
 }
 
 function stored(key: string) {
@@ -28,16 +30,28 @@ function stored(key: string) {
 function save(key: string, value: string) {
   try { localStorage.setItem(`hunt-${key}`, value) } catch { /* Keep session preferences in React. */ }
 }
+function savedWorld() {
+  const value = stored('world') ?? ''
+  return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : 0
+}
+function savedVersion(world: number) {
+  const value = stored(`version-${world}`) ?? ''
+  return /^[2-7]\.0$/.test(value) ? value : ''
+}
 function savedStars(): Set<string> {
   try {
     const stars = JSON.parse(stored('stars') ?? '[]')
-    if (Array.isArray(stars)) return new Set(stars.filter(s => typeof s === 'string'))
+    if (Array.isArray(stars)) return new Set(stars.filter(s =>
+      typeof s === 'string' && s.length <= 128 && /^[1-9]\d*:.+:.+:(?:null|\d+)$/.test(s)))
   } catch { /* Ignore unreadable preferences. */ }
   return new Set()
 }
 
-function useSnapshot(world: number) {
-  const [snapshot, setSnapshot] = useState<Snapshot>()
+function useSnapshot(world: number, body: string, term: string, resolveWorld: (id: number) => void,
+  requireLogin: () => void) {
+  const [snapshot, setSnapshot] = useState<{ body: string; data: Snapshot }>()
+  const lastTerm = useRef('')
+  const onResolveWorld = useEffectEvent(resolveWorld)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
   const [tick, setTick] = useState(Date.now)
@@ -53,23 +67,37 @@ function useSnapshot(world: number) {
     const controller = new AbortController()
     let cancelled = false
     let timer: number
-    const deadline = window.setTimeout(() => controller.abort(), 12000)
+    let deadline: number
+    setBusy(true)
+    setError('')
     async function load() {
-      setBusy(true)
-      setError('')
+      lastTerm.current = term
+      deadline = window.setTimeout(() => controller.abort(), 12000)
+      let delay = refreshSeconds
       try {
-        const response = await fetch(`/api/hunt${world ? `?world_id=${world}` : ''}`, {
-          signal: controller.signal, cache: 'no-store',
+        const response = await fetch('/api/hunt', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+          signal: controller.signal, cache: 'no-store', credentials: 'same-origin',
         })
         if (controller.signal.aborted) return
+        if (response.status === 401) {
+          cancelled = true
+          requireLogin()
+          return
+        }
         if (!response.ok) {
-          setError(response.status === 404 && world ? '找不到所选服务器，请重选。' : '公共狩猎记录暂时不可用。')
+          if (response.status === 404 && world) onResolveWorld(0)
+          else setError('狩猎记录暂时不可用。')
           return
         }
         const data: Snapshot = await response.json()
         if (controller.signal.aborted) return
-        setSnapshot(data)
+        if (!world) onResolveWorld(data.world_id)
+        setSnapshot({ body, data })
         setReceived(Date.now())
+        if (data.next_transition !== null && data.next_transition > data.now) {
+          delay = Math.min(delay, data.next_transition - data.now)
+        }
       } catch {
         if (!controller.signal.aborted) setError('无法连接狩猎时钟，请检查网络后重试。')
       } finally {
@@ -79,22 +107,23 @@ function useSnapshot(world: number) {
           const finished = Date.now()
           setBusy(false)
           setTick(finished)
-          setNext(finished + refreshSeconds * 1000)
-          timer = window.setTimeout(refresh, refreshSeconds * 1000)
+          setNext(finished + delay * 1000)
+          timer = window.setTimeout(refresh, delay * 1000)
         }
       }
     }
-    load()
+    timer = window.setTimeout(load, term && term !== lastTerm.current ? 250 : 0)
     return () => {
       cancelled = true
       window.clearTimeout(deadline)
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [world, revision])
-  const data = !world || snapshot?.world_id === world ? snapshot : undefined
+  }, [world, body, term, revision, requireLogin])
+  const data = snapshot?.body === body ? snapshot.data : undefined
+  const catalog = !world || snapshot?.data.world_id === world ? snapshot?.data : undefined
   return {
-    data, worlds: snapshot?.worlds ?? [], error, busy, refresh,
+    data, catalog, worlds: snapshot?.data.worlds ?? [], error, busy, refresh,
     now: (data?.now ?? 0) + Math.max(0, Math.floor((tick - received) / 1000)),
     remaining: Math.max(0, Math.ceil((next - tick) / 1000)),
   }
@@ -114,10 +143,16 @@ function duration(seconds: number) {
 }
 
 export default function Hunt() {
-  const [world, setWorld] = useState(() => Number(stored('world')) || 0)
-  const { data, worlds, error, busy, refresh, now, remaining } = useSnapshot(world)
+  const [loginRequired, setLoginRequired] = useState(false)
+  if (loginRequired) return <LoginRequired returnTo="/hunt/" />
+  return <Clock requireLogin={() => setLoginRequired(true)}/>
+}
+
+function Clock({ requireLogin }: { requireLogin: () => void }) {
+  const [world, setWorld] = useState(savedWorld)
   const [source, setSource] = useState<Source | ''>('')
-  const [version, setVersion] = useState('')
+  const versions = useRef(new Map<number, string>())
+  const [version, setVersion] = useState(() => world ? savedVersion(world) : '')
   const [stage, setStage] = useState<typeof stages[number]>('全部')
   const [query, setQuery] = useState('')
   const [onlyStars, setOnlyStars] = useState(false)
@@ -135,11 +170,37 @@ export default function Hunt() {
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   }, [])
+  const [defaultWorld, setDefaultWorld] = useState(0)
+  const current = world || defaultWorld
   function chooseWorld(id: number) {
     setWorld(id)
+    setDefaultWorld(0)
     save('world', String(id))
     setExpanded('')
-    setVersion('')
+    setVersion(id ? versions.current.get(id) ?? savedVersion(id) : '')
+  }
+  function resolveWorld(id: number) {
+    if (!id) return chooseWorld(0)
+    if (id !== defaultWorld) {
+      setDefaultWorld(id)
+      save('world', String(id))
+      setVersion(versions.current.get(id) ?? savedVersion(id))
+    }
+  }
+  const term = query.trim()
+  const favorites = onlyStars ? stars : null
+  const body = useMemo(() => JSON.stringify({
+    world_id: world || undefined, version: version || undefined, source: source || undefined,
+    stage: stage === '全部' ? undefined : stage === '触发期' ? 'active' : 'cooling',
+    query: term || undefined,
+    favorites: favorites ? [...favorites].filter(key => key.startsWith(`${current}:`)).slice(0, 2048) : undefined,
+  }), [world, current, version, source, stage, term, favorites])
+  const { data, catalog, worlds, error, busy, refresh, now, remaining } = useSnapshot(world, body, term, resolveWorld, requireLogin)
+  function chooseVersion(value: string) {
+    if (!current) return
+    versions.current.set(current, value)
+    save(`version-${current}`, value)
+    setVersion(value)
   }
   function toggleStar(key: string) {
     const next = new Set(stars)
@@ -149,7 +210,7 @@ export default function Hunt() {
     setStars(next)
   }
   function clearFilters() {
-    setSource(''); setOnlyStars(false); setQuery(''); setVersion(''); setStage('全部')
+    setSource(''); setOnlyStars(false); setQuery(''); chooseVersion(''); setStage('全部')
   }
   const targets = useMemo(() => data?.targets.map(target => ({
     target,
@@ -160,38 +221,31 @@ export default function Hunt() {
     value: String(w.id), label: areas[w.area] ? `${areas[w.area]} / ${w.name}` : w.name,
   })), [worlds])
   const versionOptions = useMemo(() => {
-    const versions = new Set<string>()
-    if (version) versions.add(version)
-    for (const { target } of targets) if (target.version) versions.add(target.version)
+    const available = new Set(catalog?.versions)
+    if (version) available.add(version)
     return [
       { value: '', label: '全部版本' },
-      ...[...versions].sort().reverse().map(value => ({ value, label: value })),
+      ...[...available].sort().reverse().map(value => ({ value, label: value })),
     ]
-  }, [targets, version])
-  const term = query.trim().toLowerCase()
-  const rows = []
-  let active = 0
+  }, [catalog, version])
+  const visible = []
   for (const { target, key, history } of targets) {
-    if ((onlyStars && !stars.has(key)) || (version && target.version !== version) ||
-        (term && !`${target.name} ${target.zone}`.toLowerCase().includes(term))) continue
     const latest = source ? history.find(([s]) => s === source) : history[0]
     if (!latest) continue
     const [origin, report] = latest
     const { base, spawn, pop } = report
     const cooling = now < spawn
     const progress = cooling ? (now - base) / (spawn - base) : (now - spawn) / (pop - spawn)
-    if (!cooling) active++
-    rows.push({ target, key, history, origin, report, cooling, progress })
+    visible.push({ target, key, history, origin, report, cooling, progress })
   }
-  const counts = [rows.length, active, rows.length - active]
-  const visible = rows.filter(row => stage === '全部' || row.cooling === (stage === '冷却中'))
+  const counts = data?.counts ?? [0, 0, 0]
   visible.sort((a, b) => (descending ? 1 : -1) * (Number(a.cooling) - Number(b.cooling) ||
     b.progress - a.progress || a.report.pop - b.report.pop))
 
-  return <section className="wrap panel hunt" aria-label="公共狩猎时钟">
+  return <section className="wrap panel hunt" aria-label="狩猎时钟">
     <div className="hunt-controls">
       <Choice label="服务器" className="hunt-world" disabled={!worlds.length}
-        value={worlds.length ? String(world || data?.world_id) : ''} onChange={value => chooseWorld(Number(value))}
+        value={worlds.length ? String(current) : ''} onChange={value => chooseWorld(Number(value))}
         options={worlds.length ? worldOptions : [{ value: '', label: busy ? '读取服务器…' : '服务器不可用' }]} />
       <Choice label="数据来源" value={source} onChange={value => setSource(value as Source | '')} options={sourceOptions} />
       {data?.maintenance != null && <span className="hunt-maintenance">最近维护 {timestamp(data.maintenance)}</span>}
@@ -216,10 +270,10 @@ export default function Hunt() {
       </div>
       <div className="hunt-find">
         <label className="hunt-search"><Search size={18}/>
-          <input ref={search} aria-label="搜索狩猎怪或地区" placeholder="搜索狩猎怪或地区" value={query} onChange={e => setQuery(e.target.value)}/>
+          <input ref={search} aria-label="搜索狩猎怪或地区" placeholder="搜索狩猎怪或地区" maxLength={256} value={query} onChange={e => setQuery(e.target.value)}/>
           {query ? <button aria-label="清空搜索" onClick={() => { setQuery(''); search.current?.focus() }}><X size={16}/></button> : <kbd>/</kbd>}
         </label>
-        <Choice label="版本" value={version} onChange={setVersion} options={versionOptions} />
+        <Choice label="版本" value={version} onChange={chooseVersion} options={versionOptions} />
       </div>
     </div>
     <div className="hunt-head hunt-columns">
@@ -229,7 +283,7 @@ export default function Hunt() {
       </button><span>触发开始</span><span>必定触发</span>
     </div>
     {!visible.length && (data || !error) && <div className="hunt-empty" role="status"><Telescope size={34}/>
-      {!data ? '正在读取公共记录…' : !data.targets.length ? '该服近 14 天没有可计算的公共记录，请切换服务器或稍后刷新。'
+      {!data ? '正在读取狩猎记录…' : !data.total && !version && !term && !source && !onlyStars && stage === '全部' ? '该服近 7 天没有可计算的狩猎记录，请切换服务器或稍后刷新。'
         : <>{onlyStars && !stars.size ? '点击狩猎怪旁的星标，在此设备收藏分线。' : '没有符合条件的狩猎怪。'}<button onClick={clearFilters}>清除筛选</button></>}
     </div>}
     {visible.map(({ target, key, history, origin, report, cooling, progress }) => {
@@ -260,6 +314,6 @@ export default function Hunt() {
         </div>}
       </article>
     })}
-    <div className="hunt-note">北京时间 · 倒计时为小时:分钟 · 触发期不代表已出现<span>近 14 天公共记录 · 同分线取所选来源最新上报</span></div>
+    <div className="hunt-note">北京时间 · 倒计时为小时:分钟 · 触发期不代表已出现<span>近 7 天狩猎记录 · 同分线取所选来源最新上报</span></div>
   </section>
 }

@@ -4,31 +4,13 @@ import asyncio
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
 from hashlib import sha256
-from typing import Literal
-
-from pydantic import Field, SecretStr
 from pydantic_ai import Agent, UsageLimits
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
-from pydantic_settings import BaseSettings
 from redis.asyncio import Redis
 
-
-class ChatSettings(BaseSettings):
-    agent_provider: Literal['openai', 'anthropic'] = 'openai'
-    agent_model: str = Field(min_length=1)
-    agent_base_url: str | None = None
-    agent_api_key: SecretStr = Field(min_length=1)
-    agent_mcp_url: str = 'http://127.0.0.1:8002/mcp'
-    agent_mcp_key: SecretStr = Field(min_length=1)
-    agent_redis_url: SecretStr = SecretStr('redis://127.0.0.1:6379/0')
-    agent_cost_usd: Decimal | None = Field(default=None, gt=0)
-    agent_timeout: int = Field(default=40, ge=1, le=60)
-    agent_requests: int = Field(default=5, ge=1, le=10)
-    agent_tool_calls: int = Field(default=10, ge=1, le=20)
-    agent_tokens: int = Field(default=16000, ge=1, le=100000)
+from backend.config import ChatSettings
 
 
 def build_agent(settings: ChatSettings) -> Agent:

@@ -1,5 +1,7 @@
 import os
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -9,13 +11,21 @@ from pika.exceptions import NackError, UnroutableError
 from sqlalchemy import insert, select
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from backend import relay_queue
+from backend import relay, relay_queue
 from backend.config import Settings
 from backend.database import Base, make_engine
 from backend.relay_store import RelayOutbox
 
 
 class DeliveryTests(unittest.TestCase):
+    def test_worker_rejects_missing_or_invalid_cutover_and_obsolete_group_limit(self):
+        for args in ([], ["--after-outbox-id", "-1"], ["--after-outbox-id", str(2**63)],
+                     ["--after-outbox-id", "0", "--group-id", "1"]):
+            with self.subTest(args=args), patch.dict(os.environ, AMQP_URL="amqp://invalid"), \
+                    redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                relay.main(["worker", "--send", *args])
+            self.assertEqual(error.exception.code, 2)
+
     def test_never_ack_an_unconfirmed_retry_or_dead_letter(self):
         for attempt in (1, relay_queue.MAX_ATTEMPTS):
             with self.subTest(attempt=attempt):

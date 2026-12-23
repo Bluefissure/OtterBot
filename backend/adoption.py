@@ -2,10 +2,8 @@
 
 import argparse
 import json
-import os
 import sys
 from datetime import datetime
-from pathlib import Path
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,7 +11,7 @@ from sqlalchemy import DateTime, Engine, ForeignKey, Index, String, UniqueConstr
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Mapped, mapped_column
 
-from backend.config import Settings
+from backend.config import Settings, public_bots_file
 from backend.database import Base, make_engine, session_scope
 from backend.identity import User
 
@@ -48,10 +46,10 @@ class PublicBot(BaseModel):
 
 
 def curated_bots() -> dict[str, PublicBot]:
-    path = os.getenv("OTTERBOT_PUBLIC_BOTS_FILE")
-    if not path:
+    path = public_bots_file()
+    if path is None:
         return {}
-    entries = json.loads(Path(path).read_text(encoding="utf-8"))
+    entries = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(entries, list):
         raise ValueError("Expected an array")
     bots = {}

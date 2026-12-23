@@ -8,7 +8,7 @@ from typing import Annotated
 from mcp import MCPError, types
 from mcp.server import MCPServer, MethodMiddleware
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import Field, SecretStr
+from pydantic import Field
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import Engine, select
@@ -18,7 +18,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from backend.catalog import World
-from backend.config import Settings
+from backend.config import MCPSettings
 from backend.database import make_engine
 from backend.hunt_query import hunt_history
 from backend.mcp_quota import QuotaExceeded, quota
@@ -26,11 +26,6 @@ from backend.market import item_search, market_price
 from backend.mcp_registry import TOOL_COSTS, Principal, audit, authenticate
 from backend.ocean import ocean_fishing
 from backend.weather import WeatherUnavailable, fishing_windows, weather_forecast
-
-
-class MCPSettings(Settings):
-    mcp_redis_url: SecretStr = SecretStr('redis://127.0.0.1:6379/0')
-    mcp_allowed_hosts: list[str] = ['127.0.0.1:*', 'localhost:*', 'mcp:8002']
 
 
 class ApplicationAuth:

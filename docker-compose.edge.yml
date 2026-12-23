@@ -1,4 +1,4 @@
-# Opt-in for a dedicated host HTTPS proxy on the loopback-published port.
+# Only for a dedicated outer proxy. Trust one gateway on Caddy HTTP, never on TLS.
 services:
   frontend:
     environment:

@@ -1,18 +1,29 @@
-"""Deliver an official Sonar outbox snapshot to opted-in QQ groups."""
+"""Deliver an official hunt outbox snapshot to opted-in QQ groups."""
 
+import logging
+import re
+from contextvars import ContextVar
 from datetime import datetime
 from io import BytesIO
-from urllib.request import urlopen
+from time import monotonic, time
 
+import requests
+from PIL import Image
 from sqlalchemy import DateTime, Engine, ForeignKey, Index, false, func, literal, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
+from backend.config import bird_map_cache_dir
 from backend.database import Base
 from backend.identity import HuntSubscription, OfficialGroup
 from backend.relay_store import RelayOutbox
 from utils.hunt_relay import official
+from utils.hunt_relay.config import DEFAULT_CATALOG_URL
+from utils.hunt_relay.map_image import HuntMapRenderer
 from utils.hunt_relay.protocol import HuntEvent
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class RelayDelivery(Base):
@@ -49,22 +60,86 @@ def _recipients(outbox_id: int, app_id: str, world_id: int, rank: str):
     ).order_by(OfficialGroup.id)
 
 
+def _download(url: str, deadline: float, timeout: int) -> bytes:
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError
+    with requests.get(url, timeout=min(timeout, remaining), verify=True, allow_redirects=False, stream=True) as response:
+        response.raise_for_status()
+        if not 200 <= response.status_code < 300:
+            raise requests.HTTPError("Unexpected map response", response=response)
+        with BytesIO() as data:
+            for chunk in response.iter_content(65536):
+                if monotonic() >= deadline:
+                    raise TimeoutError
+                if data.tell() + len(chunk) > 8 * 1024 * 1024:
+                    raise ValueError("Oversized map asset")
+                data.write(chunk)
+            return data.getvalue()
+
+
+class _BirdMaps(HuntMapRenderer):
+    # One budget for all assets, including optional marker icons.
+    _deadline = ContextVar[float]("bird_map_deadline")
+
+    def render(self, event):
+        with self._deadline.set(monotonic() + 15):
+            return super().render(event)
+
+    def _download(self, relative):
+        return _download(f"{DEFAULT_CATALOG_URL}/{relative}", self._deadline.get(), 5)
+
+    def _save(self, path, data):
+        # Catalogs already live in the renderer's TTL cache. Reserve tmpfs for PNGs.
+        if path.suffix == ".json":
+            return
+        with self._lock:
+            size = sum(p.stat().st_size for p in self.cache_dir.rglob("*.png"))
+            if size + len(data) <= 4 * 1024 * 1024:
+                super()._save(path, data)
+
+
 class DeliveryWorker:
-    def __init__(self, engine: Engine, *, app_id: str, push) -> None:
+    def __init__(self, engine: Engine, *, app_id: str, push, after_outbox_id: int) -> None:
+        self.after_outbox_id = after_outbox_id
         self.engine = engine
         self.app_id = app_id
         self.push = push
+        self.bird_maps = _BirdMaps(DEFAULT_CATALOG_URL, bird_map_cache_dir())
 
     def _markdown(self, event: HuntEvent, payload: dict) -> str:
-        url = ("https://api.ffxivsonar.com/render/map?"
-               f"mapid={payload['map_id']}&flagx={event.map_x:.1f}&flagy={event.map_y:.1f}")
-        with urlopen(url, timeout=15) as response:
-            data = response.read()
-        with BytesIO(data) as stream:
-            image = self.push.image_markdown(stream, url)
+        from qqbot.push_group import PushError
+
+        image = None
+        stage = "render" if event.source == "bird" else "download"
+        try:
+            if event.source == "bird":
+                data, _ = self.bird_maps.render(event)
+                if not data:
+                    raise ValueError("Missing Bird map")
+            else:
+                url = ("https://api.ffxivsonar.com/render/map?"
+                       f"mapid={payload['map_id']}&flagx={event.map_x:.1f}&flagy={event.map_y:.1f}")
+                data = _download(url, monotonic() + 15, 15)
+            stage = "image_relay"
+            with BytesIO(data) as stream:
+                image = self.push.image_markdown(stream)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError,
+                Image.DecompressionBombError, PushError) as exc:
+            # Only map preparation can degrade. Never retry an uncertain QQ send as text.
+            status = None
+            if isinstance(exc, requests.RequestException) and exc.response is not None:
+                status = exc.response.status_code
+            elif isinstance(exc, PushError):
+                match = re.search(r"HTTP ([1-5][0-9]{2})\b", str(exc))
+                status = match[1] if match else None
+            LOGGER.warning("Map failure stage=%s status=%s error=%s source=%s",
+                           stage, status, type(exc).__name__, event.source)
         return official.markdown(event, payload["server_name"], payload["name"], payload["territory_name"], image)
 
     def __call__(self, outbox_id: int) -> None:
+        if outbox_id <= self.after_outbox_id:
+            return
         # Serialize redeliveries until the previous worker records the outcome.
         # Claims themselves must commit independently before contacting QQ.
         with self.engine.begin() as lock:
@@ -77,6 +152,10 @@ class DeliveryWorker:
 
         with self.engine.connect() as db:
             payload = db.execute(select(RelayOutbox.payload).where(RelayOutbox.id == outbox_id)).scalar_one()
+            queued = payload.get("queued_at")
+            if not isinstance(queued, (int, float)) or not 0 <= time() - queued < 300:
+                return
+            deadline = queued + 300
             event = HuntEvent(**payload["event"])
             rank = payload["rank"]
             if not official.accepts_event(event) or not official.accepts_rank(rank):
@@ -89,6 +168,8 @@ class DeliveryWorker:
         markdown = self._markdown(event, payload)
         failures = []
         for group_id, openid in groups:
+            if time() >= deadline:
+                break
             key = {"outbox_id": outbox_id, "official_group_id": group_id}
             # Commit before sending: a crash after QQ accepts must not cause a duplicate.
             with self.engine.begin() as db:
@@ -108,6 +189,8 @@ class DeliveryWorker:
                 if attempt is None:
                     continue
             try:
+                if time() >= deadline:
+                    break
                 self.push.send(openid, markdown=markdown)
             except Exception as exc:
                 # Only a definite rejection can release a claim. Unknown outcomes need review.

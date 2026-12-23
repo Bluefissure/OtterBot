@@ -1,4 +1,3 @@
-import json
 import re
 import logging
 from QQBot import QQBot
@@ -7,15 +6,12 @@ from .guilds import handle_quest, handle_search, handle_market, handle_luck, han
 _log = logging.getLogger("QQBot Groups")
 
 def on_group_at_message_create(message, qqbot: QQBot):
-    _log.info(json.dumps(message, indent=2, ensure_ascii=False))
     data = message['d']
-    group_id = data['group_openid']
     user_id = data['author']['member_openid']
     content = re.sub(r"<@!.*>", "", data['content']).strip()
     msg = None
     image = None
     if content.startswith("/ping"):
-        qqbot.log.info(f"Get pinged from group:{group_id}")
         qqbot.reply_group_message(message, content="Pong!")
         return
     if content.startswith("/quest"):

@@ -1,0 +1,4 @@
+https://{$WEB_HOST:v2.xn--v9x.net}:8443 {
+	tls /certs/fullchain.pem /certs/key.pem
+	import site
+}

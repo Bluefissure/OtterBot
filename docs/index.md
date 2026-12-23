@@ -26,4 +26,5 @@ hatch run docs:serve
 - [Django](https://github.com/django/django)
 - [Channels](https://github.com/django/channels)
 - [Daphne](https://github.com/django/daphne)
-- [nginx](https://github.com/nginx/nginx)
+- [Caddy](https://caddyserver.com/)（新版入口）
+- [nginx](https://github.com/nginx/nginx)（旧站）

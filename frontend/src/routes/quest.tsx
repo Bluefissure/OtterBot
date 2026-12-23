@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { flushSync } from 'react-dom'
 import { Crosshair, Download, ExternalLink, Minus, Plus, Search, X } from 'lucide-react'
 import { Choice } from '../components/ui/select'
 import { layout, type Direction, type Graph, type Quest } from './questGraph'
@@ -43,9 +43,20 @@ function useQuestRequest<T>(url: string, delay = 0) {
   }
 }
 
+function QuestFilters({ filter, change, path = false }: {
+  filter: string; change: (value: string) => void; path?: boolean
+}) {
+  const label = path ? '整条路径的任务分类' : '任务分类'
+  return <div className="qp-row" role="group" aria-label={label}>
+    {path && <span>{label}</span>}
+    {Object.entries(filters).map(([key, name]) => <button key={key} aria-pressed={filter === key}
+      onClick={() => change(key)}>{name}</button>)}
+  </div>
+}
+
 function QuestPicker({ label, selected, onPick, onClear, filter, change }: {
   label?: string; selected?: Quest; onPick: (quest: Quest) => void; onClear?: () => void
-  filter: string; change: (value: string) => void
+  filter: string; change?: (value: string) => void
 }) {
   const [query, search] = useState('')
   const [browse, setBrowse] = useState(false)
@@ -76,12 +87,12 @@ function QuestPicker({ label, selected, onPick, onClear, filter, change }: {
       <label className="qp-search"><Search size={19}/>
         <input type="search" placeholder={placeholder} aria-label={placeholder} maxLength={128}
           value={query} onChange={e => { search(e.target.value); paginate(1) }}
+          onFocus={() => { if (label && filter !== 'all') setBrowse(true) }}
           onKeyDown={e => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing && data?.total === 1) choose(data.items[0])
           }}/>
       </label>
-      {Object.entries(filters).map(([key, name]) => <button key={key} aria-pressed={filter === key}
-        onClick={() => { change(key); setBrowse(true); paginate(1) }}>{name}</button>)}
+      {change && <QuestFilters filter={filter} change={key => { change(key); setBrowse(true); paginate(1) }}/>}
     </div>
     {url && <section className="qp-list">
       <div className="qp-row">
@@ -133,6 +144,9 @@ export default function QuestPage() {
   const tooltip = useRef<HTMLElement>(null)
   const closeTimer = useRef<number | undefined>(undefined)
   const followUntil = useRef(0)
+  const focusAfterPick = useRef<number | undefined>(undefined)
+  const marker = useRef<SVGRectElement | null>(null)
+  const markerTimer = useRef<number | undefined>(undefined)
   function keepTip() {
     window.clearTimeout(closeTimer.current)
     followUntil.current = 0
@@ -141,18 +155,22 @@ export default function QuestPage() {
     keepTip()
     // Allow time to cross the gap between the SVG node and the floating card.
     closeTimer.current = window.setTimeout(() => {
-      if (!tooltip.current?.matches(':hover, :focus-within')) showTip(undefined)
+      if (!tooltip.current?.matches(':hover, :focus-within') && !svg.current?.querySelector(':focus-visible')) showTip(undefined)
     }, 350)
   }
-  useEffect(() => () => window.clearTimeout(closeTimer.current), [])
-  const pointer = useRef({ x: 0, y: 0 })
-  function positionTip(x: number, y: number) {
+  useEffect(() => () => {
+    window.clearTimeout(closeTimer.current)
+    window.clearTimeout(markerTimer.current)
+  }, [])
+  const pointer = useRef({ x: 0, y: 0, above: 0 })
+  function positionTip(x: number, y: number, above = y) {
     pointer.current.x = x
     pointer.current.y = y
+    pointer.current.above = above
     const el = tooltip.current
     if (!el) return
     const left = x + 16 + el.offsetWidth <= window.innerWidth - 8 ? x + 16 : x - 16 - el.offsetWidth
-    const top = y + 18 + el.offsetHeight <= window.innerHeight - 8 ? y + 18 : y - 12 - el.offsetHeight
+    const top = y + 18 + el.offsetHeight <= window.innerHeight - 8 ? y + 18 : above - 12 - el.offsetHeight
     el.style.transform = `translate(${Math.max(8, left)}px, ${Math.max(8, top)}px)`
   }
   const url = !pair ? `/api/quest/${rootId}?depth=${depth}&direction=${direction}&kind=${filter}`
@@ -167,25 +185,53 @@ export default function QuestPage() {
   const hovered = tip === undefined ? undefined : drawing?.nodes.get(tip)?.quest
   const progress = data?.progress
   useLayoutEffect(() => {
-    if (hovered) positionTip(pointer.current.x, pointer.current.y)
+    if (hovered) positionTip(pointer.current.x, pointer.current.y, pointer.current.above)
   }, [hovered])
-  function center(id: number) {
+  function center(id: number, ratio = zoom) {
     const pos = drawing?.nodes.get(id)
     const el = view.current
     // The canvas has half a viewport of scroll space on every side.
-    if (el && pos) el.scrollTo((pos.x + 100) * zoom, (pos.y + 36) * zoom)
+    if (el && pos) el.scrollTo((pos.x + 100) * ratio, (pos.y + 36) * ratio)
+  }
+  function nodeFor(id: number) {
+    return svg.current?.querySelector<SVGGElement>(`g[data-quest="${id}"]`)
   }
   function locate(id: number) {
-    center(id)
-    const target = svg.current?.querySelector(`g[data-quest="${id}"] rect`)
-    target?.getAnimations().forEach(animation => animation.cancel())
-    target?.animate([
+    const el = view.current
+    const target = nodeFor(id)?.querySelector('rect')
+    if (!el || !target) return
+    showTip(undefined)
+    // Fit the 200-unit node plus its highlight, even after zooming on a narrow screen.
+    const ratio = Math.min(zoom, Math.floor(el.clientWidth * 10 / 208) / 10)
+    if (ratio < zoom) flushSync(() => scale(ratio))
+    center(id, ratio)
+    const box = target.getBoundingClientRect()
+    if (box.top < 4 * ratio || box.bottom > window.innerHeight - 4 * ratio) {
+      el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    }
+    window.clearTimeout(markerTimer.current)
+    marker.current?.classList.remove('qp-located')
+    marker.current?.getAnimations().forEach(animation => animation.cancel())
+    marker.current = target
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      target.classList.add('qp-located')
+      markerTimer.current = window.setTimeout(() => target.classList.remove('qp-located'), 1200)
+      return
+    }
+    target.animate([
       { stroke: '#ff8618', strokeWidth: 8, offset: 0 },
       { stroke: '#ff8618', strokeWidth: 8, offset: .55 },
       { offset: 1 },
     ], 1200)
   }
   useLayoutEffect(() => { if (root) center(root.id) }, [drawing, root, zoom])
+  useLayoutEffect(() => {
+    if (focusAfterPick.current === undefined) return
+    if (error) focusAfterPick.current = undefined
+    if (!current || !root || root.id !== focusAfterPick.current) return
+    focusAfterPick.current = undefined
+    if (document.activeElement === document.body) nodeFor(root.id)?.focus()
+  }, [current, root, error])
   function choose(q: Quest) {
     showTip(undefined)
     select(q.id)
@@ -207,12 +253,15 @@ export default function QuestPage() {
       <button aria-pressed={!pair} onClick={() => setPair(null)}>单任务展开</button>
       <button aria-pressed={!!pair} onClick={() => { if (!pair) setPair({ start: root }) }}>从 A 到 B</button>
     </div>
-    {pair ? <div className="qp-pair">
-      <QuestPicker filter={filter} change={change} label="起点 A" selected={pair.start}
-        onClear={() => setPair({ end: pair.end })} onPick={start => setPair({ ...pair, start })}/>
-      <QuestPicker filter={filter} change={change} label="终点 B" selected={pair.end}
-        onClear={() => setPair({ start: pair.start })} onPick={end => setPair({ ...pair, end })}/>
-    </div> : <>
+    {pair ? <>
+      <QuestFilters filter={filter} change={change} path/>
+      <div className="qp-pair">
+        <QuestPicker filter={filter} label="起点 A" selected={pair.start}
+          onClear={() => setPair({ end: pair.end })} onPick={start => setPair({ ...pair, start })}/>
+        <QuestPicker filter={filter} label="终点 B" selected={pair.end}
+          onClear={() => setPair({ start: pair.start })} onPick={end => setPair({ ...pair, end })}/>
+      </div>
+    </> : <>
       <QuestPicker filter={filter} change={change} onPick={choose}/>
       <div className="qp-row qp-options">
         <Choice label="流程方向" value={direction} onChange={v => setDirection(v as Direction)}
@@ -242,7 +291,9 @@ export default function QuestPage() {
       {pair?.end && <button onClick={() => locate(pair.end!.id)}><Crosshair size={17}/>定位终点</button>}
       <button onClick={download}><Download size={16}/>导出 SVG</button>
     </div>
-    <div ref={view} className="qp-map" aria-busy={!current} onScroll={() => showTip(undefined)} onPointerDown={e => {
+    <div ref={view} className="qp-map" aria-busy={!current} onScroll={() => {
+      if (!svg.current?.querySelector(':focus-visible') && !tooltip.current?.matches(':focus-within')) showTip(undefined)
+    }} onPointerDown={e => {
       drag.current = null
       if (e.pointerType !== 'mouse' || e.button !== 0) return
       drag.current = { x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop, moved: false }
@@ -264,7 +315,7 @@ export default function QuestPage() {
           aria-label={`${title(q)} #${q.id}`} aria-controls={hovered === q ? 'qp-tooltip' : undefined}
           data-quest={q.id}
           onPointerEnter={e => {
-            if (e.pointerType === 'touch' || e.buttons) return
+            if (e.pointerType === 'touch' || e.buttons || tooltip.current?.matches(':focus-within') || svg.current?.querySelector(':focus-visible')) return
             keepTip()
             followUntil.current = performance.now() + 180
             positionTip(e.clientX, e.clientY)
@@ -281,8 +332,9 @@ export default function QuestPage() {
           onFocus={e => {
             if (!e.currentTarget.matches(':focus-visible')) return
             keepTip()
+            e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
             const box = e.currentTarget.getBoundingClientRect()
-            positionTip(box.right, box.top)
+            positionTip(box.right, box.bottom, box.top)
             showTip(q.id)
           }} onBlur={leaveTip}
           onClick={() => choose(q)} onKeyDown={e => {
@@ -291,7 +343,11 @@ export default function QuestPage() {
               tooltip.current?.querySelector('a')?.focus()
             }
             if (e.key === 'Escape') showTip(undefined)
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(q) }
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              if (pair || q.id !== rootId) focusAfterPick.current = q.id
+              choose(q)
+            }
           }}>
           <rect width="200" height="72" rx="14" stroke={q === root || q.id === pair?.end?.id ? '#d99a3f' : '#93bc9e'} strokeWidth={q === root || q.id === pair?.end?.id ? 3 : 1} fill={q === root ? '#23644d' : '#f7fcf4'}/>
           <text x="100" y="30" fontSize="15" fontWeight="bold" fill={q === root ? 'white' : '#244c40'}>{q.name.length > 12 ? q.name.slice(0,11)+'…' : q.name}</text>
@@ -299,18 +355,21 @@ export default function QuestPage() {
         </g>)}
       </svg>
     </div>
-    {hovered && createPortal(<aside ref={tooltip} id="qp-tooltip" aria-label={`${title(hovered)} 任务详情`}
+    {hovered && <aside ref={tooltip} id="qp-tooltip" aria-label={`${title(hovered)} 任务详情`}
       onPointerEnter={keepTip} onPointerLeave={leaveTip} onFocus={keepTip} onBlur={leaveTip}
       onKeyDown={e => {
-        if (e.key === 'Escape' || (e.key === 'Tab' && e.shiftKey)) {
-          e.preventDefault()
-          svg.current?.querySelector<SVGGElement>(`g[data-quest="${hovered.id}"]`)?.focus()
-          if (e.key === 'Escape') showTip(undefined)
-        }
+        if (e.key !== 'Escape' && e.key !== 'Tab') return
+        const node = nodeFor(hovered.id)
+        const destination = e.key === 'Escape' || e.shiftKey ? node : node?.nextElementSibling
+        // From the last Wiki link, let the browser continue past the map.
+        if (!(destination instanceof SVGGElement)) return
+        e.preventDefault()
+        destination.focus()
+        if (e.key === 'Escape') showTip(undefined)
       }}>
       <WikiCard key={hovered.id} quest={hovered}/>
       <a href={wikiUrl(hovered)} target="_blank" rel="noopener noreferrer">查看 Wiki <ExternalLink size={14}/></a>
-    </aside>, document.body)}
+    </aside>}
     <small>箭头由前置指向后续 · 拖动画布，点选节点查看单任务流程{!pair && ` · 共 ${drawing.nodes.size} 个任务`}</small>
     </>)}
   </div>

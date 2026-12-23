@@ -1,0 +1,29 @@
+.login-required {
+  --login-accent: #5947a5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: clamp(48px, 8vw, 88px) 16px;
+  color: var(--login-accent);
+  text-align: center;
+}
+[data-theme=dark] .login-required { --login-accent: #c4baff; }
+.panel .login-required > svg { width: 44px; height: 44px; }
+.panel .login-required h2 { display: block; margin: 0; text-align: center; font-size: 21px; line-height: 1.45; }
+.panel .login-required p { margin: 0; text-align: center; color: var(--muted); font-size: 15px; }
+.panel .login-required > a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 18px;
+  border-radius: 14px;
+  background: linear-gradient(115deg, #6550b8, #4169bd);
+  color: white;
+  font-size: 16px;
+  font-weight: 600;
+}
+.login-required > a:hover { filter: brightness(1.1); }
+.login-required button { color: var(--login-accent); text-decoration: underline; }

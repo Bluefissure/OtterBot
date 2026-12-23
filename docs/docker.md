@@ -15,28 +15,73 @@ POSTGRES_PASSWORD=dev docker compose up --build
 
 ## 入口与发布
 
-默认新站独立域名，旧域名、回调注册和旧后端保持不变。新站 HTTPS 虚拟主机只允许已登记的 Host，
-使用下列 server 内片段；未启用 MCP 或 QQ 时将对应位置改为 `return 404;`。不要记录查询串、令牌或正文。
+新版由同一个 Caddy 直接提供静态文件并代理 `/api/`，不改旧域名、回调注册和旧后端。
+完成迁移后执行 `docker compose --profile frontend up -d --build frontend`，默认仅发布
+`http://127.0.0.1:8080`。HTTP 接受 localhost、127.0.0.1 和 `OTTERBOT_WEB_HOST`
+（默认 `v2.xn--v9x.net`，只填一个受控 DNS 名，不含端口、通配符或空白）。
+`OTTERBOT_WEB_ORIGIN` 设置为浏览器实际使用的 HTTPS 来源，非标准外部端口须包含端口。
+转发上限 20 MiB，不预读整个上传；不要在任一层记录访问详情、查询串、认证头、正文或重定向头。
 
-```nginx
-access_log off;
-client_max_body_size 20m;
-proxy_set_header Host $http_host;
-proxy_set_header X-Forwarded-For $remote_addr;
-proxy_set_header X-Real-IP $remote_addr;
-proxy_set_header X-Forwarded-Proto https;
-proxy_set_header Forwarded "";
-location = /mcp {
-    proxy_pass http://127.0.0.1:8002;
-    proxy_set_header Host mcp:8002;
-    proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_set_header Forwarded "";
-    proxy_buffering off;
+联调前设置 `OTTERBOT_WEB_READ_ONLY=1` 后重建容器，只接受 GET/HEAD；仅放行
+任务搜索、数字任务详情和路径、`/api/tata`、`/api/image`、`/api/account/status`
+和 `/api/account/me`，不转交 Cookie、Authorization、方法覆盖头，不下发 Cookie。
+只读入口直接拒绝 `/api/hunt` 的 GET 和 POST，不能用于登录后的狩猎时钟联调。
+这只是入口限制；不要另行开放 API、启用登录或连接生产库。
+
+### 同实例 HTTPS（可选）
+
+管理员将仅含 `fullchain.pem` 和 `key.pem` 的独立目录绝对路径设为 `OTTERBOT_TLS_DIR`。
+证书 SAN 须匹配域名，私钥不可公开，仅授权容器 UID 1000 读取。不要放进仓库或构建上下文。
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.tls.yml --profile frontend up -d --build frontend
+```
+
+另发布 `127.0.0.1:8443`，不占用旧站 80/443，也不强制 HTTP 跳转。持久保存 `caddy_data`、
+`caddy_config` 卷及独立证书目录，备份时保护私钥。证书替换后用相同 Compose 参数
+`restart frontend` 重新加载。开发客户端可将域名解析到客户端回环并通过 SSH 将客户端
+443 转发至服务端 `127.0.0.1:8443`，此时来源为 `https://v2.xn--v9x.net`。
+不修改服务器 hosts 或系统信任；自签证书仅限隔离测试客户端显式信任。
+
+也可由管理员在容器外使用 Certbot 的 Cloudflare DNS 插件，通过 DNS-01 续签：
+为目标区域单独授予最小 DNS 编辑权限，用密钥管理器提供仅管理员可读的插件凭据文件，
+运行 `certbot certonly --dns-cloudflare --dns-cloudflare-credentials "$CF_CREDENTIALS_FILE" -d "$OTTERBOT_WEB_HOST"`。
+通过续签部署钩子把 `fullchain.pem` 和 `privkey.pem` 的实际文件原子更新到上述目录
+（后者改名 `key.pem`），再重启前端。不要挂载整个 ACME 目录、把令牌写入 Compose/Caddyfile
+或传给前端容器。此方式不要求入口开放公网 80/443。
+
+### 已有独立 HTTPS 入口
+
+可改用宿主 Caddy 反代回环 HTTP。以下是受控虚拟主机内的示例，MCP、QQ 未启用时删除对应
+handle；只读联调不要添加这两个入口。禁用访问日志和包含请求信息的错误日志。
+
+```caddyfile
+request_body {
+    max_size 20971520
 }
-location = /qq { proxy_pass http://127.0.0.1:8003; }
-location / { proxy_pass http://127.0.0.1:8080; }
+handle /mcp {
+    reverse_proxy 127.0.0.1:8002 {
+        header_up Host mcp:8002
+        header_up -Forwarded
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+        flush_interval -1
+    }
+}
+handle /qq {
+    reverse_proxy 127.0.0.1:8003 {
+        header_up -Forwarded
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+    }
+}
+handle {
+    reverse_proxy 127.0.0.1:8080 {
+        header_up -Forwarded
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+    }
+}
 ```
 
 示例使用 MCP 默认允许的内部 Host；保留 Authorization、QQ 签名头、时间戳与原始正文。
@@ -50,7 +95,7 @@ location / { proxy_pass http://127.0.0.1:8080; }
 
 ### 必须沿用旧域名时
 
-在旧 HTTPS server 保留旧站 `location /`、旧静态与媒体规则，沿用上面的头覆盖、日志、体积限制和
+以下仅是既有旧站 Nginx 的兼容分流，不属于新版容器。在旧 HTTPS server 保留旧站 `location /`、旧静态与媒体规则，沿用上面的头覆盖、日志、体积限制和
 `/mcp`、`/qq` 精确入口。**不使用**上面的新站 `location /`，改为以下分流（放在其他正则之前，
 移除冲突的 `^~ /api/` 等规则；8000 指原 Django 入口，须限制为仅代理可达）：
 
@@ -79,7 +124,7 @@ location ~ ^/((account|developer|hunt|image|quest)(-scene)?\\.svg|otter\\.svg|ta
    （使用新版 API 镜像），核对 `alembic current` 与 `heads` 一致，不能仅看数据库连通性。
 2. 先换 MCP、API 和管理 CLI，再开放永久密钥和新版前端。API 容器换址时同步重建前端以刷新上游地址。
    切换前在隔离入口验收新旧客户端、群核验、回调与限流。
-3. HTML 每次重验证，CDN 不得强缓存。切流前将新旧构建的 `dist/assets` 按哈希合并到受控目录，
+3. HTML 使用 `no-store`，CDN 不得强缓存。切流前将新旧构建的 `dist/assets` 按哈希合并到受控目录，
    在所有新旧前端只读挂载为 `/srv/previous/assets`（Compose `frontend.volumes`，或由外层统一托管
    `/assets/`）。保留至旧标签页和回退窗口结束；缺失文件返回 404，不返回入口 HTML。
 4. 回退先切回兼容旧前端并保留两版资源，保持升级后的库及兼容永久密钥的服务。不能直接降级 0012：

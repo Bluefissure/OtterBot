@@ -9,8 +9,10 @@ import inspect
 from collections import defaultdict
 if __package__:
     from .consts import EVENT_INTENT, ClientState
+    from .group_event import offer_group_event
 else:
     from consts import EVENT_INTENT, ClientState
+    from group_event import offer_group_event
 
 class QQBot(object):
     def __init__(self, config) -> None:
@@ -171,7 +173,6 @@ class QQBot(object):
         self._log.debug('HTTP response: %s', response.text)
 
     def send_group_message(self, group_id: str, content: str = None, reply_msg_id: str = "", image: str = None, markdown: dict = None) -> requests.Response:
-        self._log.debug('Sending message to group %s...', group_id)
         if markdown:
             post_data = {"msg_type": 2, **markdown}
         else:
@@ -180,7 +181,6 @@ class QQBot(object):
                 post_data["image"] = image
         if reply_msg_id:
             post_data['msg_id'] = reply_msg_id
-        self._log.debug(f"Post data to group: {json.dumps(post_data, indent=2)}")
         response = requests.post(
             f'{self.base_url}/v2/groups/{group_id}/messages',
             headers=self.headers,
@@ -188,7 +188,7 @@ class QQBot(object):
             timeout=5 if reply_msg_id else (4, 15),
             allow_redirects=False,
         )
-        self._log.debug('HTTP response: %s', response.text)
+        self._log.debug('Group message HTTP status: %s', response.status_code)
         return response
 
     def reply_group_message(self, message:dict, content: str = None, image: str = None, markdown: dict = None):
@@ -257,6 +257,8 @@ class QQBot(object):
             self._state = ClientState.RECONNECT
         elif op == 0:
             t = message['t']
+            if self._state == ClientState.READY:
+                offer_group_event(self.app_id, message)
             if t == 'READY':
                 self._on_ready(message['d'])
                 self._log.info('%s is ready.', self)
@@ -267,8 +269,7 @@ class QQBot(object):
                 for func in self._subscriptions[t]:
                     func(message)
             else:
-                self._log.debug(json.dumps(
-                    message, indent=2, ensure_ascii=False))
+                self._log.debug('Unhandled QQ dispatch: %s', t)
         elif op == 11:
             self._log.debug('%s heartbeat received.', self)
         else:

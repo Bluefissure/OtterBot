@@ -12,24 +12,44 @@ hatch run relay:python -m backend.relay receive bird --duration 60
 ```
 
 Bird 使用下文的 MQTT 配置，Sonar 可用 `SONAR_API` 覆盖地址。可传 `--config` 指定来源配置。
+新版 Bird 接收器每次启动使用独立的随机 MQTT 客户端 ID。并行接收前仍需确认来源许可。
+仅为时钟接收狩猎时，设置 `BIRD_HUNTS_ONLY=1` 可不订阅特殊 FATE。
 默认只收不发：写入狩猎历史，不生成推送任务，也不连接 RabbitMQ 或 QQ。省略 `--duration`
 持续接收。容器可用 `docker compose run --rm --build relay receive sonar --duration 60`。
 对照旧站日志中的来源及 `世界编号_目标编号_分线` 核验。新历史使用负 ID，旧库同步和
 `--prune` 只处理正 ID。并行验收使用独立库，不能直接合计两条链路的重复观测。
 
 同一来源、世界、目标和分线一小时内记一次。特殊 FATE 解析后只记录日志，不写狩猎历史，
-不推送官方群。只有 Sonar 满血且等级为数字加 S 的狩猎可以推送，推送去重与历史分开。
-要启用发送，需显式运行以下三个独立进程，用进程管理器在异常退出时重启。仅发布进程
-和消费者需要 `AMQP_URL`，使用专用 RabbitMQ 虚拟主机；仅消费者需要 QQ 配置目录
-（`config.yaml`、`push_targets.yaml` 及图片中继凭据，见[官方 QQ 群](official-qq.md)）。
+不推送官方群。官方推送仅限等级为数字加 S 的狩猎。Sonar 要求满血；银山雀（Bird）使用带坐标的
+实时目击，允许省略 HP，忽略死亡、纯血量更新与订阅时回送的保留消息。
+同一世界、目标和分线由两来源共享一小时推送窗口，首次合格入队决定来源和地图，后续重复不延长窗口。
+两来源分别记录历史；只收不发、非满血 Sonar 和不合格事件不会占用推送窗口。
+
+启用双来源时，分别运行两个接收进程，共用一个发布进程和一个官方推送消费者。仅发布进程
+和消费者需要 `AMQP_URL`，使用专用 RabbitMQ 虚拟主机。消费者单独注入 `QQ_APP_ID`、`QQ_APP_SECRET`、
+`QBOT_RELAY_URL`（可信 HTTPS 图片中继）和 `QBOT_RELAY_TOKEN`，不传 `--qq-root` 时不读取配置文件。
+首次启用或从单群扩展到所有已订阅群前，记录切换水位，重启沿用该水位。仅发送 ID 大于水位且入队
+不足 300 秒的任务。接收进程持续入队时，须计入已分配但尚未提交的 ID；由有权限的操作者只读查询：
+
+```sql
+SELECT greatest(coalesce((SELECT max(id) FROM relay_outbox), 0),
+                (SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM relay_outbox_id_seq));
+```
 
 ```sh
 hatch run relay:python -m backend.relay receive sonar --enqueue
+BIRD_HUNTS_ONLY=1 hatch run relay:python -m backend.relay receive bird --enqueue
 hatch run relay:python -m backend.relay publish
-hatch run relay:python -m backend.relay worker --send --qq-root /run/otterbot/qq
+hatch run relay:python -m backend.relay worker --send --after-outbox-id "$WATERMARK"
 ```
 
-消费者按机器人应用、世界记录 ID、等级（例如 `90S` 或通配 `S`）匹配已启用订阅。
+从已有 Sonar 推送升级时，保留去重记录，Sonar 无需停机。先切换支持双来源的消费者，
+再停止旧 Bird 接收器并以原授权启动唯一的 Bird 入队进程。Bird 接收角色在原历史写入权限外需
+`relay_outbox` 的 `INSERT` 和 `SELECT(id)`、`relay_outbox_id_seq` 的 `USAGE`，无需 QQ 或队列凭据。
+回退前先停 Bird 入队；不要重放旧事件。
+
+消费者向同一机器人应用下所有主动启用匹配世界和等级（例如 `90S` 或通配 `S`）订阅的群推送，
+不会自动开通订阅。一个群同时命中多条订阅仍只发一次，发送前重新检查是否已取消。
 RabbitMQ 队列 `otterbot.relay` 仅传递任务 ID。明确失败最多尝试三次，最终转到
 `otterbot.relay.dead`。超时或进程中断可能使发送结果未知；先核查 `relay_deliveries`
 中长期 `sent_at IS NULL` 的记录，不要直接重发。未完成的任务在停机期间可能积压，

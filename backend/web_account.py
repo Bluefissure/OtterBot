@@ -1,11 +1,13 @@
+import hmac
 import json
-import os
+import re
 from contextlib import closing
 from http.client import HTTPException as ProviderError, HTTPSConnection
 from datetime import UTC, datetime, timedelta
 from secrets import compare_digest, token_urlsafe, token_hex
+from time import time
 from typing import Literal
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 import httpx
@@ -17,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend import email_auth as mail, password_reset
+from backend.config import QQConnectSettings, qq_connect_app_id, qq_connect_settings, web_origin
 from backend.email_auth import digest as _hash
 from backend.identity import QQIdentity, User
 from backend.web_session import Challenge, EmailCredential, WebSession
@@ -29,21 +32,14 @@ QQ = "https://graph.qq.com/oauth2.0/"
 HEADERS = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
 
 
-def _origin() -> str:
-    value = os.getenv("OTTERBOT_WEB_ORIGIN", "")
-    url = urlsplit(value)
-    if url.scheme != "https" or not url.hostname or url.username or value != f"https://{url.netloc}":
-        return ""
-    return value
-
-
-def _configured() -> bool:
-    return bool(_origin() and os.getenv("OTTERBOT_QQ_CONNECT_APP_ID")
-                and os.getenv("OTTERBOT_QQ_CONNECT_APP_SECRET"))
+def _signed_state(key: bytes, issued: str, state: str) -> str:
+    payload = f"v2.{issued}.{state}"
+    signature = hmac.digest(key, payload.encode("ascii"), "sha256").hex()
+    return f"{payload}.{signature}"
 
 
 def require_origin(request: Request) -> None:
-    origin = _origin()
+    origin = web_origin()
     if not origin or request.headers.getlist("origin") != [origin]:
         raise HTTPException(403, "请从本站发起操作", headers=HEADERS)
 
@@ -67,18 +63,22 @@ def require_user(request: Request) -> UUID:
 @router.get("/status")
 def status(response: Response):
     response.headers.update(HEADERS)
-    email_available = bool(_origin())
-    return {"login_available": _configured(), "email_available": email_available,
-            "email_verification_available": email_available and mail.configured()}
+    origin = web_origin()
+    return {"login_available": qq_connect_settings(origin) is not None, "email_available": bool(origin),
+            "email_verification_available": bool(origin) and mail.configured()}
 
 
 def _authorize(request: Request, response: Response, *, bind_db: Session | None = None) -> str:
-    if not _configured():
+    config = qq_connect_settings(web_origin())
+    if config is None:
         raise HTTPException(503, "本站尚未配置 QQ 互联", headers=HEADERS)
-    nonce = ("bind:" if bind_db is not None else "login:") + token_urlsafe(32)
+    key = config.bridge_key.get_secret_value()
+    purpose = "bind:" if bind_db is not None else "login:"
+    nonce = purpose + ("v2:" if key else "") + token_urlsafe(32)
     state = _hash(nonce + ":" + request.cookies.get(SESSION, ""))
-    query = urlencode({"response_type": "code", "client_id": os.environ["OTTERBOT_QQ_CONNECT_APP_ID"],
-                       "redirect_uri": _origin() + "/api/account/callback", "state": state})
+    wire_state = _signed_state(key, str(int(time())), state) if key else state
+    query = urlencode({"response_type": "code", "client_id": config.app_id,
+                       "redirect_uri": config.redirect_uri, "state": wire_state})
     if bind_db is not None:
         bind_db.execute(delete(Challenge).where(Challenge.expires_at <= func.now()))
         bind_db.add(Challenge(key=_hash(nonce), code_hash=state,
@@ -94,13 +94,13 @@ def login(request: Request, response: Response):
     response.headers["Location"] = _authorize(request, response)
 
 
-def _openid(code: str, app_id: str) -> str:
+def _openid(code: str, config: QQConnectSettings) -> str:
     # Do not persist provider tokens or fetch profile/QQ number data.
     with httpx.Client(timeout=8, trust_env=False) as client:
         token = client.post(QQ + "token", data={
-            "grant_type": "authorization_code", "client_id": app_id,
-            "client_secret": os.environ["OTTERBOT_QQ_CONNECT_APP_SECRET"], "code": code,
-            "redirect_uri": _origin() + "/api/account/callback", "fmt": "json",
+            "grant_type": "authorization_code", "client_id": config.app_id,
+            "client_secret": config.app_secret.get_secret_value(), "code": code,
+            "redirect_uri": config.redirect_uri, "fmt": "json",
         }).raise_for_status().json()
         access = token.get("access_token") if isinstance(token, dict) else None
         if not isinstance(access, str) or not access:
@@ -112,7 +112,7 @@ def _openid(code: str, app_id: str) -> str:
         if result.status != 200:
             raise ValueError("OpenID lookup failed")
         profile = json.loads(result.read(16384))
-    if not isinstance(profile, dict) or str(profile.get("client_id")) != app_id:
+    if not isinstance(profile, dict) or str(profile.get("client_id")) != config.app_id:
         raise ValueError("Invalid issuer")
     subject = profile.get("openid")
     if not isinstance(subject, str) or not subject.strip() or len(subject) > 128:
@@ -141,20 +141,34 @@ def _issue(db: Session, user_id: UUID, request: Request, response: Response) -> 
 def callback(request: Request, state: str = "", code: str = ""):
     nonce = request.cookies.get(STATE)
     current = request.cookies.get(SESSION, "")
-    if not nonce or not compare_digest(state.encode(), _hash(nonce + ":" + current).encode()):
+    config = qq_connect_settings(web_origin())
+    if (not nonce or config is None or len(request.query_params.getlist("state")) != 1
+            or len(request.query_params.getlist("code")) > 1):
+        return _finish("state")
+    key = config.bridge_key.get_secret_value()
+    if nonce.startswith(("bind:v2:", "login:v2:")) != bool(key):
+        return _finish("state")
+    expected = _hash(nonce + ":" + current)
+    if key:
+        match = re.fullmatch(r"v2\.([0-9]{10})\.[0-9a-f]{64}\.[0-9a-f]{64}", state)
+        if not match or not 0 <= int(time()) - int(match[1]) <= 300:
+            return _finish("state")
+        if not compare_digest(state, _signed_state(key, match[1], expected)):
+            return _finish("state")
+    elif not compare_digest(state.encode(), expected.encode()):
         return _finish("state")
     if nonce.startswith("bind:"):
         with Session(request.app.state.engine) as db, db.begin():
             if not db.scalar(delete(Challenge).where(
-                Challenge.key == _hash(nonce), Challenge.code_hash == state,
+                Challenge.key == _hash(nonce), Challenge.code_hash == expected,
                 Challenge.expires_at > func.now(),
             ).returning(Challenge.key)):
                 return _finish("state")
-    if not code or not _configured():
+    if not code:
         return _finish("cancelled")
-    issuer = os.environ["OTTERBOT_QQ_CONNECT_APP_ID"]
+    issuer = config.app_id
     try:
-        subject = _openid(code, issuer)
+        subject = _openid(code, config)
     except (httpx.HTTPError, ValueError, OSError, ProviderError):
         return _finish("provider")
     response = _finish()
@@ -327,7 +341,7 @@ def qq_method(request: Request, response: Response, action: Literal["bind", "unl
             return {"url": _authorize(request, response, bind_db=db)}
         result = db.scalar(delete(QQIdentity).where(
             QQIdentity.user_id == user_id, QQIdentity.kind == "connect",
-            QQIdentity.issuer == os.getenv("OTTERBOT_QQ_CONNECT_APP_ID"),
+            QQIdentity.issuer == qq_connect_app_id(),
         ).returning(QQIdentity.user_id))
         if not result:
             raise HTTPException(409, "绑定已变更")

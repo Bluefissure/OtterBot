@@ -5,6 +5,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base
 
+HISTORY_WINDOW_SECONDS = 7 * 86400
+
 
 class World(Base):
     __tablename__ = "worlds"
@@ -66,7 +68,7 @@ class HuntHistory(Base):
     time: Mapped[int] = mapped_column(BigInteger)
 
 
-# Import all public history. The 14-day window and latest maintenance are query rules.
+# The importer supplies the same (cutoff, now] bounds for every public source.
 SOURCES = (
     (
         Base.metadata.tables[World.__tablename__],
@@ -99,6 +101,7 @@ SOURCES = (
                   CASE WHEN h.log_type <> 'maintain' THEN h.instance_id END AS instance_id,
                   h.log_type AS source, h.`time` AS `time`
            FROM ffxivbot_huntlog AS h
-           WHERE BINARY(h.log_type) IN ('bird', 'sonar', 'manual', 'maintain')""",
+           WHERE h.`time` > %s AND h.`time` <= %s
+             AND BINARY(h.log_type) IN ('bird', 'sonar', 'manual', 'maintain')""",
     ),
 )

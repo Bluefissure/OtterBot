@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { BookOpen, Copy, KeyRound, Plus, RefreshCw, ShieldCheck } from 'lucide-react'
-import { Link } from 'react-router'
+import { LoginRequired } from '../components/login-required'
 import { Choice } from '../components/ui/select'
 import './developer.css'
 
@@ -67,12 +67,8 @@ export default function Developer() {
     } : { cache: 'no-store' })
     if (res.status === 401) {
       setData(undefined); setSecret(''); setCreating(false); setNewNote(''); setEditing(undefined)
-      const auth = await fetch('/api/account/status', { cache: 'no-store' })
-      const status = auth.ok ? await auth.json() : null
-      const available = status?.email_available === true || status?.login_available === true
-      setLogin(available)
-      if (!available) throw new Error('账号登录服务暂未开放，请稍后刷新。')
-      throw new Error('请先登录后再管理应用。')
+      setSelected(''); setNotice(''); setLogin(true)
+      return
     }
     if (res.status === 403) throw new Error('当前站点没有操作权限，请从正式站点重新登录。')
     if (res.status === 422) throw new Error('请检查输入内容，名称和用途不能只包含空格，密钥备注最多 128 个字符。')
@@ -86,17 +82,19 @@ export default function Developer() {
     try {
       if (body) {
         const result = await request(path, body)
+        if (result === undefined) return
         if (result.token) setSecret(result.token)
         onSuccess?.()
         if (!path) { setSelected(result.id); setCreating(false) }
         setNotice(success)
       }
-      const dashboard: Dashboard = await request()
+      const dashboard: Dashboard | undefined = await request()
+      if (dashboard === undefined) return
       if (!Array.isArray(dashboard?.tool_names) || !dashboard.tool_names.every(name => typeof name === 'string') ||
           !Array.isArray(dashboard.apps) || !dashboard.apps.every(app => Array.isArray(app?.tools) && Array.isArray(app.keys))) {
         throw new Error('开发者服务与页面版本不一致，请保存密钥和编辑内容，等待升级完成后刷新核对。请勿重复提交。')
       }
-      setData(dashboard); setLogin(false)
+      setData(dashboard)
     } catch (e) {
       setError(e instanceof Error && !(e instanceof TypeError) ? e.message : '连接失败，请刷新核对当前状态后再操作。')
     } finally { setBusy(false) }
@@ -107,6 +105,7 @@ export default function Developer() {
     const fields = Object.fromEntries(new FormData(e.currentTarget))
     void run('', { ...fields, external_app_id: String(fields.external_app_id).trim() || null }, '申请已提交，审核通过后可创建密钥。')
   }
+  if (login) return <LoginRequired returnTo="/developer/" />
   return <section className="wrap panel developer">
     <div className="dev-row"><h2><BookOpen/>我的应用</h2>
       <button disabled={busy} onClick={() => run()}><RefreshCw size={16}/>{busy ? '同步中…' : '刷新'}</button>
@@ -115,7 +114,6 @@ export default function Developer() {
     </div>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
-    {login && <Link className="dev-primary" to="/account/">前往个人中心登录</Link>}
     {!data && <p>通过 MCP 将工具接入第三方应用或智能体。应用审核与工具授权由管理员分别处理。</p>}
     {creating && <form onSubmit={apply}>
       <label>应用名称<input name="name" required maxLength={128} pattern=".*\S.*"/></label>

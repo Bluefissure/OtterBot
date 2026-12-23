@@ -7,7 +7,7 @@ from uuid import uuid4
 import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import event, insert, select, update
+from sqlalchemy import delete, event, insert, select, update
 
 from backend import web_groups
 from backend.catalog import World
@@ -53,7 +53,8 @@ class GroupTests(unittest.TestCase):
         self.app.include_router(web_groups.router, prefix='/api')
         self.client = self.enterContext(TestClient(self.app, headers={'origin': 'https://test.invalid'}))
         self.enterContext(patch.dict(os.environ, QQ_APP_ID='bot', QQ_APP_SECRET='test',
-                                      OTTERBOT_GROUP_UNION_ISSUER='scope', OTTERBOT_WEB_ORIGIN='https://test.invalid'))
+                                      OTTERBOT_GROUP_UNION_ISSUER='scope', OTTERBOT_QQ_CONNECT_APP_ID='website',
+                                      OTTERBOT_WEB_ORIGIN='https://test.invalid'))
         self.app.dependency_overrides[require_user] = lambda: self.user
         self.result: dict[str, object] = {'group_openid': GROUP, 'owner_union_openid': 'owner'}
         self.calls = 0
@@ -123,6 +124,7 @@ class GroupTests(unittest.TestCase):
             self.assertEqual(cancelled, [GROUP, GROUP])
 
     def test_live_recheck_transfer_and_settings(self):
+        self.use_connect()
         result = self.client.get(URL)
         self.assertNotIn('openid', result.text)
         self.assertEqual(result.json()['groups'], [{
@@ -138,6 +140,61 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(self.calls, 6)
         with self.engine.connect() as db:
             self.assertIs(db.scalar(select(HuntSubscription.enabled)), False)
+
+    def use_connect(self):
+        os.environ['OTTERBOT_QQ_CONNECT_APP_ID'] = 'scope'
+        with self.engine.begin() as db:
+            db.execute(update(QQIdentity).values(kind='connect'))
+
+    def test_connect_requires_explicit_link_and_matching_website(self):
+        self.use_connect()
+        for issuer, website in [('', 'scope'), ('scope', ''), ('scope', 'other'), ('other', 'scope'),
+                                ('other', 'other')]:
+            with self.subTest(issuer=issuer, website=website), patch.dict(
+                os.environ, OTTERBOT_GROUP_UNION_ISSUER=issuer, OTTERBOT_QQ_CONNECT_APP_ID=website,
+            ):
+                self.assertEqual(self.client.get(URL).json()['groups'], [])
+                self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 404)
+        self.assertEqual(self.calls, 0)
+
+    def test_agreeing_bindings_verify_once_and_conflict_denies_both_users(self):
+        self.use_connect()
+        other = uuid4()
+        with self.engine.begin() as db:
+            db.execute(insert(User).values(id=other))
+            db.execute(insert(QQIdentity).values(kind='union', user_id=self.user, issuer='scope', subject='owner'))
+        self.assertEqual([g['id'] for g in self.client.get(URL).json()['groups']], ['1'])
+        self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 204)
+        with self.engine.begin() as db:
+            db.execute(update(QQIdentity).where(QQIdentity.kind == 'union').values(user_id=other))
+        for user in (self.user, other):
+            self.user = user
+            self.assertEqual(self.client.get(URL).json()['groups'], [])
+            self.assertEqual(self.client.put(WRITE, json=BODY | {'enabled': False}).status_code, 404)
+        self.assertEqual(self.calls, 2)
+        with self.engine.connect() as db:
+            self.assertIs(db.scalar(select(HuntSubscription.enabled)), True)
+
+    def test_connect_rechecked_after_qq_before_disclosure_or_write(self):
+        self.use_connect()
+        original = self.qq
+
+        def revoke(req):
+            result = original(req)
+            if req.method == 'GET':
+                with self.engine.begin() as db:
+                    db.execute(insert(QQIdentity).values(kind='union', user_id=self.user,
+                                                         issuer='scope', subject='different'))
+            return result
+
+        with patch.object(self, 'qq', revoke):
+            self.assertEqual(self.client.get(URL).json()['groups'], [])
+            with self.engine.begin() as db:
+                db.execute(delete(QQIdentity).where(QQIdentity.kind == 'union'))
+            self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 404)
+        self.assertEqual(self.calls, 2)
+        with self.engine.connect() as db:
+            self.assertIsNone(db.scalar(select(HuntSubscription.enabled)))
 
     def test_profile_is_live_owner_only_and_does_not_control_authorization(self):
         profile = {'group_name': '合成测试群', 'group_member_num': 17, 'group_finger_memo': '',
@@ -161,7 +218,9 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(self.calls, 6)
 
     def test_no_fallback_on_incomplete_or_wrong_qq_response(self):
-        for response in ({'code': 11253}, {'group_openid': GROUP, 'owner_openid': 'owner'},
+        self.use_connect()
+        for response in ({'code': 11253}, {'group_openid': GROUP, 'owner_openid': 'owner',
+                                         'unionid': 'owner', 'role': 'admin'},
                          {'group_openid': 'another', 'owner_union_openid': 'owner'}):
             self.result = dict(response)
             self.assertEqual(self.client.get(URL).status_code, 503)

@@ -4,10 +4,10 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
-    BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, UniqueConstraint, false, func,
-    select, text,
+    BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, UniqueConstraint, and_, false,
+    func, or_, select, text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, aliased, mapped_column
 
 from backend.database import Base
 
@@ -73,6 +73,30 @@ def website_user_for_bot_author(
         QQIdentity.subject == union_openid,
         func.coalesce(existing, QQIdentity.user_id) == QQIdentity.user_id,
     )
+
+
+def group_owner_binding(linked_connect_app_id: str | None):
+    """Prefer explicit union bindings; neither side of a contradictory link is trusted."""
+    other = aliased(QQIdentity)
+    related = select(other.user_id).where(
+        other.issuer == QQIdentity.issuer,
+        or_(other.subject == QQIdentity.subject, other.user_id == QQIdentity.user_id),
+    ).correlate(QQIdentity)
+    conflict = related.where(
+        other.kind == "connect",
+        or_(other.user_id != QQIdentity.user_id, other.subject != QQIdentity.subject),
+    ).exists()
+    explicit = and_(QQIdentity.kind == "union", ~conflict)
+    if not linked_connect_app_id:
+        return explicit
+
+    # As for website_user_for_bot_author, union_openid is the linked app's OpenID,
+    # not UnionID. A matching explicit binding must not generate a second candidate.
+    return or_(explicit, and_(
+        QQIdentity.kind == "connect",
+        QQIdentity.issuer == linked_connect_app_id,
+        ~related.where(other.kind == "union").exists(),
+    ))
 
 
 class OfficialGroup(Base):

@@ -14,13 +14,14 @@ LOGGER = logging.getLogger(__name__)
 
 class MqttListener:
     def __init__(self, *, host, port, username, password, handler,
-                 websocket_path="/mqtt", workers=16, include_fates=False):
+                 websocket_path="/mqtt", workers=16, include_fates=False, client_id="", live_only=False):
         self.host = host
         self.port = port
         self.handler = handler
         self.workers = workers
+        self.live_only = live_only
         self.topics = ((HUNT_TOPIC, 0),) + (FATE_TOPICS if include_fates else ())
-        self.client = mqtt.Client(transport="websockets")
+        self.client = mqtt.Client(client_id=client_id, transport="websockets")
         self.client.username_pw_set(username, password)
         self.client.tls_set()
         self.client.ws_set_options(path=websocket_path)
@@ -60,6 +61,8 @@ class MqttListener:
         LOGGER.info("MQTT subscription confirmed: %s filters", len(self.topics))
 
     def _on_message(self, client, userdata, message):
+        if self.live_only and message.retain:
+            return
         if not self._stopped.is_set() and self._pool is not None:
             self._pool.submit(self._handle, message.topic, message.payload)
 

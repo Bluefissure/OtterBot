@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -7,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import requests
+from PIL import Image
 
 import push_group
 from QQBot import QQBot
@@ -20,6 +22,42 @@ def _response(status, body):
 
 
 class PushGroupTests(unittest.TestCase):
+    def test_environment_only_without_file_fallback(self):
+        env = dict(QQ_APP_ID="synthetic", QQ_APP_SECRET="test", QBOT_RELAY_URL="https://example.invalid",
+                   QBOT_RELAY_TOKEN="synthetic")
+        with patch.dict(os.environ, env, clear=True), patch.object(push_group, "_read_config") as read, \
+                patch.object(push_group, "dotenv_values") as dotenv, patch.object(push_group, "QQBot") as bot:
+            push = push_group.GroupPush(environment=True)
+            self.assertEqual(push.app_id, "synthetic")
+            bot.return_value.send_group_message.return_value = _response(200, {"id": "accepted"})
+            self.assertEqual(push.send("a" * 32, markdown="map"), "accepted")
+            bot.assert_called_once_with({"app_id": "synthetic", "app_secret": "test"})
+            for key in env:
+                with patch.dict(os.environ, {key: ""}), self.assertRaises(push_group.PushError):
+                    push_group.GroupPush(environment=True)
+            del os.environ["QBOT_RELAY_TOKEN"]
+            with self.assertRaises(push_group.PushError):
+                push.image_markdown(io.BytesIO())
+            read.assert_not_called()
+            dotenv.assert_not_called()
+
+    def test_explicit_cli_image_link_still_uses_redirect(self):
+        image = self.root / "sample.png"
+        Image.new("RGB", (2, 1)).save(image)
+        filename = "a" * 64 + ".png"
+        with patch.dict(os.environ, QBOT_RELAY_TOKEN="synthetic"), patch("requests.Session") as session, \
+                patch.object(QQBot, "_refresh_token"), patch.object(QQBot, "send_group_message") as send:
+            relay = session.return_value.__enter__.return_value
+            relay.get.return_value = _response(307, {})
+            relay.post.return_value = _response(200, {"file": filename})
+            send.return_value = _response(200, {"id": "accepted"})
+            result, _, _ = self.run_push("--group", "test", "--image", str(image), "--link", "https://example.invalid/")
+            self.assertEqual(result, 0)
+            destination = "https://relay.invalid/redirect?url=https%3A%2F%2Fexample.invalid%2F"
+            self.assertEqual(relay.get.call_args.args[0], destination)
+            self.assertEqual(send.call_args.kwargs["markdown"]["markdown"]["content"],
+                             f"[![图片 #2px #1px](https://relay.invalid/image?file={filename})]({destination})")
+
     def test_uncertain_send_is_not_a_safe_retry(self):
         push = push_group.GroupPush(self.root)
         self.assertEqual(push.app_id, "123")
@@ -42,7 +80,7 @@ class PushGroupTests(unittest.TestCase):
         root = Path(directory.name)
         (root / "config.yaml").write_text("app_id: 123\napp_secret: test-secret\n", encoding="utf-8")
         (root / "push_targets.yaml").write_text(
-            'groups:\n  test: "0123456789ABCDEF0123456789ABCDEF"\n', encoding="utf-8"
+            'relay_url: https://relay.invalid\ngroups:\n  test: "0123456789ABCDEF0123456789ABCDEF"\n', encoding="utf-8"
         )
         self.root = root
         self.token = _response(200, {"access_token": "test-token", "expires_in": 60})

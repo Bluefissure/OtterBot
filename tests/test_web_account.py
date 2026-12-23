@@ -1,3 +1,4 @@
+import hmac
 import os
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -16,13 +17,15 @@ from backend.password_reset import issue
 from backend.web_account import SESSION, router
 from backend.web_session import Challenge, EmailCredential, PasswordResetReview, RateLimit, WebSession
 
-ORIGIN = 'https://account.test'
+ORIGIN = 'https://v2.xn--v9x.net'
+LEGACY = 'https://xn--v9x.net/api/qqcallback'
+BRIDGE = {'OTTERBOT_QQ_CONNECT_REDIRECT_URI': LEGACY, 'OTTERBOT_QQ_BRIDGE_SECRET': 'synthetic-key-' * 3}
 HEADERS = {'Origin': ORIGIN}
 
 
 class AccountTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, OTTERBOT_WEB_ORIGIN=ORIGIN,
+        self.enterContext(patch.dict(os.environ, clear=True, OTTERBOT_WEB_ORIGIN=ORIGIN,
                                      OTTERBOT_QQ_CONNECT_APP_ID='42', OTTERBOT_QQ_CONNECT_APP_SECRET='test'))
         self.enterContext(patch.dict(os.environ, OTTERBOT_SMTP_HOST='smtp.invalid', OTTERBOT_SMTP_PORT='465',
                                      OTTERBOT_SMTP_TLS='ssl', OTTERBOT_SMTP_FROM='noreply@example.com',
@@ -42,11 +45,19 @@ class AccountTests(unittest.TestCase):
         self.engine = app.state.engine = engine
         self.client = self.enterContext(TestClient(app, base_url=ORIGIN + '/api/account/', follow_redirects=False))
 
-    def authorize(self, subject='verified', issuer='42', url=None):
+    def authorize(self, subject='verified', issuer='42', url=None, *, redirect=ORIGIN + '/api/account/callback'):
         if not url:
             url = self.client.get('login').headers['location']
         query = parse_qs(urlsplit(url).query)
-        self.assertEqual(query['redirect_uri'], [ORIGIN + '/api/account/callback'])
+        self.assertEqual(query['redirect_uri'], [redirect])
+        state = query['state'][0]
+        if redirect == LEGACY:
+            self.assertRegex(state, r'^v2\.[0-9]{10}\.[0-9a-f]{64}\.[0-9a-f]{64}$')
+            payload, signature = state.rsplit('.', 1)
+            key = BRIDGE['OTTERBOT_QQ_BRIDGE_SECRET'].encode('ascii')
+            self.assertEqual(signature, hmac.new(key, payload.encode('ascii'), 'sha256').hexdigest())
+        else:
+            self.assertRegex(state, r'^[0-9a-f]{64}$')
         with patch('backend.web_account.httpx.Client') as client, patch('backend.web_account.HTTPSConnection') as qq:
             client.return_value.__enter__.return_value.post.return_value.raise_for_status.return_value.json.return_value = {'access_token': 'only-on-server'}
             response = qq.return_value.getresponse.return_value
@@ -54,6 +65,11 @@ class AccountTests(unittest.TestCase):
             response.read.return_value = f'{{"client_id":"{issuer}","openid":"{subject}"}}'.encode()
             params = {'code': 'one-time', 'state': query['state'][0]}
             result = self.client.get('callback', params=params)
+            post = client.return_value.__enter__.return_value.post
+            if not result.headers['location'].endswith('error=state'):
+                self.assertEqual(post.call_args.kwargs['data']['redirect_uri'], redirect)
+            else:
+                post.assert_not_called()
             self.assertEqual(self.client.get('callback', params=params).headers['location'], '/account/?error=state')
             return result
 
@@ -126,6 +142,20 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.client.get('me').status_code, 200)
         with Session(self.engine) as db:
             self.assertCountEqual(db.scalars(select(PasswordResetReview.outcome)), ['locked', 'superseded', 'expired'])
+
+    def test_optional_login_settings(self):
+        with patch.dict(os.environ, clear=True):
+            self.assertEqual(self.client.get('status').json(), {
+                'login_available': False, 'email_available': False, 'email_verification_available': False,
+            })
+            self.assertEqual(self.client.get('login').status_code, 503)
+            self.assertEqual(self.post('logout').status_code, 403)
+        for port in ('0', '65536', '000465', '４６５', ' 465', '465 '):
+            with self.subTest(port=port), patch.dict(os.environ, OTTERBOT_SMTP_PORT=port):
+                self.assertFalse(self.client.get('status').json()['email_verification_available'])
+        for port in ('1', '00465', '65535'):
+            with self.subTest(port=port), patch.dict(os.environ, OTTERBOT_SMTP_PORT=port, OTTERBOT_SMTP_TLS='starttls'):
+                self.assertTrue(self.client.get('status').json()['email_verification_available'])
 
     def test_no_smtp_login_only(self):
         login = self.register()
@@ -215,6 +245,59 @@ class AccountTests(unittest.TestCase):
             db.commit()
         self.assertEqual(self.authorize('free', url=url).headers['location'], '/account/?error=state')
         self.assertEqual(self.client.get('me').json()['bindings'], [])
+
+    def test_bridge_login_and_binding(self):
+        self.enterContext(patch.dict(os.environ, BRIDGE))
+        self.assertTrue(self.client.get('status').json()['login_available'])
+        self.assertEqual(self.authorize(redirect=LEGACY).headers['location'], '/account/')
+        self.post('logout')
+        login = self.register()
+        user = self.client.get('me').json()['id']
+        url = self.post('qq/bind', password=login['password']).json()['url']
+        self.assertEqual(self.authorize('new', url=url, redirect=LEGACY).headers['location'], '/account/')
+        self.post('logout')
+        self.authorize('new', redirect=LEGACY)
+        self.assertEqual(self.client.get('me').json()['id'], user)
+
+    def test_bridge_rejects_partial_or_invalid_configuration(self):
+        for invalid in [
+            {'OTTERBOT_QQ_CONNECT_REDIRECT_URI': ''}, {'OTTERBOT_QQ_CONNECT_REDIRECT_URI': LEGACY + '/'},
+            {'OTTERBOT_QQ_BRIDGE_SECRET': ''}, {'OTTERBOT_QQ_BRIDGE_SECRET': 'a' * 31},
+            {'OTTERBOT_QQ_BRIDGE_SECRET': '密' * 32}, {'OTTERBOT_QQ_BRIDGE_SECRET': ' ' * 32},
+            {'OTTERBOT_QQ_CONNECT_APP_SECRET': BRIDGE['OTTERBOT_QQ_BRIDGE_SECRET']},
+            {'OTTERBOT_WEB_ORIGIN': 'https://elsewhere.test'},
+        ]:
+            with patch.dict(os.environ, BRIDGE | invalid):
+                self.assertFalse(self.client.get('status').json()['login_available'])
+                self.assertEqual(self.client.get('login').status_code, 503)
+
+    def test_bridge_signature_expiry_cancellation_and_duplicates(self):
+        self.enterContext(patch.dict(os.environ, BRIDGE))
+        clock = self.enterContext(patch('backend.web_account.time'))
+        provider = self.enterContext(patch('backend.web_account._openid'))
+        for case, age in [('cancel', 0), ('cancel', 300), ('expired', 301), ('future', -1),
+                          ('signature', 0), ('raw', 0), ('code', 0), ('state', 0), ('downgrade', 0)]:
+            clock.return_value = 1800000000
+            auth = self.client.get('login')
+            state = parse_qs(urlsplit(auth.headers['location']).query)['state'][0]
+            clock.return_value += age
+            if case == 'signature':
+                state = state[:-1] + ('a' if state[-1] != 'a' else 'b')
+            elif case in ('raw', 'downgrade'):
+                state = state.split('.')[2]
+            params = [('state', state)]
+            if case != 'cancel':
+                params.append(('code', 'synthetic'))
+            if case in ('code', 'state'):
+                params.insert(0, (case, 'duplicate'))
+            with patch.dict(os.environ, {k: '' for k in BRIDGE} if case == 'downgrade' else {}):
+                result = self.client.get('callback', params=tuple(params))
+            error = 'cancelled' if case == 'cancel' else 'state'
+            self.assertEqual(result.headers['location'], '/account/?error=' + error, case)
+            for response in (auth, result):
+                self.assertIn('no-store', response.headers['cache-control'])
+                self.assertEqual(response.headers['referrer-policy'], 'no-referrer')
+        provider.assert_not_called()
 
     def test_provider_and_state(self):
         self.assertEqual(self.client.get('me').status_code, 401)

@@ -6,7 +6,7 @@ COPY pylock.relay.toml ./
 RUN uv pip sync --system --no-cache pylock.relay.toml
 COPY backend/ backend/
 COPY utils/hunt_relay/ utils/hunt_relay/
-COPY qqbot/QQBot.py qqbot/consts.py qqbot/push_group.py qqbot/
+COPY qqbot/QQBot.py qqbot/consts.py qqbot/group_event.py qqbot/push_group.py qqbot/
 COPY alembic.ini ./
 RUN chmod -R a+rX backend utils qqbot alembic.ini
 USER 65534:65534

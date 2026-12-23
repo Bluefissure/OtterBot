@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useSearchParams } from 'react-router'
-import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react'
 import { ArrowUpRight, BookOpen, Coffee, Compass, Map, MessagesSquare, Moon, Search, Sparkles, Sun, X } from 'lucide-react'
 import './style.css'
 
@@ -75,6 +75,7 @@ function Header() {
 
 function Friends() {
   const [params, setParams] = useSearchParams()
+  const search = useRef<HTMLInputElement>(null)
   const category = categories.find(item => item === params.get('category')) ?? '全部'
   const query = params.get('q') ?? ''
   const sites = resources.filter(site => (category === '全部' || site.category === category) &&
@@ -90,8 +91,8 @@ function Friends() {
         <div className="filters">{categories.map(item =>
           <button key={item} aria-pressed={category === item} onClick={() => filter('category', item === '全部' ? '' : item)}>{item}</button>
         )}</div>
-        <label className="search"><Search size={18} /><input aria-label="搜索站点" placeholder="搜索站点名称或网址" value={query} onChange={e => filter('q', e.target.value)} />
-          {query && <button aria-label="清空搜索" onClick={() => filter('q', '')}><X size={16} /></button>}
+        <label className="search"><Search size={18} /><input ref={search} aria-label="搜索站点" placeholder="搜索站点名称或网址" value={query} onChange={e => filter('q', e.target.value)} />
+          {query && <button aria-label="清空搜索" onClick={() => { filter('q', ''); search.current?.focus() }}><X size={16} /></button>}
         </label>
       </div>
       <div className="grid">{sites.map(({ name, url, category, icon: Icon, color }) =>
@@ -101,7 +102,7 @@ function Friends() {
           <ArrowUpRight size={18} />
         </a>
       )}</div>
-      {!sites.length && <p role="status">没有匹配的站点。<Link to="/links/">清除筛选</Link></p>}
+      {!sites.length && <p role="status">没有匹配的站点。<Link to="/links/" onClick={() => search.current?.focus()}>清除筛选</Link></p>}
     </section>
 }
 

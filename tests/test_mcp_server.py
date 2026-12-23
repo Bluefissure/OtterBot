@@ -18,7 +18,8 @@ from backend.game_weather import GameWeather, GameWeatherRate, GameWeatherRateEn
 from backend.identity import User
 from backend.mcp_quota import QuotaExceeded, quota
 from backend.mcp_registry import TOOL_COSTS, MCPAPIKey, MCPClient, MCPPermission, MCPUsageLog, token_hash
-from backend.mcp_server import MCPSettings, create_app
+from backend.config import MCPSettings
+from backend.mcp_server import create_app
 
 
 @unittest.skipUnless(os.getenv('OTTERBOT_TEST_POSTGRES') == '1' and os.getenv('OTTERBOT_TEST_REDIS_URL'),

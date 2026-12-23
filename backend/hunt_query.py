@@ -4,10 +4,7 @@ from time import time
 
 from sqlalchemy import Engine, case, func, select
 
-from backend.catalog import HuntHistory, Monster, Territory, World
-
-
-PUBLIC_WINDOW_SECONDS = 14 * 24 * 60 * 60
+from backend.catalog import HISTORY_WINDOW_SECONDS, HuntHistory, Monster, Territory, World
 
 
 def hunt_history(engine: Engine, world_id: int, limit: int = 20) -> list[dict]:
@@ -16,6 +13,7 @@ def hunt_history(engine: Engine, world_id: int, limit: int = 20) -> list[dict]:
         raise ValueError("limit must be an integer from 1 to 50")
 
     now = time()
+    window = HuntHistory.time.between(int(now) - HISTORY_WINDOW_SECONDS + 1, int(now))
     instance = case((HuntHistory.instance_id == 0, 1), else_=HuntHistory.instance_id)
     latest = (
         select(
@@ -26,7 +24,7 @@ def hunt_history(engine: Engine, world_id: int, limit: int = 20) -> list[dict]:
         .where(
             World.world_id == world_id,
             HuntHistory.source.in_(("bird", "sonar", "manual")),
-            HuntHistory.time > int(now) - PUBLIC_WINDOW_SECONDS,
+            window,
         )
         .group_by(World.name, HuntHistory.monster_id, instance)
         .subquery()
@@ -34,7 +32,7 @@ def hunt_history(engine: Engine, world_id: int, limit: int = 20) -> list[dict]:
     maintenance = (
         select(World.name.label("world"), func.max(HuntHistory.time).label("at"))
         .join(World, World.id == HuntHistory.world_id)
-        .where(World.world_id == world_id, HuntHistory.source == "maintain")
+        .where(World.world_id == world_id, HuntHistory.source == "maintain", window)
         .group_by(World.name)
         .subquery()
     )

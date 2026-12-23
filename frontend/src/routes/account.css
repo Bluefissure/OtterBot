@@ -17,7 +17,7 @@
 .acct :is(button,a):hover { box-shadow: 0 0 0 2px var(--iris); }
 .acct button:disabled { opacity: .6; cursor: wait; }
 .acct-form { display: grid; gap: 12px; margin-top: 16px; font-size: 14px; }
-.acct-form input { display: block; width: 100%; min-width: 0; margin-top: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 16px; }
+.acct-form input { display: block; width: 100%; min-width: 0; margin-top: 4px; padding: 10px; border: 1px solid var(--field-line); border-radius: 10px; font-size: 16px; }
 .acct-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
 .acct-tabs button { font-size: 14px; padding: 9px 8px; }
 .acct-tabs button[aria-pressed=false] { color: var(--muted); background: transparent; }
@@ -29,6 +29,8 @@
 .acct [role=alert] { margin: 0 0 14px; color: var(--iris); }
 @media (max-width: 780px) {
   .acct-cols { grid-template-columns: 1fr; }
+  #qq-login-notice { margin-top: 6px; line-height: 1.5; }
+  #qq-login-notice + a { margin-top: 6px; }
   .acct-banner { padding: 20px; align-items: flex-start; flex-direction: column; gap: 12px; }
   .acct .acct-primary, .acct-actions button { width: 100%; }
 }

@@ -11,6 +11,20 @@ from backend.import_gallery import _parse, restore
 
 
 class InputTests(unittest.TestCase):
+    def test_legacy_hosts_are_preserved_and_matched_exactly(self):
+        for host in ('cdn.sa.net', 'vip1.loli.io', 'vip1.loli.net', 'vip2.loli.io', 'vip2.loli.net'):
+            with self.subTest(host=host):
+                url = f'https://{host}/demo.png'
+                self.assertEqual(_parse(json.dumps({'url': url, 'key': '分类'}).encode()), (url, '分类'))
+
+        for url in ('http://cdn.sa.net/demo.png', 'https://cdn.sa.net.example.org/demo.png',
+                    'https://cdnXsa.net/demo.png', 'https://sub.vip1.loli.io/demo.png',
+                    'https://vip3.loli.net/demo.png', 'https://vip12.loli.io/demo.png',
+                    'https://vip2.loli.net:443/demo.png', 'https://vip1.loli.net@localhost/demo.png',
+                    'https://vip2.loli.io/demo.png?x=1', 'https://cdn.sa.net/demo.png#part'):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                _parse(json.dumps({'url': url, 'key': '分类'}).encode())
+
     def test_only_sanitized_links_and_fields(self):
         row = {'url': 'https://i.loli.io/demo.png', 'key': '分类'}
         self.assertEqual(_parse(json.dumps(row).encode()), ('https://i.loli.net/demo.png', '分类'))
