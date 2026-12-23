@@ -13,6 +13,8 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from starlette.testclient import TestClient
 
 from backend.database import Base, make_engine
+from backend.game_version import GameVersion
+from backend.game_weather import GameWeather, GameWeatherRate, GameWeatherRateEntry, GameWeatherZone
 from backend.identity import User
 from backend.mcp_quota import QuotaExceeded, quota
 from backend.mcp_registry import TOOL_COSTS, MCPAPIKey, MCPClient, MCPPermission, MCPUsageLog, token_hash
@@ -88,6 +90,43 @@ class MCPServerTests(unittest.TestCase):
             reply = self.rpc('tools/call', name='market_price', arguments={'world_id': 1044, 'item_id': 2})
             self.assertEqual(reply.json()['error']['code'], -32029)
             self.assertEqual(acquire.call_args.args[-1], 5)
+
+    def test_weather_publication_and_audit(self):
+        args = {'territory': '海港', 'limit': 1}
+        forecast = {'name': 'weather_forecast', 'arguments': args}
+        self.assertEqual(self.rpc('tools/call', **forecast).json()['error']['code'], -32003)
+        with self.engine.begin() as db:
+            db.execute(insert(MCPPermission), [
+                {'client_id': self.client_id, 'tool': tool} for tool in ('weather_forecast', 'fishing_windows')
+            ])
+        tools = {t['name']: t for t in self.rpc().json()['result']['tools']}
+        self.assertEqual(set(tools['weather_forecast']['inputSchema']['properties']), set(args))
+        self.assertEqual(set(tools['fishing_windows']['inputSchema']['properties']),
+                         {*args, 'weather', 'start_hour', 'end_hour', 'previous_weather'})
+        self.assertEqual(self.rpc('tools/call', **forecast).json()['error']['message'], 'Weather catalog unavailable')
+        with self.engine.begin() as db:
+            db.execute(insert(GameVersion).values(id=1, revision=1, version='one', digest='c' * 64))
+            db.execute(insert(GameWeather).values(id=1, name='碧空'))
+            db.execute(insert(GameWeatherRate).values(id=0))
+            db.execute(insert(GameWeatherRateEntry).values(rate_id=0, position=0, weather_id=1, weight=100))
+            db.execute(insert(GameWeatherZone).values(id=1, name='海港', map_id=10, rate_id=0))
+        result = self.rpc('tools/call', **forecast).json()['result']
+        self.assertEqual(result['structuredContent']['result'][0]['weather'], '碧空')
+        with self.engine.begin() as db:
+            db.execute(update(GameWeather).values(name='薄雾'))
+            db.execute(update(GameVersion).values(revision=2, version='two', digest='d' * 64))
+        result = self.rpc('tools/call', name='fishing_windows', arguments={
+            **args, 'weather': '薄雾', 'start_hour': 0, 'end_hour': 24,
+        }).json()['result']
+        self.assertEqual(result['structuredContent']['result'][0]['previous_weather'], '薄雾')
+        with self.engine.begin() as db:
+            Base.metadata.tables[GameWeatherRateEntry.__tablename__].drop(db)
+        self.assertEqual(self.rpc('tools/call', **forecast).json()['error']['message'], 'Weather catalog unavailable')
+        with self.engine.connect() as db:
+            statuses = db.execute(select(MCPUsageLog.tool, MCPUsageLog.status)).all()
+            self.assertCountEqual(statuses, [('weather_forecast', 'forbidden'), ('weather_forecast', 'error'),
+                                             ('weather_forecast', 'ok'), ('fishing_windows', 'ok'),
+                                             ('weather_forecast', 'error')])
 
     def test_unknown_tool_does_not_store_caller_input(self):
         self.grant()

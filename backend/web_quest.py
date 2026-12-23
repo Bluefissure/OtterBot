@@ -1,34 +1,24 @@
-import json
-import re
 from collections import deque
-from html import unescape
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from functools import cache
 from graphlib import CycleError, TopologicalSorter
-from pathlib import Path
+from threading import Lock
 from typing import Annotated, Literal
-from urllib.parse import unquote
+from weakref import WeakKeyDictionary
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
+from sqlalchemy import Connection, Engine, select
+from sqlalchemy.exc import SQLAlchemyError
+
+from .game_quest import GameQuest, GameQuestEdge
+from .game_version import GameVersion
 
 router = APIRouter(prefix='/quest')
-_SOURCE = Path(__file__).resolve().parents[1] / 'db' / 'PlotQuest.json'
-_WIKI = re.compile(r'href="https://ff14\.huijiwiki\.com/wiki/([^"#]+)"')
 _PAGE_SIZE = 6
 _MAX_NODES = 400
 _MAX_PATH_NODES = 1200
 Kind = Literal['all', 'main', 'side']
-
-
-def _tooltip(html: str) -> list[str]:
-    # Keep paragraph boundaries only. No markup, attributes or remote resources.
-    lines = []
-    for paragraph in re.split(r'</p>|<br\s*/?>', html):
-        text = ' '.join(unescape(re.sub(r'<[^>]*>', ' ', paragraph)).split())
-        # Archived prerequisites can name retired quests. Resolve them from graph IDs instead.
-        if text and not text.startswith('前置任务：'):
-            lines.append(text[:240])
-    return lines[:8]
 
 
 @dataclass(slots=True)
@@ -38,11 +28,10 @@ class _Quest:
     wiki: str
     main: bool
     retired: bool
-    pre: list[int]
     endpoint: bool
     description: str
-    tooltip: list[str]
-    icons: list[str]
+    names: tuple[str, ...]
+    pre: list[int] = field(default_factory=list)
     next: list[int] = field(default_factory=list)
 
     def matches(self, kind: Kind) -> bool:
@@ -52,46 +41,80 @@ class _Quest:
         return dict(id=self.id, name=self.name, wiki=self.wiki, main=self.main, retired=self.retired)
 
 
-@cache
-def _catalog() -> dict[int, _Quest]:
-    quests: dict[int, _Quest] = {}
-    try:
-        for row in json.loads(_SOURCE.read_bytes()):
-            fields = row['fields']
-            match = _WIKI.search(fields['tooltip_html'])
-            title = unquote(match[1]) if match else ''
-            wiki = title[3:] if title.startswith('任务:') and '{' not in title else ''
-            quests[row['pk']] = _Quest(
-                row['pk'], fields['name'], wiki if wiki != fields['name'] else '',
-                fields['quest_type'] == 3, fields['is_deprecated'], fields['pre_quests'],
-                fields['endpoint'], fields['endpoint_desc'], _tooltip(fields['tooltip_html']),
-                re.findall(r'<img\b[^>]*\balt="([0-9]{6})\.png"', fields['tooltip_html'])[:1],
-            )
-        for quest in quests.values():
-            for parent in quest.pre:
-                quests[parent].next.append(quest.id)
-    except (OSError, ValueError, KeyError, TypeError):
-        raise HTTPException(503, '任务资料暂不可用') from None
+_Catalog = dict[int, _Quest]
+_catalogs: WeakKeyDictionary[Engine, tuple[int, _Catalog]] = WeakKeyDictionary()
+_catalog_lock = Lock()
+
+
+def _load(db: Connection) -> _Catalog:
+    # Only the search and traversal index is shared; fetch tooltip details for visible nodes.
+    quests: _Catalog = {}
+    fields = select(
+        GameQuest.id, GameQuest.name, GameQuest.name_override, GameQuest.wiki,
+        GameQuest.quest_type, GameQuest.is_deprecated, GameQuest.endpoint, GameQuest.endpoint_desc,
+        GameQuest.language_names, GameQuest.aliases,
+    ).order_by(GameQuest.id)
+    for row in db.execute(fields):
+        name = row.name_override or row.name
+        quests[row.id] = _Quest(
+            row.id, name, row.wiki if row.wiki != name else '', row.quest_type == 3,
+            row.is_deprecated, row.endpoint, row.endpoint_desc,
+            tuple(dict.fromkeys((name, row.name, row.wiki, *row.language_names.values(), *row.aliases))),
+        )
+    if not quests:
+        raise HTTPException(503, '任务资料暂不可用')
+    edge = GameQuestEdge
+    links = select(edge.quest_id, edge.prerequisite_id).order_by(edge.quest_id, edge.position, edge.prerequisite_id)
+    for child, parent in db.execute(links):
+        quests[child].pre.append(parent)
+        quests[parent].next.append(child)
     return quests
+
+
+@contextmanager
+def _snapshot(request: Request) -> Generator[tuple[Connection, _Catalog]]:
+    engine: Engine = request.app.state.engine
+    try:
+        with engine.connect() as db:
+            # A publication may commit between reading the revision and fetching the final page.
+            if db.dialect.name == 'postgresql':
+                db.execution_options(isolation_level='REPEATABLE READ', postgresql_readonly=True)
+            elif db.dialect.name == 'sqlite':
+                db.exec_driver_sql('BEGIN')
+            revision = db.scalar(select(GameVersion.revision).where(GameVersion.id == 1))
+            if revision is None:
+                raise HTTPException(503, '任务资料暂不可用')
+            with _catalog_lock:
+                cached = _catalogs.get(engine)
+                if cached is None or cached[0] != revision:
+                    quests = _load(db)
+                    _catalogs[engine] = revision, quests
+                else:
+                    quests = cached[1]
+            yield db, quests
+    except SQLAlchemyError:
+        raise HTTPException(503, '任务资料暂不可用') from None
 
 
 @router.get('/search')
 def search(
+    request: Request,
     q: Annotated[str, Query(max_length=128)] = '',
     kind: Literal['all', 'main', 'side'] = 'all',
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> dict:
     term = q.strip().removeprefix('#')
-    if not term and kind == 'all':
-        return {'items': [], 'total': 0}
-    quests = _catalog()
+    with _snapshot(request) as (_, quests):
+        if not term and kind == 'all':
+            return {'items': [], 'total': 0}
+    # The index is immutable after publication. Release the connection before filtering.
     start = (page - 1) * _PAGE_SIZE
     items = []
     total = 0
     for quest in quests.values():
         if not quest.matches(kind):
             continue
-        if term not in quest.name and term not in quest.wiki and term != str(quest.id):
+        if term and term != str(quest.id) and not any(term in name for name in quest.names):
             continue
         if start <= total < start + _PAGE_SIZE:
             items.append(dict(**quest.summary(), prerequisites=[quests[i].name for i in quest.pre]))
@@ -99,7 +122,7 @@ def search(
     return {'items': items, 'total': total}
 
 
-def _progress(quests: dict[int, _Quest], root: _Quest) -> dict | None:
+def _progress(quests: _Catalog, root: _Quest) -> dict | None:
     if not root.main:
         return None
 
@@ -131,11 +154,18 @@ def _progress(quests: dict[int, _Quest], root: _Quest) -> dict | None:
                 remaining=remaining, percentage=round(100 * done / (done + remaining), 1))
 
 
-def _result(quests: dict[int, _Quest], root: _Quest, columns: dict[int, int], kind: Kind) -> dict:
+def _result(db: Connection, quests: _Catalog, root: _Quest, columns: dict[int, int], kind: Kind) -> dict:
     nodes = []
+    fields = select(GameQuest.id, GameQuest.level, GameQuest.tooltip, GameQuest.icons)
+    details = {}
+    if columns:
+        details = {row.id: row for row in db.execute(fields.where(GameQuest.id.in_(columns.keys())))}
     for key, column in columns.items():
         quest = quests[key]
-        node = dict(**quest.summary(), tooltip=quest.tooltip, icons=quest.icons, column=column,
+        row = details[key]
+        level = f' {row.level}级' if row.level and row.level != 65535 else ''
+        tooltip = [quest.name + level, *row.tooltip] if level or row.tooltip else []
+        node = dict(**quest.summary(), tooltip=tooltip, icons=row.icons, column=column,
                     next=[n for n in quest.next if n in columns])
         node['prerequisites'] = [quests[i].name for i in quest.pre]
         nodes.append(node)
@@ -144,12 +174,15 @@ def _result(quests: dict[int, _Quest], root: _Quest, columns: dict[int, int], ki
 
 
 @router.get('/{quest_id}/path/{end_id}')
-def path(quest_id: int, end_id: int, kind: Kind = 'all') -> dict:
-    quests = _catalog()
-    if quest_id not in quests or end_id not in quests:
-        raise HTTPException(404, '未找到起点或终点任务')
-    root = quests[quest_id]
+def path(request: Request, quest_id: int, end_id: int, kind: Kind = 'all') -> dict:
+    with _snapshot(request) as (db, quests):
+        if quest_id not in quests or end_id not in quests:
+            raise HTTPException(404, '未找到起点或终点任务')
+        columns = _path_columns(quests, quest_id, end_id, kind)
+        return _result(db, quests, quests[quest_id], columns, kind)
 
+
+def _path_columns(quests: _Catalog, quest_id: int, end_id: int, kind: Kind) -> dict[int, int]:
     # Stop at A when walking backwards from B. Only visit these ancestors on the way forward.
     ancestors = {end_id}
     pending = [end_id]
@@ -162,7 +195,7 @@ def path(quest_id: int, end_id: int, kind: Kind = 'all') -> dict:
                 ancestors.add(parent)
                 pending.append(parent)
     if quest_id not in ancestors:
-        return _result(quests, root, {}, kind)
+        return {}
 
     route = {quest_id}
     pending = [quest_id]
@@ -183,23 +216,30 @@ def path(quest_id: int, end_id: int, kind: Kind = 'all') -> dict:
             columns[i] = max((columns[p] + 1 for p in quests[i].pre if p in route), default=0)
     except CycleError:
         raise HTTPException(503, '任务资料存在循环依赖') from None
-    return _result(quests, root, columns, kind)
+    return columns
 
 
 @router.get('/{quest_id}')
 def graph(
+    request: Request,
     quest_id: int,
     depth: Annotated[int, Query(ge=1, le=10)] = 2,
     direction: Literal['both', 'pre', 'next'] = 'both',
     kind: Kind = 'all',
 ) -> dict:
-    quests = _catalog()
-    root = quests.get(quest_id)
-    if root is None:
-        raise HTTPException(404, '未找到任务')
+    with _snapshot(request) as (db, quests):
+        root = quests.get(quest_id)
+        if root is None:
+            raise HTTPException(404, '未找到任务')
+        columns = _graph_columns(quests, root, depth, direction, kind)
+        result = _result(db, quests, root, columns, kind)
+    result['progress'] = _progress(quests, root)
+    return result
 
+
+def _graph_columns(quests: _Catalog, root: _Quest, depth: int, direction: str, kind: Kind) -> dict[int, int]:
     # Traverse each side separately: siblings of an ancestor are not prerequisites.
-    columns = {quest_id: 0}
+    columns = {root.id: 0}
     for side, step in (('pre', -1), ('next', 1)):
         if direction not in ('both', side):
             continue
@@ -217,4 +257,4 @@ def graph(
             if not following:
                 break
             layer = following
-    return dict(**_result(quests, root, columns, kind), progress=_progress(quests, root))
+    return columns

@@ -201,6 +201,74 @@ hatch run api:python -m backend.import_gallery sample.jsonl --database gallery_t
 仅对成功提交的批次回滚。回滚校验输入摘要、目标表、批次行号和行版本，任一记录已改动则整批拒绝。
 删除索引不会删除外链文件。
 
+## 导入新版任务和天气
+
+网站任务、MCP 和 QQ 助手共用 PostgreSQL 的 `game_*` 目录，和下文的 MySQL 镜像相互独立。
+迁移只建表，不填数据。空库查询不可用；升级时先备份，迁移并完成首次发布，再切换服务。
+源码命令使用 `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`，
+不需要 Django、MySQL 或访问 Wiki。
+
+```sh
+hatch run api:alembic upgrade head
+hatch run api:python -m backend.import_game utils/csv --version archive-1 --bootstrap db
+hatch run api:python -m backend.import_game utils/csv --version archive-1 --bootstrap db --apply
+hatch run api:python -m backend.import_game utils/csv --version archive-1 --bootstrap db
+```
+
+先核对目标库和预检输出，再加 `--apply`，最后用原命令复查。默认只读：有待发布变化退出 1，
+一致退出 0；写入成功退出 0，输入、连接或事务失败退出 2。报告包含来源路径、版本、规范化导入行
+的 SHA-256、写前版本 `current` 和预计或已提交的 `revision`。各表列出源行数 `source`、写前行数
+`target`、新增 `missing`、更新 `changed`、目标独有 `extra`，以及其中需要删除的关系 `removed`。
+只保留的历史行不算待发布变化。版本标签、输入摘要或实际待写数据变化时递增一次；重复发布无变化不写。
+写入按目录串行化，关系和版本一起提交，出错整批回滚。只在没有其他发布任务时做升级，避免旧批次晚到。
+
+首次导入可省略 `--bootstrap db` 只用 CSV，但不会得到旧档补充资料。需要保留历史资料时务必在
+**空目录首次发布时**指定它；此后可只读对账或原样重放，不能拿备份覆盖已发布的目录。
+旧 JSON 只读，不修改原件。Wiki 仅从旧档一次性提取安全补充文本、跳转标题和必要图标编号，
+不抓取或保存 HTML；冲突以游戏字段为准。服务运行时不需要这些文件。
+
+容器方式用新版 API 镜像执行 `docker compose run --rm api alembic upgrade head`，然后只读挂载数据
+（容器内 UID 65534 需可读）。以下为预检，确认后在末尾加 `--apply`，再预检一次：
+
+```sh
+docker compose run --rm -v "$PWD/utils/csv:/csv:ro" -v "$PWD/db:/archive:ro" api \
+  python -m backend.import_game /csv --version archive-1 --bootstrap /archive
+```
+
+### 后续 CSV 更新
+
+准备独立目录，包含 `Quest.csv`、`Weather.csv`、`WeatherRate.csv`、`TerritoryType.csv`、
+`PlaceName.csv`，可平铺、放在 `cn/` 或沿用仓库 `utils/csv` 布局。英文和日文可选，分别为
+`en/Quest.csv` 和 `jp/Quest.csv`。导入始终离线；若要另行下载，先从可信来源取得固定的
+40 位小写提交号和五个文件的 `sha256sum` 清单，下载到不存在的新目录：
+
+```sh
+hatch run api:python -m backend.game_csv sheets-v2 --revision "$REVISION" --checksums checksums.txt
+hatch run api:python -m backend.import_game sheets-v2 --version "$REVISION"
+hatch run api:python -m backend.import_game sheets-v2 --version "$REVISION" --apply
+hatch run api:python -m backend.import_game sheets-v2 --version "$REVISION"
+```
+
+下载可另给 `--en-revision`、`--jp-revision`，清单须同时列出对应语言路径。更新不用 `--bootstrap`。
+核对版本、来源、差异和警告；导入只更新 CSV 提供的游戏字段，语言按键合并，保留人工修正、
+别名、终点说明和旧档补充资料。源中消失的主记录不删除；本批任务的前置关系、天气率的有序概率
+按给出的组替换，包括清空。概率不足 100 的组不补齐，不用于预报。目录版本是发布标记，不保存历次快照。
+
+### 备份和恢复
+
+首次升级前备份整个目标库，并保留对应镜像和原始离线输入。以后每次发布前还可单独备份目录。
+以下 PostgreSQL 18 客户端命令用已配置的连接参数，`SOURCE_DB`、`RESTORE_DB` 为不同的数据库名。
+先在隔离环境把空恢复库迁移到备份对应的版本，确保 `game_*` 表为空。
+
+```sh
+pg_dump --data-only -Fc -d "$SOURCE_DB" -t 'public.game_*' -f game-before.dump
+pg_restore --single-transaction --data-only --no-owner --no-privileges -d "$RESTORE_DB" game-before.dump
+```
+
+对恢复库用备份时的版本和输入只读复查，抽查任务、Wiki 跳转、别名和天气。不要仅恢复版本行，
+也不要把只有游戏目录的恢复库当成整个应用库切换。正式回退要停写并恢复一致的应用备份，重启读服务；
+降级到 `0012` 会删除整个游戏目录，不是数据回滚。
+
 ## 从 MySQL 5.7 迁移到 PostgreSQL 18
 
 只在隔离的备份库和空的目标库演练。源库表须使用 InnoDB，迁移时不要做 DDL。

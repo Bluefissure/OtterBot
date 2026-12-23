@@ -1,21 +1,50 @@
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import Engine, create_engine, delete, insert, update
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from backend import web_quest
+from backend.database import Base
+from backend.game_csv import load_game
+from backend.game_quest import GameQuest, GameQuestEdge
+from backend.game_version import GameVersion
+
+
+def _database() -> Engine:
+    engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
+    tables = [Base.metadata.tables[m.__tablename__] for m in (GameVersion, GameQuest, GameQuestEdge)]
+    Base.metadata.create_all(engine, tables=tables)
+    return engine
+
+
+def _client(engine: Engine) -> TestClient:
+    app = FastAPI()
+    app.state.engine = engine
+    app.include_router(web_quest.router, prefix='/api')
+    return TestClient(app, base_url='http://testserver/api/quest/')
+
+
+_VERSION = dict(id=1, revision=1, version='v1', digest='a' * 64)
 
 
 class QuestTests(unittest.TestCase):
-    def setUp(self):
-        app = FastAPI()
-        app.include_router(web_quest.router, prefix='/api')
-        self.client = TestClient(app, base_url='http://testserver/api/quest/')
-        web_quest._catalog.cache_clear()
-        self.addCleanup(web_quest._catalog.cache_clear)
-        self.addCleanup(self.client.close)
+    client: TestClient
+
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parents[1]
+        rows = load_game(root / 'utils/csv', bootstrap=root / 'db')
+        engine = _database()
+        cls.addClassCleanup(engine.dispose)
+        with Session(engine) as db, db.begin():
+            db.execute(insert(GameQuest), rows[GameQuest])
+            db.execute(insert(GameQuestEdge), rows[GameQuestEdge])
+            db.execute(insert(GameVersion), _VERSION)
+        cls.client = cls.enterClassContext(_client(engine))
 
     def test_search_pages_distinguish_namesakes(self):
         first, second = [self.client.get('search', params={'q': '冒险者入门', 'page': p}).json()
@@ -31,6 +60,13 @@ class QuestTests(unittest.TestCase):
         self.assertEqual(self.client.get('search?q=65621&kind=side').json()['total'], 0)
         self.assertFalse(self.client.get('search?q=65539&kind=side').json()['items'][0]['main'])
         self.assertTrue(all(q['main'] for q in self.client.get('search?kind=main').json()['items']))
+
+    def test_multilingual_search_and_archive_only_edge(self):
+        for term in ['Close to Home', '冒険者への手引き']:
+            result = self.client.get('search', params={'q': term}).json()
+            self.assertIn(65621, [q['id'] for q in result['items']])
+        nodes = self.client.get('70551/path/70552').json()['nodes']
+        self.assertEqual([n['id'] for n in nodes], [70551, 70552])
 
     def test_no_bulk_response_and_bounded_neighborhood(self):
         self.assertEqual(self.client.get('http://testserver/api/quest').status_code, 404)
@@ -107,11 +143,14 @@ class QuestTests(unittest.TestCase):
         self.assertEqual(self.client.get('65644').json()['nodes'][0]['icons'], ['061412'])
         self.assertNotIn('<', text)
         self.assertNotIn('https://', text)
-        self.assertEqual(web_quest._tooltip('<p><img src="x" onerror="bad()">甲 &amp; 乙</p>'), ['甲 & 乙'])
+        # The archived heading said 70; ClassJobLevel[0] is 1.
+        eastern = self.client.get('68479').json()['nodes'][0]['tooltip']
+        self.assertEqual(eastern[0], '诗在东方 1级')
+        self.assertNotIn('70级', ' '.join(eastern))
 
     def test_missing_wiki_details_use_catalog_prerequisites_outside_view(self):
         node = self.client.get('65539?direction=next').json()['nodes'][0]
-        self.assertEqual(node['tooltip'], [])
+        self.assertEqual(node['tooltip'], ['首席园艺工弗弗茶 1级'])
         self.assertEqual(node['prerequisites'], ['如何加入园艺工行会'])
         quest = self.client.get('65912').json()['nodes'][0]
         self.assertIn('制裁侵略者！ 10级', quest['tooltip'])
@@ -121,7 +160,61 @@ class QuestTests(unittest.TestCase):
         self.assertEqual([(p['id'], p['name']) for p in parents], [(65712, '弯枝牧场的邀请')])
         self.assertIn('黑衣森林中央林区 (X: 20.3, Y: 22)', quest['tooltip'])
 
-    def test_missing_source_is_retryable(self):
-        with patch.object(web_quest, '_SOURCE', Path('missing-quest-file.json')):
-            self.assertEqual(self.client.get('65621').status_code, 503)
-        self.assertEqual(self.client.get('65621').status_code, 200)
+
+class QuestPublicationTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = _database()
+        self.addCleanup(self.engine.dispose)
+        self.client = self.enterContext(_client(self.engine))
+
+    def test_unpublished_empty_and_failed_database_do_not_fall_back(self):
+        self.assertEqual(self.client.get('65621?depth=11').status_code, 422)
+        for url in ['search', 'search?q=冒险者入门', '65621', '65621/path/65737']:
+            self.assertEqual(self.client.get(url).status_code, 503)
+        with self.engine.begin() as db:
+            db.execute(insert(GameVersion), _VERSION)
+        self.assertEqual(self.client.get('65621').status_code, 503)
+        with self.engine.begin() as db:
+            db.execute(insert(GameQuest).values(id=65621, name='本地任务'))
+        self.assertEqual(self.client.get('65621').json()['nodes'][0]['name'], '本地任务')
+        Base.metadata.tables[GameVersion.__tablename__].drop(self.engine)
+        self.assertEqual(self.client.get('65621').status_code, 503)
+
+    def test_publication_refreshes_names_edges_and_details_and_isolates_engines(self):
+        with self.engine.begin() as db:
+            db.execute(insert(GameVersion), _VERSION)
+            db.execute(insert(GameQuest), [dict(id=1, name='原名'), dict(id=2, name='后续')])
+            db.execute(insert(GameQuestEdge).values(quest_id=2, prerequisite_id=1))
+        self.assertEqual(self.client.get('1').json()['nodes'][0]['next'], [2])
+        other = _database()
+        self.addCleanup(other.dispose)
+        with other.begin() as db:
+            db.execute(insert(GameVersion), _VERSION)
+            db.execute(insert(GameQuest).values(id=1, name='另一个目录'))
+        with _client(other) as client:
+            self.assertEqual(client.get('1').json()['nodes'][0]['name'], '另一个目录')
+        self.assertEqual(self.client.get('1').json()['nodes'][0]['name'], '原名')
+        with self.engine.begin() as db:
+            db.execute(update(GameQuest).where(GameQuest.id == 1).values(
+                name='游戏名', name_override='修正名', aliases=['别称'], level=72, tooltip=['补充说明']))
+            db.execute(delete(GameQuestEdge))
+            db.execute(update(GameVersion).values(revision=2, digest='b' * 64))
+        self.assertEqual(self.client.get('search?q=原名').json()['total'], 0)
+        for term in ['修正名', '游戏名', '别称']:
+            self.assertEqual(self.client.get('search', params={'q': term}).json()['items'][0]['name'], '修正名')
+        self.assertEqual(self.client.get('1/path/2').json()['nodes'], [])
+        node = self.client.get('1').json()['nodes'][0]
+        self.assertEqual(node['tooltip'], ['修正名 72级', '补充说明'])
+        self.assertEqual(node['next'], [])
+
+    def test_graph_and_path_limits(self):
+        with self.engine.begin() as db:
+            db.execute(insert(GameVersion), _VERSION)
+            db.execute(insert(GameQuest), [dict(id=i, name=f'任务{i}') for i in range(1, 1602)])
+            db.execute(insert(GameQuestEdge), [
+                dict(quest_id=i, prerequisite_id=i - 1 if i <= 1201 else 1201)
+                for i in range(2, 1602)
+            ])
+        self.assertEqual(self.client.get('1/path/1201').status_code, 422)
+        self.assertEqual(self.client.get('1201?direction=next').status_code, 422)
+        self.assertEqual(len(self.client.get('1/path/1200').json()['nodes']), 1200)

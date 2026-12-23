@@ -1,6 +1,9 @@
 from alembic import context
 
-from backend import adoption, catalog, gallery, identity, mcp_registry, relay_store, relay_worker, web_session  # Register mapped tables.
+from backend import (  # Register mapped tables.
+    adoption, catalog, gallery, game_quest, game_version, game_weather, identity,
+    mcp_registry, relay_store, relay_worker, web_session,
+)
 from backend.config import Settings
 from backend.database import Base, make_engine
 

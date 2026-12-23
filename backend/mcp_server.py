@@ -25,7 +25,7 @@ from backend.mcp_quota import QuotaExceeded, quota
 from backend.market import item_search, market_price
 from backend.mcp_registry import TOOL_COSTS, Principal, audit, authenticate
 from backend.ocean import ocean_fishing
-from backend.weather import fishing_windows, weather_forecast
+from backend.weather import WeatherUnavailable, fishing_windows, weather_forecast
 
 
 class MCPSettings(Settings):
@@ -125,7 +125,25 @@ def create_app(settings: MCPSettings | None = None):
         with engine.connect() as db:
             return [dict(row) for row in db.execute(statement).mappings()]
 
-    for function in (weather_forecast, fishing_windows, ocean_fishing, item_search, market_price):
+    async def weather_query(function, *args):
+        try:
+            return await asyncio.to_thread(function, engine, *args)
+        except (WeatherUnavailable, SQLAlchemyError):
+            raise MCPError(-32603, 'Weather catalog unavailable') from None
+
+    @server.tool(name='weather_forecast', annotations=read_only)
+    async def forecast(territory: str, limit: int = 3) -> list[dict]:
+        """Current and next weather periods for a Chinese zone name. Unix seconds, end exclusive; limit 1–12."""
+        return await weather_query(weather_forecast, territory, limit)
+
+    @server.tool(name='fishing_windows', annotations=read_only)
+    async def windows(territory: str, weather: str, start_hour: int, end_hour: int,
+                      previous_weather: str = '', limit: int = 3) -> list[dict]:
+        """Match Chinese weather and ET hours in next 7 real days. Empty weather means any. Hours wrap,
+        equal hours mean all day. Unix seconds, end exclusive; limit 1–12. Not a fish species lookup."""
+        return await weather_query(fishing_windows, territory, weather, start_hour, end_hour, previous_weather, limit)
+
+    for function in (ocean_fishing, item_search, market_price):
         server.tool(annotations=read_only)(function)
 
     security = TransportSecuritySettings(allowed_hosts=settings.mcp_allowed_hosts, allowed_origins=[])

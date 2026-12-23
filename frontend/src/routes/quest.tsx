@@ -6,8 +6,8 @@ import { layout, type Direction, type Graph, type Quest } from './questGraph'
 import './quest.css'
 
 const kind = (q: Quest) => `${q.main ? '主线' : '支线'}${q.retired ? ' · 已废弃' : ''}`
-const title = (q: Quest) => q.wiki || q.name
-const wikiUrl = (q: Quest) => `https://ff14.huijiwiki.com/wiki/任务:${encodeURIComponent(title(q))}`
+const title = (q: Quest) => q.wiki.startsWith(`${q.name}（`) ? q.wiki : q.name
+const wikiUrl = (q: Quest) => `https://ff14.huijiwiki.com/wiki/任务:${encodeURIComponent(q.wiki || q.name)}`
 
 type Results = { items: (Quest & { prerequisites: string[] })[]; total: number }
 type Pair = { start?: Quest; end?: Quest }
@@ -98,7 +98,7 @@ function QuestPicker({ label, selected, onPick, onClear, filter, change }: {
 }
 
 function QuestIcon({ icon }: { icon?: string }) {
-  if (!icon) return null
+  if (!icon || !/^[0-9]{6}$/.test(icon)) return null
   return <img width="20" height="20" alt="" referrerPolicy="no-referrer"
     src={`https://xivapi.com/i/${icon.slice(0, 3)}000/${icon}.png`}
     onError={e => { e.currentTarget.hidden = true }}/>
@@ -106,13 +106,10 @@ function QuestIcon({ icon }: { icon?: string }) {
 
 function WikiCard({ quest }: { quest: Graph['nodes'][number] }) {
   const [heading, ...lines] = quest.tooltip
-  const level = heading?.match(/\d+级$/)?.[0]
+  const level = heading?.slice(quest.name.length).trim()
   return <>
     <div className="qp-wiki-title"><QuestIcon icon={quest.icons[0]}/><span>{title(quest)}</span> {level}</div>
-    {!heading && <>
-      <small>{kind(quest)} · #{quest.id}</small>
-      <small>本地未收录 Wiki 详情，等级和开始位置请查阅 Wiki。</small>
-    </>}
+    <small>{kind(quest)} · #{quest.id}{level && ' · 等级来自游戏数据'}</small>
     {lines.map((line, i) => {
       const patch = line.match(/^版本\s*([\d.]+)\s*(.*)$/)
       if (patch) return <div key={i}><b className="qp-patch">版本 {patch[1]}</b> <small>{patch[2]}</small></div>
@@ -121,7 +118,7 @@ function WikiCard({ quest }: { quest: Graph['nodes'][number] }) {
       return <div key={i}>{line}</div>
     })}
     <div>前置任务（关系图）：{quest.prerequisites.join('、') || '无'}</div>
-    {heading && <small>等级、版本与位置来自 Wiki 快照</small>}
+    {lines.length > 0 && <small>补充资料来自 Wiki，可能与当前版本不同。</small>}
   </>
 }
 
