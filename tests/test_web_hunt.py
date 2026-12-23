@@ -55,6 +55,15 @@ class WebHuntTests(unittest.TestCase):
                 for i, (world, monster, instance, source, age) in enumerate(events, 1)
             ])
 
+    def test_default_world_and_explicit_selection(self):
+        self.assertEqual(self.client.get("/api/hunt").json()["world_id"], 1044)
+        with self.engine.begin() as db:
+            db.execute(insert(World).values(
+                id=8, name="萌芽池", world_id=1060, area_id=1, group_id=1, alter_names="[]",
+            ))
+        self.assertEqual(self.client.get("/api/hunt").json()["world_id"], 1060)
+        self.assertEqual(self.client.get("/api/hunt?world_id=1044").json()["world_id"], 1044)
+
     def test_world_and_latest_per_public_source_and_instance(self):
         self.history(
             (7, 1, 1, "bird", 120), (7, 1, 0, "bird", 80), (7, 1, 1, "manual", 90),

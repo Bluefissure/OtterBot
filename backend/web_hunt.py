@@ -81,7 +81,7 @@ def hunt(request: Request, world_id: int | None = Query(None, gt=0)) -> dict:
             if not worlds:
                 raise HTTPException(503, "服务器目录尚未就绪")
             if world_id is None:
-                world_id = 1044 if 1044 in worlds else next(iter(worlds))
+                world_id = 1060 if 1060 in worlds else next(iter(worlds))
             world = worlds[world_id].id
             maintenance = db.scalar(select(func.max(HuntHistory.time)).where(
                 HuntHistory.world_id == world, HuntHistory.source == "maintain",
