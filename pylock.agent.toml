@@ -22,9 +22,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b
 
 [[packages]]
 name = "anthropic"
-version = "2.24.0"
-sdist = { url = "https://files.pythonhosted.org/packages/ae/30/be39cf75fe686e41a9d876737031fa502317339c13b6e0c0163996299453/anthropic-2.24.0.tar.gz", upload-time = 2026-12-21T19:32:28Z, size = 2475549, hashes = { sha256 = "bb6f35e449a472d7ae2997c4228e4e6b61b88260e0a4f92ac7b1e0e5f63d2c4b" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/7a/01/b28eea28d50f296d48c7e93dafc6df221248efc22c5876fd867b623f1888/anthropic-2.24.0-py3-none-any.whl", upload-time = 2026-12-21T19:32:26Z, size = 3238490, hashes = { sha256 = "41f9a0a83715a6eb117717a4050ea7f81e20a9699413bc57de7787f68101425e" } }]
+version = "2.25.0"
+sdist = { url = "https://files.pythonhosted.org/packages/31/94/a4b57d2f5cf40b4c63b06320da3e382cd7c663b1ebcbdc572916ee46b5cb/anthropic-2.25.0.tar.gz", upload-time = 2026-12-22T18:34:01Z, size = 2526677, hashes = { sha256 = "9e0c638dd9a94676220197762e23d85757c2e176e58100b8a3d46d1e99dcd6b5" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/e6/8a/7ac63290666f8aaa5899d4dee6e89cf8d75076160d3c593a8af5c31b89f7/anthropic-2.25.0-py3-none-any.whl", upload-time = 2026-12-22T18:33:59Z, size = 3326000, hashes = { sha256 = "59470fb899e8312fccb0b63314d97787f8b5ac2b2298cf4c8c21afd29a010f2e" } }]
 
 [[packages]]
 name = "anyio"
@@ -37,12 +37,6 @@ name = "attrs"
 version = "26.1.0"
 sdist = { url = "https://files.pythonhosted.org/packages/9a/8e/82a0fe20a541c03148528be8cac2408564a6c9a0cc7e9171802bc1d26985/attrs-26.1.0.tar.gz", upload-time = 2026-03-19T14:22:25Z, size = 952055, hashes = { sha256 = "d03ceb89cb322a8fd706d4fb91940737b6642aa36998fe130a9bc96c985eff32" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl", upload-time = 2026-03-19T14:22:23Z, size = 67548, hashes = { sha256 = "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309" } }]
-
-[[packages]]
-name = "authlib"
-version = "1.10.0"
-sdist = { url = "https://files.pythonhosted.org/packages/98/bd/b9a04743846979e3c35dfe06cabebc9ad5ab918d2bc1d97dd850467b0ba6/authlib-1.10.0.tar.gz", upload-time = 2026-12-21T21:01:44Z, size = 285775, hashes = { sha256 = "8c233b38d02c2fbae1da0c88b57f7b2333b433e25f930e06468d96f9c6570db7" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/9c/a2/eac4b72d1519d48490ad74bf1132321301331d861677efbb8153f29e65f2/authlib-1.10.0-py3-none-any.whl", upload-time = 2026-12-21T21:01:42Z, size = 395457, hashes = { sha256 = "6bd720624b7c8ff9ac2bf31ef88d7e957be6f2f0feccea5062a0aae713abe701" } }]
 
 [[packages]]
 name = "beartype"
@@ -134,9 +128,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/39/36/29dcafbb49f78f9
 
 [[packages]]
 name = "fastmcp-slim"
-version = "4.2.5"
-sdist = { url = "https://files.pythonhosted.org/packages/66/ae/bedf2135793da694fabce6732d2ae7ca39182c70f6b07ca293260a7d132e/fastmcp_slim-4.2.5.tar.gz", upload-time = 2026-11-23T07:41:30Z, size = 843089, hashes = { sha256 = "bcb07c8f81c223c102da1e6c74dcc547fa1e753b90d5441ead8161cd2d25bd97" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/cd/a3/dc8ce8868680e2ee43a69fbac4fff4dce30f6ecb95ec2759c670b2378636/fastmcp_slim-4.2.5-py3-none-any.whl", upload-time = 2026-11-23T07:41:29Z, size = 1036437, hashes = { sha256 = "5d4992bccf2b8215229a0afa608e81670e09874ec353f4bb0aceb03ce27fb8ab" } }]
+version = "4.2.11"
+sdist = { url = "https://files.pythonhosted.org/packages/39/2b/7b369d779441ad654bb09792aeb0aabccc36bff23401413fc9cc51fb6429/fastmcp_slim-4.2.11.tar.gz", upload-time = 2026-12-22T05:10:44Z, size = 890574, hashes = { sha256 = "0fd9cd6a10602eafe78359dc35d07d22fd11f6238d9fe837d8adf77370ddbfb2" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/24/9a/136f034a821ce1382911ebae93a5a5f27407a36da4b5760db5824afdacc7/fastmcp_slim-4.2.11-py3-none-any.whl", upload-time = 2026-12-22T05:10:43Z, size = 1086183, hashes = { sha256 = "a7ca6d08c609a645ffb8931c37b4a5c7efbabdc8a965871f9ae3885c658e3649" } }]
 
 [[packages]]
 name = "genai-prices"
@@ -194,12 +188,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/9a/20/8c1f26cf52b727ffa
 wheels = [{ url = "https://files.pythonhosted.org/packages/63/b2/00375e68615cbef1879f754fd659aa933e12c433e31718287017bea78692/jiter-0.21.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", upload-time = 2026-12-17T20:07:39Z, size = 462971, hashes = { sha256 = "60c07388a4a4222a42d8b3dc9f003ef051436f546a7674ab85163c9e771cea9e" } }]
 
 [[packages]]
-name = "joserfc"
-version = "1.8.0"
-sdist = { url = "https://files.pythonhosted.org/packages/74/31/5c3f27e82c92a7bbe1f028033ff19e0251540395c9be244c01a50de42bdb/joserfc-1.8.0.tar.gz", upload-time = 2026-11-03T10:45:57Z, size = 241023, hashes = { sha256 = "cbf03cb2c6db8cc5289f1ef8718842e53dba244b4c0de5fefa0c0eaee4bde8db" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/5e/7e/7ffaae13415e8f51c8e8d5d1845f2de7a27ebf2717e97a38d7e7446d6030/joserfc-1.8.0-py3-none-any.whl", upload-time = 2026-11-03T10:45:56Z, size = 73147, hashes = { sha256 = "176b836ac7ed9a46a88629e24076314b475f33a75d0bad7f26146e572eed7c79" } }]
-
-[[packages]]
 name = "jsonschema"
 version = "4.26.0"
 sdist = { url = "https://files.pythonhosted.org/packages/b3/fc/e067678238fa451312d4c62bf6e6cf5ec56375422aee02f9cb5f909b3047/jsonschema-4.26.0.tar.gz", upload-time = 2026-01-07T13:41:07Z, size = 366583, hashes = { sha256 = "0c26707e2efad8aa1bfc5b7ce170f3fccc2e4918ff85989ba9ffa9facb2be326" } }
@@ -225,15 +213,15 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/18/9e/fe8e0e95757f448
 
 [[packages]]
 name = "mcp"
-version = "2.4.0"
-sdist = { url = "https://files.pythonhosted.org/packages/41/05/35f6937746fb272bafd1b0b2cabf497babadfec71c3e6bbbff812aa387a0/mcp-2.4.0.tar.gz", upload-time = 2026-12-18T23:43:55Z, size = 5013946, hashes = { sha256 = "d34b032a711ba9228d8e313bdb5d3c47faaeee5e8af0a837e232e6aeb8e126bf" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/46/42/90d1c636f34f05596c35acbc32065f0858de7d4aa266a73c4048e15fbff3/mcp-2.4.0-py3-none-any.whl", upload-time = 2026-12-18T23:43:52Z, size = 513392, hashes = { sha256 = "17eaeb940d1f8e379b9fd18af621f33cfcafc6928a17b28bfe51285c58565875" } }]
+version = "2.4.1"
+sdist = { url = "https://files.pythonhosted.org/packages/b4/15/6cf6ac2bd3132052f1339f366a5684940083a291834ce973bd6cead7c083/mcp-2.4.1.tar.gz", upload-time = 2026-12-23T00:59:14Z, size = 5019459, hashes = { sha256 = "9617ceb4193b1f6600c38749a71a5ec707fbc1201f8ae5bff2d951252eb5030d" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/d5/76/065b985741857b145f8b3bec92548f39ae1781d52f58e21c583c5a34ca46/mcp-2.4.1-py3-none-any.whl", upload-time = 2026-12-23T00:59:11Z, size = 515883, hashes = { sha256 = "172d0b4eca9ec477363d66482792d4f94fffed40d63983403bf4ed9d179f0681" } }]
 
 [[packages]]
 name = "mcp-types"
-version = "2.4.0"
-sdist = { url = "https://files.pythonhosted.org/packages/f1/25/ece32408c8088058c25293bf89f440b94365a235cff0fd826470eaad782d/mcp_types-2.4.0.tar.gz", upload-time = 2026-12-18T23:43:58Z, size = 66561, hashes = { sha256 = "e4894e2cdea74d676929e7a79d18f48651d4d550be9ef2a4f56287493f8aad53" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/b5/05/be50b2e8ee105ed4b414db224b3c27dff371275c4f8c403def8ddefb7b40/mcp_types-2.4.0-py3-none-any.whl", upload-time = 2026-12-18T23:43:53Z, size = 69805, hashes = { sha256 = "d1506a9032d6f94fb3b7adaf00cd63315e7c73e7c19a43bbb1f22634daf48c7d" } }]
+version = "2.4.1"
+sdist = { url = "https://files.pythonhosted.org/packages/7b/c6/7826eabde68c0a74093477d0f07d81b418ceaa49812a5e19d8745c017af9/mcp_types-2.4.1.tar.gz", upload-time = 2026-12-23T00:59:16Z, size = 66594, hashes = { sha256 = "330e190ecf6bf41386cf101fd275545f68479887c2c44d622658d749b367295a" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/ed/d4/f2a4bf200fc0511a73e198e621ff197f4a851df90f4b9bc1d4afa5beb6ae/mcp_types-2.4.1-py3-none-any.whl", upload-time = 2026-12-23T00:59:13Z, size = 69836, hashes = { sha256 = "7de6ba58ee5448a5609e7b78781c84bea90d6dbf624eaee0f62ff1adc8be8f3a" } }]
 
 [[packages]]
 name = "mdurl"
@@ -243,15 +231,21 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be
 
 [[packages]]
 name = "openai"
-version = "3.74.1"
-sdist = { url = "https://files.pythonhosted.org/packages/a8/82/f4d18754e319b8624270c2203045458900114e8f5c552339c3bb86ed9b88/openai-3.74.1.tar.gz", upload-time = 2026-12-18T21:49:52Z, size = 2742555, hashes = { sha256 = "d929e767ec9f855e329778ec1d2b10e6620808d7abe2665a70612ce3c33f63ba" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/b3/a5/1769fc64d784b4678f0d7b385aad5fd2789edcfa3cd4423bdfb2ee64c579/openai-3.74.1-py3-none-any.whl", upload-time = 2026-12-18T21:49:50Z, size = 2793669, hashes = { sha256 = "9ec74ea45877387c6eb84c18eeedf2b7ca1327cd164d1a3abe1cb0d36cd28c6a" } }]
+version = "3.76.1"
+sdist = { url = "https://files.pythonhosted.org/packages/b5/6e/ef3676470109552dd10d01c767ac68cb1cdcf8cef4c0ec08509b9920d43c/openai-3.76.1.tar.gz", upload-time = 2026-12-23T03:13:13Z, size = 2804357, hashes = { sha256 = "04d08c01d7ed55cee7adb92476b4832f17f153e361acd8c7beb7f719cde89201" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/f3/61/ece77de9ae7836ad65189d32c01ad19cb646e65fb3255d77ba7e7c919796/openai-3.76.1-py3-none-any.whl", upload-time = 2026-12-23T03:13:11Z, size = 2812457, hashes = { sha256 = "7f19d5b371e35f9b95d78b1c2102ce50081dae78ff322d920bdc5b1a9de25eb8" } }]
 
 [[packages]]
 name = "opentelemetry-api"
 version = "1.46.2"
 sdist = { url = "https://files.pythonhosted.org/packages/ce/34/4c10355ecd42186c1b6585ec1bb8515e7ea2b62aa271664feb60f723e9e1/opentelemetry_api-1.46.2.tar.gz", upload-time = 2026-12-17T10:11:16Z, size = 86882, hashes = { sha256 = "8d740299afccbd592fce4e3b37cb48f5f4719ed1ace5415b6e5db9654725ad16" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/df/7a/5fb1f2575720f2eede57a24fa0b30a44b12e38d3ca1ca1268a4df2b6475b/opentelemetry_api-1.46.2-py3-none-any.whl", upload-time = 2026-12-17T10:10:55Z, size = 66146, hashes = { sha256 = "fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e" } }]
+
+[[packages]]
+name = "packaging"
+version = "26.4"
+sdist = { url = "https://files.pythonhosted.org/packages/c3/75/ffb1dc0ed12352139fb4ca0e3fde4325a23e3d0f3f40efe89717bc4f557b/packaging-26.4.tar.gz", upload-time = 2026-11-23T21:44:11Z, size = 355877, hashes = { sha256 = "c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl", upload-time = 2026-11-23T21:44:09Z, size = 140049, hashes = { sha256 = "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2" } }]
 
 [[packages]]
 name = "platformdirs"
@@ -280,9 +274,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815d
 
 [[packages]]
 name = "pydantic-ai-slim"
-version = "2.83.0"
-sdist = { url = "https://files.pythonhosted.org/packages/18/5e/d84f990932f17de1b48cdcd7e1b4d566716c93ed76f15e02cf09e898fd47/pydantic_ai_slim-2.83.0.tar.gz", upload-time = 2026-12-19T14:22:37Z, size = 3676794, hashes = { sha256 = "1ac106db75a500866026c955f901ea35bf7991dedb3b19b2569ea52f87afa45a" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/aa/88/9233a61984cd91c33de930d1cd1cc7b52f8f522c2333e46a0c3fa6e9f0aa/pydantic_ai_slim-2.83.0-py3-none-any.whl", upload-time = 2026-12-19T14:22:27Z, size = 4212770, hashes = { sha256 = "eed91e7a3efc14ca4a47ad26aa6b25f7b6eab0da61af93612b74e725f37061e2" } }]
+version = "2.84.0"
+sdist = { url = "https://files.pythonhosted.org/packages/0f/dc/609ab0c41a2c33dd4698484410897d9412d82c063afb4a56b7c0f335da32/pydantic_ai_slim-2.84.0.tar.gz", upload-time = 2026-12-23T00:24:05Z, size = 3796503, hashes = { sha256 = "4207244c0dd502b7119f932ce43035ce1b2dffbdf613f1332385fe74410ae8a7" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/af/26/03c0e56cf06dc240b068f3acc3c03e047fb4a7cf7c6966b65454b678f02c/pydantic_ai_slim-2.84.0-py3-none-any.whl", upload-time = 2026-12-23T00:23:54Z, size = 4342938, hashes = { sha256 = "5e5b06f30effe07c188737d3b11086a74d6a5b4c2c180a8392d0d6ba78c5cc93" } }]
 
 [[packages]]
 name = "pydantic-core"
@@ -292,9 +286,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/79/e3/df03dc4e10c460d
 
 [[packages]]
 name = "pydantic-graph"
-version = "2.83.0"
-sdist = { url = "https://files.pythonhosted.org/packages/e4/2a/8cf86abc1920beab7cec62523e15f497f9670c3cff16f12f3b1e1422f78f/pydantic_graph-2.83.0.tar.gz", upload-time = 2026-12-19T14:22:40Z, size = 49651, hashes = { sha256 = "0c1fa816466010dd34088fcc3cb9196b57ee4b4ce30812acf70a189a82eeb316" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/a5/94/323e17867f5db2c06ceb65674897cbae43eb84e7b903eb6b2d58671e9384/pydantic_graph-2.83.0-py3-none-any.whl", upload-time = 2026-12-19T14:22:31Z, size = 56780, hashes = { sha256 = "0aad286bf8acb926683ae4b66dd0b2a4ea689e9de43bf713a30c5d6df22910d3" } }]
+version = "2.84.0"
+sdist = { url = "https://files.pythonhosted.org/packages/75/0b/d41edea6fe2c00c2e3820384aba5b2c06fa8bf06ab3629650d5bfafaff4a/pydantic_graph-2.84.0.tar.gz", upload-time = 2026-12-23T00:24:08Z, size = 49826, hashes = { sha256 = "e4d833c4206e65aa948062d3ea739d22dd7002394133582c2fb24e1f928d02ca" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/dc/3d/77db38865822151c176d5619c188c6c683ad80f88befe042e9a3cd2b8e10/pydantic_graph-2.84.0-py3-none-any.whl", upload-time = 2026-12-23T00:23:57Z, size = 56959, hashes = { sha256 = "ed98271d58b0c881f45f18ce1981dc9f086db7a511cd18dccb1a0415f06f4e2d" } }]
 
 [[packages]]
 name = "pydantic-settings"
@@ -325,6 +319,12 @@ name = "python-multipart"
 version = "0.0.37"
 sdist = { url = "https://files.pythonhosted.org/packages/fa/17/7e96d50b03f937bdd5702269da3c680d4fcd483f29d7caa6a38696332743/python_multipart-0.0.37.tar.gz", upload-time = 2026-12-18T14:58:26Z, size = 57044, hashes = { sha256 = "fb853e2f2e160cd6139a296c638bb656ab78c5fd37ae07b73e50801b7d936808" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/ba/0c/7cac656d268ae5b1c7626759d5481e1235656c6dfd21db32d0c8cdd9f066/python_multipart-0.0.37-py3-none-any.whl", upload-time = 2026-12-18T14:58:25Z, size = 33830, hashes = { sha256 = "d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd" } }]
+
+[[packages]]
+name = "pyyaml"
+version = "6.0.5"
+sdist = { url = "https://files.pythonhosted.org/packages/e8/84/61687654a726c5a28b92f74c70745ee9bf769167e0222135399fe183abbe/pyyaml-6.0.5.tar.gz", upload-time = 2026-12-15T00:32:42Z, size = 139350, hashes = { sha256 = "0a4ff1cc504d5eb9d6b29df2b701379809d9a98a6d30c09a0ae135feb9b3b5f4" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/6c/03/9f47ac82e023f7ef6f9372acb80e7213f8b3493769530bd09ec0dba1b2ac/pyyaml-6.0.5-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", upload-time = 2026-12-15T00:32:06Z, size = 820452, hashes = { sha256 = "33a42822785818bfb7622680a044ac602ff6552c4fd42b126d6ffeee0829e041" } }]
 
 [[packages]]
 name = "redis"
