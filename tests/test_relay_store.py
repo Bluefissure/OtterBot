@@ -24,6 +24,38 @@ BIRD = HuntEvent(1044, 13150, 1, 18.12, 25.45, datacenter_id=101, zone_id=1190)
 WORLD_PK = 5_000_000_001
 
 
+class ReceiverTests(unittest.TestCase):
+    def test_invalid_configuration_exits_once_without_exposing_values(self):
+        with patch.object(relay, "Settings", side_effect=ValueError("private-dsn")), \
+                self.assertLogs(relay.LOG, "ERROR") as logs:
+            self.assertEqual(relay.main(["receive", "bird"]), 1)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("ValueError", logs.output[0])
+        self.assertNotIn("private-dsn", logs.output[0])
+
+    def test_sonar_storage_failure_is_redacted_and_next_event_is_processed(self):
+        settings = SimpleNamespace(sonar_url="wss://example.invalid")
+        with patch.object(relay, "Settings"), patch.object(relay, "make_engine"), \
+                patch.object(relay, "load_settings", return_value=settings), \
+                patch.object(relay, "RelayStore") as store, \
+                patch("utils.hunt_relay.sonar.SonarListener") as listener, \
+                self.assertLogs(relay.LOG) as logs:
+            store.return_value.side_effect = [RuntimeError("private-sql"), "recorded"]
+
+            def receive(*, duration):
+                ingest = listener.call_args.args[1]
+                ingest(SIGHTING)
+                ingest(replace(SIGHTING, instance_id=2))
+                return 0
+
+            listener.return_value.run.side_effect = receive
+            self.assertEqual(relay.main(["receive", "sonar"]), 0)
+        self.assertIn("RuntimeError", str(logs.output))
+        self.assertNotIn("private-sql", str(logs.output))
+        self.assertIn("recorded", logs.output[-1])
+        self.assertEqual(store.return_value.call_count, 2)
+
+
 @unittest.skipUnless(os.getenv("OTTERBOT_TEST_POSTGRES") == "1", "Requires isolated PostgreSQL")
 class RelayStoreTests(unittest.TestCase):
     def setUp(self):
@@ -143,6 +175,7 @@ class RelayStoreTests(unittest.TestCase):
                 patch.object(relay, "make_engine", return_value=self.engine), patch.object(relay, "logging"), \
                 patch("utils.hunt_relay.transport.mqtt.Client") as mqtt:
             client = mqtt.return_value
+            client.connect.return_value = 0
 
             def receive():
                 def emit(body, retained=False):
@@ -154,6 +187,7 @@ class RelayStoreTests(unittest.TestCase):
                 emit(b'{"hp":100,"i":5}')
                 emit(b'{"i":1,"m":1190,"c":{"x":1812,"y":2545}}')
                 emit(b'{"hp":42,"i":2,"c":{"x":100,"y":100}}')
+                return 0
 
             client.loop_forever.side_effect = receive
             self.assertEqual(relay.main(["receive", "bird", "--enqueue"]), 0)

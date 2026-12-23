@@ -24,7 +24,13 @@ def receive(engine: Engine, args: argparse.Namespace) -> int:
     store = RelayStore(engine, shadow=not args.enqueue)
 
     def ingest(event: HuntEvent) -> None:
-        LOG.info("%s", store(event))
+        try:
+            summary = store(event)
+        except Exception as exc:
+            # The listeners otherwise log the traceback, including SQL and parameters.
+            LOG.error("Storage failed: source=%s error=%s", args.source, type(exc).__name__)
+            return
+        LOG.info("%s", summary)
 
     if args.source == "bird":
         from utils.hunt_relay.transport import MqttListener
@@ -32,7 +38,7 @@ def receive(engine: Engine, args: argparse.Namespace) -> int:
         assert settings.mqtt is not None
         # Use a distinct MQTT session for each receiver, including during cutover.
         listener = MqttListener(**settings.mqtt, handler=ingest,
-                                client_id="ob2" + secrets.token_hex(10), live_only=True,
+                                client_id="ob2" + secrets.token_hex(10), live_only=True, recover=True,
                                 include_fates=not config.bird_hunts_only())
     else:
         from utils.hunt_relay.sonar import SonarListener
@@ -76,10 +82,20 @@ def main(argv=None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("pika").setLevel(logging.WARNING)
+    if args.role == "receive":
+        try:
+            engine = make_engine(Settings())
+            try:
+                return receive(engine, args)
+            finally:
+                engine.dispose()
+        except Exception as exc:
+            # Configuration and transport exceptions can contain credentials or URLs.
+            LOG.error("Receiver stopped: source=%s error=%s", args.source, type(exc).__name__)
+            return 1
+
     engine = make_engine(Settings())
     try:
-        if args.role == "receive":
-            return receive(engine, args)
         from backend.relay_queue import consume, publish
 
         assert amqp_url

@@ -1,10 +1,12 @@
 import asyncio
+import ssl
 import threading
 import unittest
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
+import paho.mqtt.client as mqtt
 from websockets.datastructures import Headers
 from websockets.exceptions import InvalidStatus
 from websockets.http11 import Response
@@ -17,11 +19,85 @@ from utils.hunt_relay.transport import MqttListener
 class TransportTests(unittest.TestCase):
     def listener(self, handler=None, **kwargs):
         client = Mock()
+        client.connect.return_value = 0
         client.subscribe.return_value = (0, 7)
         with patch("utils.hunt_relay.transport.mqtt.Client", return_value=client):
             listener = MqttListener(host="broker", port=443, username="user",
                                     password="test-password", handler=handler or Mock(), **kwargs)
         return listener, client
+
+    def test_backoff_spans_initial_outage_and_broker_unavailability_until_suback(self):
+        listener, client = self.listener(recover=True)
+        client.connect.side_effect = [OSError("private-host")] * 6 + [0, 0, 0]
+        sessions = iter([3, 0, 0])
+
+        def receive():
+            rc = next(sessions)
+            client.on_connect(client, None, {}, rc)
+            if rc:
+                return mqtt.MQTT_ERR_CONN_REFUSED
+            client.on_subscribe(client, None, 7, (0,))
+            return mqtt.MQTT_ERR_CONN_LOST if client.subscribe.call_count == 1 else 0
+
+        client.loop_forever.side_effect = receive
+        with patch.object(listener._stopped, "wait", return_value=False) as wait, \
+                self.assertLogs("utils.hunt_relay.transport", "WARNING") as logs:
+            self.assertEqual(listener.run(), 0)
+        self.assertEqual(wait.call_args_list, [call(n) for n in (1, 2, 4, 8, 16, 30, 30, 1)])
+        self.assertEqual(client.subscribe.call_count, 2)
+        self.assertNotIn("private-host", str(logs.output))
+
+    def test_recovery_stops_once_on_permanent_connection_or_subscription_rejection(self):
+        for rc in (4, 5, 0):
+            with self.subTest(rc=rc):
+                listener, client = self.listener(recover=True)
+
+                def reject():
+                    client.on_connect(client, None, {}, rc)
+                    if not rc:
+                        client.on_subscribe(client, None, 7, (128,))
+                    return mqtt.MQTT_ERR_CONN_REFUSED
+
+                client.loop_forever.side_effect = reject
+                with patch.object(listener._stopped, "wait", side_effect=AssertionError), \
+                        self.assertLogs("utils.hunt_relay.transport", "ERROR") as logs:
+                    self.assertEqual(listener.run(), 1)
+                self.assertEqual(len(logs.output), 1)
+                client.connect.assert_called_once()
+
+    def test_invalid_certificate_or_upgrade_stops_without_logging_connection_details(self):
+        for error in (ssl.SSLCertVerificationError, mqtt.WebsocketConnectionError):
+            with self.subTest(error=error):
+                listener, client = self.listener(recover=True)
+                client.connect.side_effect = error("private-url")
+                with patch.object(listener._stopped, "wait", side_effect=AssertionError), \
+                        self.assertLogs("utils.hunt_relay.transport", "ERROR") as logs:
+                    self.assertEqual(listener.run(), 1)
+                self.assertNotIn("private-url", str(logs.output))
+                client.connect.assert_called_once()
+
+    def test_stop_during_backoff_prevents_second_connection(self):
+        listener, client = self.listener(recover=True)
+        client.connect.side_effect = TimeoutError()
+        with self.assertLogs("utils.hunt_relay.transport", "WARNING"):
+            self.assertEqual(listener.run(duration=0.05), 0)
+        client.connect.assert_called_once()
+
+    def test_legacy_initial_failure_still_propagates(self):
+        listener, client = self.listener()
+        client.connect.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            listener.run()
+        client.connect.assert_called_once()
+
+    def test_recovering_listener_never_logs_untrusted_topic_or_handler_error(self):
+        listener, _ = self.listener(recover=True, handler=Mock(side_effect=RuntimeError("private-sql")))
+        with self.assertLogs("utils.hunt_relay.transport", "WARNING") as logs:
+            listener._handle("h/private-topic/1044/13150", b"private-payload")
+            listener._handle("h/101/1044/13150", b'{"c":{"x":100,"y":200}}')
+        self.assertEqual(len(logs.output), 2)
+        self.assertNotIn("private-", str(logs.output))
+        self.assertNotIn("Traceback", str(logs.output))
 
     def test_group_worker_subscribes_and_delivers_a_special_fate(self):
         events = []
@@ -88,7 +164,7 @@ class TransportTests(unittest.TestCase):
         self.assertCountEqual(events, [HuntEvent(world, 13150, 0, 1, 2, datacenter_id=101)
                                        for world in (1044, 1042)])
         self.assertEqual(client.subscribe.call_args_list,
-                         [unittest.mock.call("h/+/+/+"), unittest.mock.call("h/+/+/+")])
+                         [call("h/+/+/+"), call("h/+/+/+")])
 
     def test_bounded_run_disconnects_without_waiting_for_message(self):
         listener, client = self.listener()

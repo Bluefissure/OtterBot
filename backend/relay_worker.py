@@ -7,7 +7,6 @@ from datetime import datetime
 from io import BytesIO
 from time import monotonic, time
 
-import requests
 from PIL import Image
 from sqlalchemy import DateTime, Engine, ForeignKey, Index, false, func, literal, select, text, update
 from sqlalchemy.dialects.postgresql import insert
@@ -61,6 +60,8 @@ def _recipients(outbox_id: int, app_id: str, world_id: int, rank: str):
 
 
 def _download(url: str, deadline: float, timeout: int) -> bytes:
+    import requests
+
     remaining = deadline - monotonic()
     if remaining <= 0:
         raise TimeoutError
@@ -108,6 +109,7 @@ class DeliveryWorker:
         self.bird_maps = _BirdMaps(DEFAULT_CATALOG_URL, bird_map_cache_dir())
 
     def _markdown(self, event: HuntEvent, payload: dict) -> str:
+        import requests
         from qqbot.push_group import PushError
 
         image = None

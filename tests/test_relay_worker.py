@@ -53,7 +53,7 @@ class RelayWorkerPostgresTests(unittest.TestCase):
             db.execute(world.values(id=WORLD_PK, name="测试服", world_id=1044))
             db.execute(world.values(id=1044, name="其他服", world_id=1045))
 
-        self.download = self.enterContext(patch("backend.relay_worker.requests.get"))
+        self.download = self.enterContext(patch("requests.get"))
         response = requests.Response()
         response.status_code = 200
         response._content = b"sonar-map"

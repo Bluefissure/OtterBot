@@ -1,0 +1,289 @@
+# Standalone; never merge with docker-compose.yml. See docs/docker.md for cutover gates.
+name: otterbot-prod
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+x-api: &api
+  <<: *service
+  image: ${OTTERBOT_API_IMAGE:-otterbot-api:prod}
+  pull_policy: never
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777"]
+
+x-egress: &egress
+  <<: *api
+  # Only the fixed internal address listens. No app env_file or database network.
+  sysctls:
+    net.ipv4.ip_unprivileged_port_start: "443"
+
+x-push-egress: &push-egress
+  <<: *egress
+  profiles: [push]
+
+x-db-client: &db-client
+  POSTGRES_HOST: db
+
+x-relay: &relay
+  <<: *api
+  image: ${OTTERBOT_RELAY_IMAGE:-otterbot-relay:prod}
+  profiles: [push]
+  environment: *db-client
+  stop_grace_period: 60s
+  # Receivers back off internally; persistent rejection needs operator action.
+  restart: "no"
+
+services:
+  db:
+    <<: *service
+    image: postgres:18-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    env_file: /etc/otterbot/secrets/db.env
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - type: bind
+        source: ${PG_SOCKET_DIR:?Select the existing PostgreSQL socket directory}
+        target: /var/run/postgresql
+        bind: {create_host_path: false}
+    networks: [data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    <<: *service
+    image: redis:8.4-bookworm
+    env_file: /etc/otterbot/secrets/redis.env
+    command: [redis-server, --appendonly, "yes"]
+    volumes: [redisdata:/data]
+    networks: [cache]
+    healthcheck:
+      test: [CMD-SHELL, 'redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  rabbit:
+    <<: *service
+    image: rabbitmq:4.2-management
+    hostname: pushmq
+    env_file: /etc/otterbot/secrets/rabbit.env
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    networks:
+      push-bus: {aliases: [pushmq]}
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, check_running]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+
+  api:
+    <<: *api
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    env_file: /etc/otterbot/secrets/api.env
+    environment:
+      <<: *db-client
+      FORWARDED_ALLOW_IPS: ${WEB_NET:-10.217.62}.1
+    command: [python, -m, uvicorn, backend.main:app, --host, "${WEB_NET:-10.217.62}.5", --port, "8001", --no-access-log]
+    depends_on:
+      db: {condition: service_healthy}
+      group-graph: {condition: service_started}
+      group-bot: {condition: service_started}
+    networks:
+      data: {}
+      web: {ipv4_address: "${WEB_NET:-10.217.62}.5"}
+      group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.2"}
+    extra_hosts:
+      - "graph.qq.com:${GROUP_NET:-10.217.63}.4"
+      - "api.bot.qq.com:${GROUP_NET:-10.217.63}.5"
+    healthcheck:
+      test: [CMD, python, -c, "import http.client as h; c=h.HTTPConnection('${WEB_NET:-10.217.62}.5',8001,timeout=8); c.request('GET','/health/ready'); exit(c.getresponse().status != 200)"]
+      interval: 10s
+      timeout: 9s
+      retries: 6
+
+  group-worker:
+    <<: *api
+    user: "${GROUP_UID:-65534}:${GROUP_GID:-65534}"
+    env_file: /etc/otterbot/secrets/group-worker.env
+    environment:
+      <<: *db-client
+      OTTERBOT_GROUP_SOCKET: /run/ob-group-registry/events.sock
+    command: [python, -m, backend.group_registry, listen]
+    volumes:
+      - type: bind
+        source: /run/ob-group-registry
+        target: /run/ob-group-registry
+        bind: {create_host_path: false}
+    depends_on:
+      db: {condition: service_healthy}
+      group-bot: {condition: service_started}
+    networks:
+      data: {}
+      group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.3"}
+    extra_hosts:
+      - "api.bot.qq.com:${GROUP_NET:-10.217.63}.5"
+
+  hunt-retention:
+    <<: *api
+    env_file: /etc/otterbot/secrets/hunt-retention.env
+    environment: *db-client
+    command: [python, -m, backend.hunt_retention]
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [data]
+
+  bird:
+    <<: *relay
+    build:
+      context: .
+      dockerfile: Dockerfile.relay
+    env_file: /etc/otterbot/secrets/bird.env
+    environment:
+      <<: *db-client
+      BIRD_HUNTS_ONLY: "1"
+    command: [receive, bird, --config, /run/bird/config.json, --enqueue]
+    volumes:
+      - type: bind
+        source: /etc/otterbot/secrets/bird.json
+        target: /run/bird/config.json
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [data, bird-out]
+
+  sonar:
+    <<: *relay
+    env_file: /etc/otterbot/secrets/sonar.env
+    command: [receive, sonar, --enqueue]
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [data, sonar-out]
+
+  publisher:
+    <<: *relay
+    restart: "on-failure:3"
+    env_file: /etc/otterbot/secrets/publisher.env
+    command: [publish]
+    depends_on:
+      db: {condition: service_healthy}
+      rabbit: {condition: service_healthy}
+    networks: [data, push-bus]
+
+  worker:
+    <<: *relay
+    restart: "on-failure:3"
+    env_file: /etc/otterbot/secrets/worker.env
+    # Read the approved, persistent watermark from this role only, not Compose interpolation.
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - 'exec python -m backend.relay worker --send --after-outbox-id "$${WATERMARK:?Missing approved outbox watermark}"'
+    depends_on:
+      db: {condition: service_healthy}
+      rabbit: {condition: service_healthy}
+      push-route3: {condition: service_started}
+      push-route4: {condition: service_started}
+      push-route5: {condition: service_started}
+      push-route6: {condition: service_started}
+      push-route7: {condition: service_started}
+    networks:
+      data: {}
+      push-bus: {}
+      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.2"}
+    extra_hosts:
+      - "bots.qq.com:${PUSH_NET:-10.217.64}.3"
+      - "api.sgroup.qq.com:${PUSH_NET:-10.217.64}.4"
+      - "api.ffxivsonar.com:${PUSH_NET:-10.217.64}.5"
+      - "bluefissure.cn:${PUSH_NET:-10.217.64}.6"
+      - "nest.garlandtools.cn:${PUSH_NET:-10.217.64}.7"
+
+  group-graph:
+    <<: *egress
+    command: [python, -m, backend.egress, group-graph, "${GROUP_NET:-10.217.63}"]
+    networks:
+      group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.4"}
+      group-out: {}
+  group-bot:
+    <<: *egress
+    command: [python, -m, backend.egress, group-bot, "${GROUP_NET:-10.217.63}"]
+    networks:
+      group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.5"}
+      group-out: {}
+
+  push-route3:
+    <<: *push-egress
+    command: [python, -m, backend.egress, push-route3, "${PUSH_NET:-10.217.64}"]
+    networks:
+      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.3"}
+      push-out: {}
+  push-route4:
+    <<: *push-egress
+    command: [python, -m, backend.egress, push-route4, "${PUSH_NET:-10.217.64}"]
+    networks:
+      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.4"}
+      push-out: {}
+  push-route5:
+    <<: *push-egress
+    command: [python, -m, backend.egress, push-route5, "${PUSH_NET:-10.217.64}"]
+    networks:
+      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.5"}
+      push-out: {}
+  push-route6:
+    <<: *push-egress
+    command: [python, -m, backend.egress, push-route6, "${PUSH_NET:-10.217.64}"]
+    networks:
+      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.6"}
+      push-out: {}
+  push-route7:
+    <<: *push-egress
+    command: [python, -m, backend.egress, push-route7, "${PUSH_NET:-10.217.64}"]
+    networks:
+      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.7"}
+      push-out: {}
+
+networks:
+  data: {internal: true}
+  cache: {internal: true}
+  push-bus: {internal: true}
+  web:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${WEB_NET:-10.217.62}.0/28
+          gateway: ${WEB_NET:-10.217.62}.1
+  group-link:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${GROUP_NET:-10.217.63}.0/28
+  push-link:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${PUSH_NET:-10.217.64}.0/28
+  group-out: {}
+  push-out: {}
+  bird-out: {}
+  sonar-out: {}
+
+volumes:
+  pgdata:
+    external: true
+    name: ${PG_VOLUME:?Select the existing PostgreSQL 18 volume}
+  redisdata:
+    external: true
+    name: ${REDIS_VOLUME:?Select the existing Redis AOF volume}
+  rabbitdata:
+    external: true
+    name: ${RABBIT_VOLUME:?Select the existing RabbitMQ volume}

@@ -131,6 +131,91 @@ location ~ ^/((account|developer|hunt|image|quest)(-scene)?\\.svg|otter\\.svg|ta
    会清除备注并令永久密钥失效。必须回退不兼容服务时先停写、保存并核对新增数据，演练恢复和增量回放
    后再切流；不能无损恢复则修复前进，不重放签发请求。
 
+## 生产：宿主 Caddy 与独立编排
+
+只用 `docker-compose.prod.yml`，**不要叠加开发、edge 或 TLS 文件**。宿主 Caddy 管理证书、静态版本和分流；
+编排不发布任何端口，不启动旧站、登录桥、附加时钟进程或前端容器。以下是经批准的切换步骤，不是开发启动命令。
+
+### 外部绑定
+
+使用独立的非机密 Compose 参数文件，例如 `/etc/otterbot/production.conf`。下面仅为示例，不要照抄卷名或网段：
+
+```ini
+PG_VOLUME=example-pg18
+REDIS_VOLUME=example-redis
+RABBIT_VOLUME=example-rabbit
+PG_SOCKET_DIR=/srv/example/pgsocket
+GROUP_UID=65534
+GROUP_GID=65534
+WEB_NET=10.217.62
+GROUP_NET=10.217.63
+PUSH_NET=10.217.64
+OTTERBOT_API_IMAGE=otterbot-api:release-1
+OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
+```
+
+- 前四项必填。核对已备份且演练过恢复的三个外部卷及其内容：PG 18 → `/var/lib/postgresql`、
+  Redis 8.4 AOF → `/data`、RabbitMQ 4.2 → `/var/lib/rabbitmq`。核对原节点名 `rabbit@pushmq`、
+  cookie、vhost 和队列，不要因节点名变化误启空节点。`PG_SOCKET_DIR` 是原有专用套接字目录，
+  读写挂到 `/var/run/postgresql`，不是数据备份。禁止双挂写入、用空卷代替或自动初始化。
+- `GROUP_UID`、`GROUP_GID` 必须与宿主原有 `/run/ob-group-registry` 的属主、属组相符；
+  宿主启动时先重建专用目录（0700），仅 `group-worker` 同路径读写，创建 `events.sock`（0600）。
+  保持旧端唯一事件发送路径；停机期间数据报可能丢失，不要另启消费者。
+- 网段参数是互不重叠、未占用的私网 IPv4 前三段，各用 `.0/28`。API 只监听 `WEB_NET.5:8001`，
+  仅信任 `WEB_NET.1`。宿主必须隔离非受信进程，确认 Caddy 来源确为该网关，覆盖来访转发头；
+  按原站点保留旧回调和受保护路由，核对登录门禁、图库 GET 与写操作的分流，禁止匿名回退。
+- `GROUP_NET.2`（API）经 `.4` 到 `graph.qq.com`，与 `.3`（登记）仅经 `.5` 到 `api.bot.qq.com`。
+  `PUSH_NET.2`（worker）经 `.3` 至 `.7` 依次到 `bots.qq.com`、`api.sgroup.qq.com`、
+  `api.ffxivsonar.com`、`bluefissure.cn`、`nest.garlandtools.cn`。每个代理仅接受指定源，固定目标 TCP 443，
+  不解密 TLS，不按路径过滤。不得为 SMTP、图床上传或代理故障增设直连。Bird MQTT 和 Sonar WSS
+  分用独立出口网，不接消息网；切换前另核对宿主出站规则与获准源站，独立桥本身不是域名白名单。
+
+### 服务变量
+
+在 `/etc/otterbot/secrets/` 按下表创建相互独立的 `<服务名>.env`（仅部署管理员可读，按 Compose
+env_file 语法写入，字面值用单引号）。不要复用整份文件、从运行容器导出或把 `compose config` 展开结果写入日志。
+**PG 客户端**各给 `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`，非默认端口另给 `POSTGRES_PORT`；
+`POSTGRES_HOST=db` 由编排设置。各自使用既有最小权限角色，不使用库主或迁移角色。
+Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_history`，用于
+`INSERT ... RETURNING id`；只授予 `INSERT` 会导致事件无法落库。不要为此授予整表读取权限。
+
+| 服务 | 文件内容与授权范围 |
+| --- | --- |
+| `db` | 原 `POSTGRES_DB`、`POSTGRES_USER` 供探活；不要用初始化变量建库或轮换现有口令 |
+| `redis` | 无必填变量，可为空文件；保留 AOF，独立内网，不向应用分发 Redis 凭据 |
+| `rabbit` | 沿用原卷的节点配置与授权，可为空文件；不靠默认用户变量重置已有用户 |
+| `api` | PG 客户端（网站）、`OTTERBOT_WEB_ORIGIN`、`OTTERBOT_QQ_CONNECT_APP_ID`、`OTTERBOT_QQ_CONNECT_APP_SECRET`、`OTTERBOT_QQ_CONNECT_REDIRECT_URI`、`OTTERBOT_QQ_BRIDGE_SECRET`（与宿主旧站桥配对）、下行群应用三项；按需 `OTTERBOT_ADMIN_USER_IDS` |
+| `group-worker` | PG 客户端（仅登记所需列和序列）、`QQ_APP_ID`、`QQ_APP_SECRET`、`OTTERBOT_GROUP_UNION_ISSUER`；不授予登录桥密钥 |
+| `hunt-retention` | PG 客户端（过期清理） |
+| `bird` | PG 客户端（Bird 历史及 outbox 入队）；另将 MQTT 配置 `bird.json` 单文件只读挂到 `/run/bird/config.json`，仅授权容器 UID 65534 读取 |
+| `sonar` | PG 客户端（Sonar 历史及 outbox 入队）；可选 `SONAR_API`，仅批准的 WSS 地址 |
+| `publisher` | PG 客户端（读待发 ID、记发布）、`AMQP_URL`（专用 vhost、发布角色，主机 `pushmq`） |
+| `worker` | PG 客户端（订阅、投递认领）、独立 `AMQP_URL`（消费及重试、死信发布）、`QQ_APP_ID`、`QQ_APP_SECRET`、`QBOT_RELAY_URL`（获准的 HTTPS 图片中继）、`QBOT_RELAY_TOKEN`、`WATERMARK` |
+
+代理不接收凭据。水位是[推送切换前记录的 outbox ID](hunt-relay.md)，首次启用前核准并持久保存；
+仅发送大于此值且未过期的任务。缺失不得启用，重启不重算、不设默认零。换密时核对配对端并重建对应容器，
+单纯重启不会更新创建时的环境变量。
+
+### 冷启动与恢复
+
+1. 先在受控构建环境以同一版本的 `Dockerfile.api`、`Dockerfile.relay` 构建并核对镜像；
+   部署机预置上述两个本地镜像及三种基础镜像。核对绑定、备份、数据库授权与迁移版本。以下简写仅用于生产文件：
+   ```sh
+   prod() { docker compose --env-file /etc/otterbot/production.conf -f docker-compose.prod.yml "$@"; }
+   prod --profile push config --quiet
+   ```
+2. 关闭发送和写入口，停旧单例与原卷使用者，保留回退材料。`prod up -d --no-build db redis rabbit`，
+   确认三者健康、数据及队列正确。用单独获批的迁移身份核对 Alembic head，不由业务容器自动升级。
+3. `prod up -d --no-build api group-worker hunt-retention`。核对两个群代理、登记套接字、保留任务与
+   `http://WEB_NET.5:8001/health/ready`（替换为实际 IP）。用宿主 Caddy 验证 HTTPS、登录、回调及访问控制后再切流。
+4. 推送须单独批准。核查旧接收器、发布及消费者均已停，确认水位、积压年龄、在途、死信、未确认投递与出口，
+   再 `prod --profile push up -d --no-build worker`，确认唯一消费者和五个代理就绪后，
+   `prod --profile push up -d --no-build publisher bird sonar`。逐源核验订阅、入队、确认和去重，不以进程存活代替业务验收。
+5. 宿主重启后先复核存储、目录、基础服务和入口。常驻服务 `unless-stopped`，日志使用 `local`（每容器 5 × 10 MiB）；
+   两个接收器自行退避，退出后查明原因再人工启动。发布与消费仅异常退出时最多自动重试三次，手动停机或宿主重启后
+   重新执行推送审批检查。结果未知不重发。回退先停推送与写入，切回兼容入口，确认无双写再恢复原单例；
+   不删卷、不降级数据库、不批量重放。
+
 ## 本地检查
 
 本地用 `hatch run api-test:typecheck` 和 `hatch run api-test:test` 检查后端。
