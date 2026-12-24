@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, select
 
 from backend import mcp_admin
 from backend.mcp_registry import MCPAPIKey, MCPClient, MCPPermission, TOOL_COSTS
@@ -20,7 +20,7 @@ class Application(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=128, pattern=r"^[^\x00]+$")
     description: str = Field(min_length=1, max_length=2000, pattern=r"^[^\x00]+$")
-    client_type: Literal["third_party", "agent"]
+    client_type: Literal["agent"] = "agent"
     external_app_id: str | None = Field(None, min_length=1, max_length=160, pattern=r"^[^\x00]+$")
 
 
@@ -34,11 +34,6 @@ Note = Annotated[str, Field(max_length=128, pattern=r"^[^\x00]*$")]
 
 class NewKey(Lifetime):
     note: Note | None = None
-
-
-class KeyNote(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    note: Note | None
 
 
 @router.get("")
@@ -103,19 +98,6 @@ def issue(request: Request, response: Response, client_id: UUID, body: NewKey,
     response.headers["Cache-Control"] = "no-store"
     return _manage(request, user_id, client_id, "issue", ttl_days=body.ttl_days,
                    note=(body.note or "").strip() or None)
-
-
-@router.post("/{client_id}/keys/{key_id}/note", dependencies=write)
-def edit_note(request: Request, client_id: UUID, key_id: UUID, body: KeyNote,
-              user_id: UUID = Depends(require_user)):
-    owned = select(MCPClient.id).where(MCPClient.id == client_id, MCPClient.owner_id == user_id)
-    with request.app.state.engine.begin() as db:
-        changed = db.scalar(update(MCPAPIKey).where(
-            MCPAPIKey.id == key_id, MCPAPIKey.client_id.in_(owned),
-        ).values(note=(body.note or "").strip() or None).returning(MCPAPIKey.id))
-        if changed is None:
-            raise HTTPException(404, "密钥不存在")
-    return {"id": changed}
 
 
 @router.post("/{client_id}/keys/{key_id}/rotate", dependencies=write)

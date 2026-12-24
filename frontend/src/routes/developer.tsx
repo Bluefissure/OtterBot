@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { BookOpen, Copy, KeyRound, Plus, RefreshCw, ShieldCheck } from 'lucide-react'
 import { LoginRequired } from '../components/login-required'
 import { Choice } from '../components/ui/select'
+import { toolLabels } from '../mcpTools'
 import './developer.css'
 
 type Key = {
@@ -15,19 +16,12 @@ type App = {
 }
 type Dashboard = { apps: App[]; tool_names: string[] }
 const status = { pending: '待审核', active: '已启用', disabled: '已停用' }
-const types = { agent: '智能体', third_party: '第三方应用', official: '官方应用' }
-const applicationTypes = [
-  { value: 'third_party', label: types.third_party },
-  { value: 'agent', label: types.agent },
-]
+const agentLabel = '智能体（MCP协议）'
+const applicationTypes = [{ value: 'agent', label: agentLabel }]
 const lifetimes = [
   ...[7, 30, 90, 180, 365].map(days => ({ value: String(days), label: `${days} 天` })),
   { value: 'forever', label: '无上限' },
 ]
-const labels: Record<string, string> = {
-  hunt_history: '狩猎记录', world_search: '服务器查询', weather_forecast: '天气预报', fishing_windows: '钓鱼窗口',
-  ocean_fishing: '海钓', item_search: '物品搜索', market_price: '市场价格',
-}
 const date = (value: string) => new Date(value).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
 function Secret({ token, close }: { token: string; close: () => void }) {
@@ -57,16 +51,16 @@ export default function Developer() {
   const [ttl, setTtl] = useState('90')
   const ttlDays = ttl === 'forever' ? null : Number(ttl)
   const [newNote, setNewNote] = useState('')
-  const [editing, setEditing] = useState<{ id: string; note: string }>()
   const [secret, setSecret] = useState('')
   const app = data?.apps.find(a => a.id === selected) ?? data?.apps[0]
+  const keys = app?.keys.filter(k => !k.revoked_at)
 
   async function request(path = '', body?: object) {
     const res = await fetch('/api/developer' + path, body ? {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     } : { cache: 'no-store' })
     if (res.status === 401) {
-      setData(undefined); setSecret(''); setCreating(false); setNewNote(''); setEditing(undefined)
+      setData(undefined); setSecret(''); setCreating(false); setNewNote('')
       setSelected(''); setNotice(''); setLogin(true)
       return
     }
@@ -114,11 +108,11 @@ export default function Developer() {
     </div>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
-    {!data && <p>通过 MCP 将工具接入第三方应用或智能体。应用审核与工具授权由管理员分别处理。</p>}
+    {!data && <p>通过 MCP 将工具接入智能体。应用审核与工具授权由管理员分别处理。</p>}
     {creating && <form onSubmit={apply}>
       <label>应用名称<input name="name" required maxLength={128} pattern=".*\S.*"/></label>
       <div>应用类型<Choice label="应用类型" name="client_type"
-        defaultValue="third_party" options={applicationTypes}/></div>
+        defaultValue="agent" options={applicationTypes}/></div>
       <label>外部应用 ID（选填）<input name="external_app_id" maxLength={160}/></label>
       <label>申请用途<textarea name="description" rows={3} required maxLength={2000} placeholder="说明使用场景、所需工具和使用范围"/></label>
       <button className="dev-primary" disabled={busy}>提交审核</button>
@@ -126,15 +120,15 @@ export default function Developer() {
     {data && !app && !creating && <p>尚未申请应用。提交用途和所需工具，审核通过后即可管理 MCP 密钥。</p>}
     {data && app && !creating && <div className="dev-grid">
       <aside>{data.apps.map(a => <button key={a.id} aria-pressed={app.id === a.id} disabled={busy}
-        onClick={() => { setSelected(a.id); setNewNote(''); setEditing(undefined); setNotice(''); setError('') }}>{a.name}<small>{status[a.status]}</small></button>)}</aside>
+        onClick={() => { setSelected(a.id); setNewNote(''); setNotice(''); setError('') }}>{a.name}<small>{status[a.status]}</small></button>)}</aside>
       <article>
         <div className="dev-row"><h3>{app.name}</h3><strong>{status[app.status]}</strong></div>
-        <p>{types[app.client_type]} · {app.tier} · {date(app.created_at)} 创建</p>
+        <p>{agentLabel} · {app.tier} · {date(app.created_at)} 创建</p>
         <code>ID: {app.id}</code>{app.external_app_id && <p>外部应用 ID：{app.external_app_id}</p>}
         <p>{app.description}</p>
         <h3><ShieldCheck/>工具权限</h3><p>以下是当前应用的授权状态。应用启用后，只能调用已授权的工具。</p>
         <div className="dev-tools">{data.tool_names.map(tool => <div key={tool}>
-          <b>{labels[tool] ?? tool}</b> · {app.tools.includes(tool) ? <strong>已授权</strong> : '未授权'}<small>{tool}</small>
+          <b>{toolLabels[tool] ?? tool}</b> · {app.tools.includes(tool) ? <strong>已授权</strong> : '未授权'}<small>{tool}</small>
         </div>)}</div>
         <h3><KeyRound/>访问密钥</h3>
         {app.status === 'active' ? <div className="dev-row">
@@ -145,27 +139,18 @@ export default function Developer() {
           <button disabled={busy} className="dev-primary" onClick={() => run(`/${app.id}/keys`,
             { ttl_days: ttlDays, note: newNote.trim() || null }, '密钥已创建。', () => setNewNote(''))}>创建密钥</button>
         </div> : <p>{app.status === 'pending' ? '等待管理员审核后方可创建密钥。' : '该应用的所有密钥均无法调用工具。'}</p>}
-        {!app.keys.length && <p>暂无密钥</p>}
-        {app.keys.map(k => <div className="dev-key" key={k.id}>
-          <div className="dev-row"><b>{k.prefix}…</b>{k.revoked_at ? '已撤销' : k.expired ? '已过期' : app.status === 'active' ? '有效' : '不可用'}
-            {!k.revoked_at && !k.expired && <>
+        {!keys?.length && <p>暂无密钥</p>}
+        {keys?.map(k => <div className="dev-key" key={k.id}>
+          <div className="dev-row">
+            {k.note && <b className="dev-note" title={k.note}>{k.note}</b>}
+            <code>{k.prefix}…</code>
+            <span>{k.expired ? '已过期' : app.status !== 'active' ? '不可用' : k.expires_at ? '有效' : '永久有效'}</span>
+            {!k.expired && <>
               {app.status === 'active' && <button disabled={busy} onClick={() => confirm(`轮换 ${k.prefix}…？新密钥有效期：${ttlDays === null ? '无上限' : `${ttlDays} 天`}，沿用原备注。旧密钥最多保留 1 小时，请及时更新调用方。`) && run(`/${app.id}/keys/${k.id}/rotate`, { ttl_days: ttlDays }, '密钥已轮换，请在旧密钥过期前更新调用方。')}>轮换</button>}
               <button className="dev-danger" disabled={busy} onClick={() => confirm(`立即撤销 ${k.prefix}…？此操作无法撤回。`) && run(`/${app.id}/keys/${k.id}/revoke`, {}, '密钥已撤销。')}>撤销</button>
             </>}
           </div>
-          <div className="dev-row dev-note">
-            {editing?.id === k.id ? <>
-              <input aria-label={`${k.prefix} 的备注`} placeholder="留空可清除备注" maxLength={128} disabled={busy}
-                value={editing.note} onChange={e => setEditing({ id: k.id, note: e.target.value })}/>
-              <button disabled={busy} onClick={() => run(`/${app.id}/keys/${k.id}/note`,
-                { note: editing.note.trim() || null }, '备注已保存。', () => setEditing(undefined))}>保存</button>
-              <button disabled={busy} onClick={() => setEditing(undefined)}>取消</button>
-            </> : <>
-              {k.note && <span>{k.note}</span>}
-              <button disabled={busy} onClick={() => setEditing({ id: k.id, note: k.note ?? '' })}>{k.note ? '编辑备注' : '添加备注'}</button>
-            </>}
-          </div>
-          <small>创建 {date(k.created_at)} · {k.expires_at === null ? '有效期无上限' : `到期 ${date(k.expires_at)}`} · {k.last_used_at ? `上次使用 ${date(k.last_used_at)}` : '从未使用'}</small>
+          <small>创建 {date(k.created_at)}{k.expires_at && ` · 到期 ${date(k.expires_at)}`} · {k.last_used_at ? `上次使用 ${date(k.last_used_at)}` : '从未使用'}</small>
         </div>)}
         {app.status !== 'disabled' && <button className="dev-danger" disabled={busy} onClick={() => confirm(`永久停用「${app.name}」？所有密钥将失效，无法重新启用。`) && run(`/${app.id}/disable`, {}, '应用已停用。')}>停用应用</button>}
       </article>

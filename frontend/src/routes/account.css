@@ -22,7 +22,8 @@
 .acct-tabs button { font-size: 14px; padding: 9px 8px; }
 .acct-tabs button[aria-pressed=false] { color: var(--muted); background: transparent; }
 .acct-form .acct-primary { margin-top: 0; }
-.acct-banner .acct-groups-link { flex: none; margin: 0 0 0 auto; }
+.acct-links { display: flex; flex: none; gap: 10px; margin-left: auto; }
+.acct-links .acct-primary { margin-top: 0; }
 .acct-review { border-radius: 12px; background: var(--mist); padding: 14px; }
 .acct-review strong { color: var(--iris); }
 .acct p + a { margin-top: 12px; }
@@ -32,5 +33,7 @@
   #qq-login-notice { margin-top: 6px; line-height: 1.5; }
   #qq-login-notice + a { margin-top: 6px; }
   .acct-banner { padding: 20px; align-items: flex-start; flex-direction: column; gap: 12px; }
+  .acct-links { width: 100%; flex-wrap: wrap; }
+  .acct-links .acct-primary { flex: 1 0 auto; width: auto; }
   .acct .acct-primary, .acct-actions button { width: 100%; }
 }

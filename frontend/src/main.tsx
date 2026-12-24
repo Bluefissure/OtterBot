@@ -44,6 +44,7 @@ const pages = [
   { id: 'account', title: '个人中心', label: 'MY ACCOUNT', Page: lazyPage(() => import('./routes/account')) },
 ]
 const groups = { id: 'account', title: '群管理', label: 'MY GROUPS', Page: lazyPage(() => import('./routes/account-groups')) }
+const admin = { id: 'developer', title: '管理中心', label: 'ADMIN', Page: lazyPage(() => import('./routes/admin')) }
 const resources = [
   { name: '灰机 Wiki', url: 'https://ff14.huijiwiki.com/wiki/首页', category: '攻略资料', icon: BookOpen, color: 'teal' },
   { name: 'NGA', url: 'https://bbs.nga.cn/thread.php?fid=-362960', category: '玩家社区', icon: MessagesSquare, color: 'gold' },
@@ -142,6 +143,7 @@ function App() {
     <Route path="/" element={<Navigate to="/tata/" replace />} />
     {pages.map(page => <Route key={page.id} path={`/${page.id}/`} element={<PageLayout {...page} />} />)}
     <Route path="/account/groups/" element={<PageLayout {...groups} />} />
+    <Route path="/admin/" element={<PageLayout {...admin} />} />
     <Route path="*" element={<p>未找到页面。<Link to="/links/">返回友情链接</Link></p>} />
   </Routes><HuntSession /></main></BrowserRouter>
 }

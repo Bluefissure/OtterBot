@@ -25,7 +25,7 @@ class DeveloperTests(unittest.TestCase):
         self.app.dependency_overrides[require_user] = lambda: self.user
         self.client = TestClient(self.app)
         self.addCleanup(self.client.close)
-        self.body = {'name': 'Library', 'description': 'Search books', 'client_type': 'agent'}
+        self.body = {'name': 'Library', 'description': 'Search books'}
 
     def database(self):
         if POSTGRES:
@@ -73,14 +73,14 @@ class DeveloperTests(unittest.TestCase):
         path = f'/developer/{uuid4()}'
         key = f'{path}/keys/{uuid4()}'
         for endpoint, body in (('/developer', self.body), (f'{path}/disable', {}), (f'{path}/keys', {}),
-                               (f'{key}/rotate', {}), (f'{key}/revoke', {}), (f'{key}/note', {'note': None})):
+                               (f'{key}/rotate', {}), (f'{key}/revoke', {})):
             with self.subTest(endpoint=endpoint):
                 self.assertEqual(self.client.post(endpoint, json=body).status_code, 401)
 
     def test_no_self_approval(self):
         self.assertEqual(self.client.post('/developer', json=self.body).status_code, 403)
         self.app.dependency_overrides[require_origin] = lambda: None
-        for extra in ({'tier': 'internal'}, {'status': 'active'}, {'client_type': 'official'},
+        for extra in ({'tier': 'internal'}, {'status': 'active'}, {'client_type': 'official'}, {'client_type': 'third_party'},
                       {'owner_id': str(uuid4())}, {'tools': ['market_price']}, {'name': '  '}):
             with self.subTest(extra=extra):
                 self.assertEqual(self.client.post('/developer', json=self.body | extra).status_code, 422)
@@ -93,6 +93,7 @@ class DeveloperTests(unittest.TestCase):
             db.execute(insert(MCPPermission).values(client_id=UUID(first), tool='item_search'))
         dashboard = self.client.get('/developer').json()
         self.assertNotIn('costs', dashboard)
+        self.assertEqual({(app['client_type'], app['status']) for app in dashboard['apps']}, {('agent', 'pending')})
         self.assertIn('item_search', dashboard['tool_names'])
         self.assertIn('weather_forecast', dashboard['tool_names'])
         self.assertEqual({app['id']: app['tools'] for app in dashboard['apps']},
@@ -124,21 +125,10 @@ class DeveloperTests(unittest.TestCase):
         self.assertIs(key['expired'], False)
         self.assertEqual(key['note'], '笔记本')
         self.assertNotIn('token', key)
-        owner, self.user = self.user, uuid4()
         self.assertEqual(self.client.post(note_path, json={'note': 'other'}).status_code, 404)
-        self.user = owner
-        other = self.client.post('/developer', json=self.body).json()['id']
-        wrong_app = note_path.replace(str(app_id), other)
-        self.assertEqual(self.client.post(wrong_app, json={'note': 'other'}).status_code, 404)
-        for invalid in ({}, {'note': 'x' * 129}, {'note': None, 'ttl_days': None}):
-            self.assertEqual(self.client.post(note_path, json=invalid).status_code, 422)
-        self.assertEqual(listed()['note'], '笔记本')
-        self.assertEqual(self.client.post(note_path, json={'note': '新' * 128}).status_code, 200)
-        self.assertEqual(listed()['note'], '新' * 128)
         self.assertEqual(self.client.post(key_path + '/revoke').status_code, 200)
-        self.assertEqual(self.client.post(note_path, json={'note': None}).status_code, 200)
         key = listed()
-        self.assertIsNone(key['note'])
+        self.assertEqual(key['note'], '笔记本')
         self.assertTrue(key['revoked_at'])
 
     @unittest.skipUnless(POSTGRES, 'PostgreSQL timestamp arithmetic')

@@ -94,7 +94,7 @@ class HealthTests(unittest.TestCase):
         with patch.dict(app.dependency_overrides, overrides), TestClient(app) as client:
             for path, body, field in (
                 ("/account/email/reset", {"password": "SECRET", "code": "SECRET"}, "password"),
-                (f"/developer/{uuid4()}/keys/{uuid4()}/note", {"note": "SECRET" * 30, "SECRET": 1}, "note"),
+                (f"/developer/{uuid4()}/keys", {"note": "SECRET" * 30, "SECRET": 1}, "note"),
             ):
                 response = client.post("/api" + path, json=body)
                 self.assertEqual(response.status_code, 422)

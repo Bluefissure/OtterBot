@@ -101,6 +101,15 @@ class AccountTests(unittest.TestCase):
             db.commit()
         self.assertEqual(self.post('email/verify', **data).status_code, 400)
 
+    def test_admin_entry_tracks_current_session_and_configuration(self):
+        self.register()
+        user_id = self.client.get('me').json()['id']
+        for configured, expected in [(str(UUID(int=1)), False), (user_id, True), ('', False)]:
+            with patch.dict(os.environ, OTTERBOT_ADMIN_USER_IDS=configured):
+                result = self.client.get('me')
+                self.assertIs(result.json()['is_admin'], expected)
+                self.assertIn('no-store', result.headers['cache-control'])
+
     def test_password_reset_and_replay(self):
         login = self.register()
         me = self.client.get('me').json()

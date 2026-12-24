@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend import email_auth as mail, password_reset
-from backend.config import QQConnectSettings, qq_connect_app_id, qq_connect_settings, web_origin
+from backend.config import QQConnectSettings, qq_connect_app_id, qq_connect_settings, web_admin_ids, web_origin
 from backend.email_auth import digest as _hash
 from backend.identity import QQIdentity, User
 from backend.web_session import Challenge, EmailCredential, WebSession
@@ -210,6 +210,7 @@ def me(request: Request, response: Response):
                               .order_by(QQIdentity.bound_at, QQIdentity.kind))
         credential = db.get(EmailCredential, session.user_id)
         return {**status(response), "email": credential.email if credential else None,
+                "is_admin": str(session.user_id) in web_admin_ids(),
                 "id": session.user_id, "expires_at": session.expires_at, "bindings": [
             {"kind": row.kind, "issuer": row.issuer, "bound_at": row.bound_at,
              "key": _binding_key(row)} for row in bindings

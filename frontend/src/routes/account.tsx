@@ -6,7 +6,7 @@ import './account.css'
 
 type Binding = { kind: string; bound_at: string; key: string }
 type Availability = { login_available: boolean }
-type Account = { id: string; bindings: Binding[]; expires_at: string }
+type Account = { id: string; bindings: Binding[]; expires_at: string; is_admin: boolean }
 const errors: Record<string, string> = {
   state: '授权已过期或来自其他浏览器，请重新登录。', cancelled: '未完成 QQ 授权，请重新登录。',
   provider: 'QQ 身份验证失败，请稍后重试。', conflict: '绑定信息已变更，请重新登录。',
@@ -81,7 +81,10 @@ export default function AccountPage() {
         <div><h2>{user ? '我的账号' : '登录个人中心'}</h2>
           <p>{user ? `本站账号 ID：${user.id}` : '登录后可查看本站账号、管理群聊。'}</p>
         </div>
-        {user && <Link className="acct-primary acct-groups-link" to="/account/groups/"><Users size={18}/>群管理</Link>}
+        {user && <div className="acct-links">
+          <Link className="acct-primary" to="/account/groups/"><Users size={18}/>群管理</Link>
+          {user.is_admin && <Link className="acct-primary" to="/admin/"><ShieldCheck size={18}/>管理中心</Link>}
+        </div>}
       </div>
       <div className="acct-cols">
         <div>
