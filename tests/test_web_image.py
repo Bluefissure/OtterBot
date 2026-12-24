@@ -117,6 +117,61 @@ class GalleryTests(unittest.TestCase):
                 self.assertEqual(last['categories'], ['sky'])
                 self.assertIsNone(last['next'])
 
+    def test_shuffle_wraps_once_and_retries_the_same_page(self):
+        with session_scope(self.engine) as session:
+            session.add_all(GalleryImage(id=i, category='sky', owner_id=self.owner,
+                                         url=f'https://example.org/{i}') for i in range(1, 101))
+        path = '/api/image?sort=random'
+        with patch('backend.gallery_query.randbelow', side_effect=[1, 2, 97]):
+            first = self.client.get(path).json()
+        ids = [item['id'] for item in first['items']]
+        self.assertEqual(set(ids), {1 + (97 + 3*i) % 100 for i in range(PAGE)})
+        unseen = 1 + (97 + 3*PAGE) % 100
+        self.assertEqual(self.client.delete(f'/api/image/{unseen}').status_code, 204)
+        with session_scope(self.engine) as session:
+            session.add(GalleryImage(id=101, category='sky', url='https://example.org/new'))
+        cursor = first['next']
+        for _ in range(4):
+            url = f'{path}&cursor={cursor}'
+            page = self.client.get(url).json()
+            self.assertEqual(self.client.get(url).json(), page)
+            ids.extend(item['id'] for item in page['items'])
+            cursor = page['next']
+        self.assertIsNone(cursor)
+        self.assertCountEqual(ids, set(range(1, 101)) - {unseen})
+        self.assertEqual(self.client.get('/api/image?sort=latest').json()['items'][0]['id'], 101)
+
+    def test_sparse_shuffle_respects_filters_and_ownership(self):
+        expected = [n * 100003 for n in range(1, PAGE * 2 + 1)]
+        with session_scope(self.engine) as session:
+            session.add_all(GalleryImage(id=i, category='海%_', owner_id=self.owner,
+                                         url=f'https://example.org/{i}') for i in expected)
+            session.add(GalleryImage(id=1, category='海%_', url='https://example.org/other'))
+            session.add(GalleryImage(id=2147483647, category='海ab', owner_id=self.owner,
+                                     url='https://example.org/mine'))
+        for filters, wanted in [({}, [1, *expected, 2147483647]), ({'keyword': '%_'}, [1, *expected]),
+                                ({'category': '海%_', 'mine': True}, expected), ({'keyword': '空'}, [])]:
+            with self.subTest(filters=filters):
+                params = {'sort': 'random', **filters}
+                ids = []
+                for _ in range(3):
+                    page = self.client.get('/api/image', params=params).json()
+                    ids.extend(item['id'] for item in page['items'])
+                    if page['next'] is None:
+                        break
+                    self.assertEqual(len(page['items']), PAGE)
+                    params['cursor'] = page['next']
+                self.assertIsNone(page['next'])
+                self.assertCountEqual(ids, wanted)
+
+    def test_shuffle_rejects_bad_or_mixed_cursors(self):
+        for params in ['sort=random&before=8', 'cursor=5.0.1.4', 'sort=random&cursor=oops',
+                       'sort=random&cursor=10.0.2.1', 'sort=random&cursor=2147483648.1.1.1',
+                       'sort=random&cursor=10.0.1.10', 'sort=random&cursor=0.0.1.0']:
+            self.assertEqual(self.client.get('/api/image?' + params).status_code, 422)
+        self.app.dependency_overrides.clear()
+        self.assertEqual(self.client.get('/api/image?sort=random&cursor=10.0.1.1').status_code, 401)
+
     @patch('backend.web_image.httpx.post')
     def test_upload(self, publish):
         os.environ['SEE_API_KEY'] = 'test'

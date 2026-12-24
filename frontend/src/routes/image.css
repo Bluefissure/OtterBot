@@ -32,12 +32,22 @@
 .ig form p, .ig small { margin: 0; color: var(--muted); font-size: 14px; }
 .ig input:not([type=checkbox]) { display: block; padding: 10px; margin-top: 6px; border-radius: 10px; background: var(--tint); width: 100%; }
 .ig input[type=checkbox] { accent-color: var(--iris); }
-.ig .ig-search { width: 100%; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px; margin-bottom: 18px; }
+.ig .ig-search { width: 100%; grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 6px; margin-bottom: 18px; }
+.ig-order, .ig-sort { display: flex; align-items: center; gap: 6px; }
+.ig-order { margin-right: 8px; }
+.ig-sort { padding: 4px; border-radius: 14px; background: var(--tint); }
+.ig-sort button { padding-block: 5px; border-radius: 10px; font-weight: 600; }
+.ig-sort button:hover { color: inherit; }
+.ig-sort button[aria-pressed=true] { background: var(--iris); color: var(--paper); }
 .ig-search label { display: flex; align-items: center; gap: 5px; padding: 0 8px; cursor: pointer; color: var(--iris); font-size: 14px; }
 .ig .ig-search input[type=search] { min-width: 0; margin: 0; color: inherit; }
 .ig .ig-search button { padding-inline: 10px; }
 .ig p[role=status] { overflow-wrap: anywhere; }
 .ig [role=alert] { color: var(--iris); }
+@media(max-width: 860px) {
+  .ig .ig-search { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .ig-order { grid-column: 1 / -1; justify-content: space-between; margin: 0 0 6px; }
+}
 @media(max-width: 620px) {
   .ig .ig-search { grid-template-columns: 1fr auto auto; }
   .ig .ig-search input[type=search] { grid-column: 1 / -1; }
@@ -45,4 +55,8 @@
   .ig-toolbar h2 { font-size: 18px; }
   .ig-toolbar button, .ig-actions button { padding: 8px; font-size: 14px; }
   .ig dialog { padding: 14px; }
+}
+@media(max-width: 360px) {
+  .ig > .ig-toolbar h2 svg { display: none; }
+  .ig > .ig-toolbar button { padding-inline: 6px; }
 }

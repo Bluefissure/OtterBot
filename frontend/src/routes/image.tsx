@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { Camera, ChevronLeft, ChevronRight, ExternalLink, Images, Trash2, Upload, X } from 'lucide-react'
+import { Camera, ChevronLeft, ChevronRight, Clock, ExternalLink, Images, RefreshCw, Shuffle, Trash2, Upload, X } from 'lucide-react'
 import { LoginRequired } from '../components/login-required'
 import './image.css'
 
 type Photo = { id: number; category: string; url: string; mine: boolean; can_delete: boolean; width?: number | null; height?: number | null }
-type Page = { items: Photo[]; next: number | null; upload: boolean }
+type Sort = 'random' | 'latest'
+type Cursor = string | number
+type Page = { items: Photo[]; next: Cursor | null; upload: boolean }
 const api = '/api/image'
 
 async function failure(response: Response) {
@@ -106,14 +108,16 @@ function PhotoGrid({ items, open }: { items: Photo[]; open: (index: number) => v
 
 export default function ImageGallery() {
   const [page, setPage] = useState<Page>()
+  const [sort, setSort] = useState<Sort>('random')
   const [mine, setMine] = useState(false)
   const [term, setTerm] = useState('')
   const [exact, setExact] = useState(false)
   const [draft, setDraft] = useState('')
   const category = exact ? term : ''
   const keyword = exact ? '' : term
-  const [revision, refresh] = useState(0)
-  const [cursor, setCursor] = useState<number>()
+  const [revision, reload] = useState(0)
+  const [cursor, setCursor] = useState<Cursor>()
+  const request = useRef<AbortController>(null)
   const [loading, setLoading] = useState(true)
   const [locked, setLocked] = useState(false)
   const [error, setError] = useState('')
@@ -124,12 +128,21 @@ export default function ImageGallery() {
   const photo = index === null ? undefined : page?.items[index]
 
   function reset() {
+    request.current?.abort()
     setPage(undefined)
     setCursor(undefined)
+    setIndex(null)
+    setError('')
     setLoading(true)
-    refresh(n => n + 1)
+    reload(n => n + 1)
+  }
+  function chooseSort(value: Sort) {
+    if (value === sort) return
+    setSort(value)
+    reset()
   }
   function lock() {
+    request.current?.abort()
     dialog.current?.close()
     setLocked(true)
     setPage(undefined)
@@ -143,20 +156,26 @@ export default function ImageGallery() {
   useEffect(() => {
     if (locked) return
     const controller = new AbortController()
+    request.current = controller
     const params = new URLSearchParams({ category, mine: String(mine) })
     if (keyword) params.set('keyword', keyword)
-    if (cursor) params.set('before', String(cursor))
+    if (sort === 'random') params.set('sort', 'random')
+    if (cursor !== undefined) params.set(sort === 'random' ? 'cursor' : 'before', String(cursor))
     setLoading(true)
     setError('')
     async function load() {
       try {
-        const response = await fetch(`${api}?${params}`, { signal: controller.signal })
+        const response = await fetch(`${api}?${params}`, { cache: 'no-store', signal: controller.signal })
         if (controller.signal.aborted) return
         if (response.status === 401) return lock()
         if (!response.ok) throw new Error(await failure(response))
         const { items, next, upload }: Page = await response.json()
-        if (!controller.signal.aborted) setPage(old => ({
-          items: cursor && old ? old.items.concat(items) : items, next, upload,
+        if (controller.signal.aborted) return
+        if (next !== null && (typeof next !== (sort === 'random' ? 'string' : 'number') || next === cursor)) {
+          throw new Error('分页信息无效，请刷新图库。')
+        }
+        setPage(old => ({
+          items: cursor !== undefined && old ? old.items.concat(items) : items, next, upload,
         }))
       } catch (e) {
         if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '加载失败')
@@ -166,7 +185,7 @@ export default function ImageGallery() {
     }
     void load()
     return () => controller.abort()
-  }, [category, keyword, mine, cursor, revision, locked])
+  }, [category, keyword, mine, sort, cursor, revision, locked])
 
   function search(value: string, matchExactly = exact) {
     setDraft(value)
@@ -221,6 +240,13 @@ export default function ImageGallery() {
         {page?.upload && <button className="ig-primary" onClick={() => open(null)}><Upload size={16} />上传图片</button>}
       </div>
       <form className="ig-search" role="search" onSubmit={event => { event.preventDefault(); search(draft.trim()) }}>
+        <div className="ig-order">
+          <div className="ig-sort" role="group" aria-label="图片排序">
+            <button type="button" aria-pressed={sort === 'random'} onClick={() => chooseSort('random')}><Shuffle size={16} />随机</button>
+            <button type="button" aria-pressed={sort === 'latest'} onClick={() => chooseSort('latest')}><Clock size={16} />最新</button>
+          </div>
+          <button type="button" title={sort === 'random' ? '换一轮随机图片' : '刷新最新图片'} onClick={reset}><RefreshCw size={16} />刷新</button>
+        </div>
         <input type="search" aria-label="按分类关键词搜索图片" placeholder={exact ? '输入完整分类名称' : '输入分类关键词'} maxLength={32}
           value={draft} onChange={event => {
             const value = event.target.value
@@ -236,8 +262,8 @@ export default function ImageGallery() {
         {page.items.length ? <PhotoGrid items={page.items} open={open} /> :
           <div className="ig-empty"><Camera size={42} /><p>{term ? '没有匹配的图片' : mine ? '还没有符合条件的上传' : '这里还没有图片'}</p></div>}
       </>}
-      <div className="ig-foot" role="status">{loading ? '正在加载…' : error ? <>{error} <button onClick={() => refresh(n => n + 1)}>重试</button></> :
-        page?.next ? <button onClick={() => setCursor(page.next!)}>加载更多</button> : !!page?.items.length && '已全部加载'}</div>
+      <div className="ig-foot" role="status">{loading ? '正在加载…' : error ? <>{error} <button onClick={() => reload(n => n + 1)}>重试</button></> :
+        page && page.next !== null ? <button onClick={() => setCursor(page.next!)}>加载更多</button> : !!page?.items.length && '已全部加载'}</div>
     <dialog ref={dialog} aria-label={photo ? '图片预览' : '上传图片'} onCancel={e => { if (busy) e.preventDefault() }}
       onClose={() => { setIndex(null); dialog.current?.querySelector('form')?.reset() }}>
       <div className="ig-toolbar"><h2>{photo?.category || '上传图片'}</h2><button disabled={busy} aria-label="关闭" onClick={() => dialog.current?.close()}><X /></button></div>

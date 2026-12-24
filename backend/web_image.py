@@ -1,5 +1,6 @@
 import hashlib
 from io import BytesIO
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -13,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.config import see_api_key, web_admin_ids
 from backend.database import session_scope
 from backend.gallery import GalleryImage
-from backend.gallery_query import gallery_page
+from backend.gallery_query import Shuffle, gallery_page, shuffled_page
 from backend.web_account import require_origin, require_user
 
 router = APIRouter(prefix="/image")
@@ -25,18 +26,32 @@ REPEATED = "Image upload repeated limit, this image exists at: "
 @router.get("")
 def gallery(request: Request, response: Response, category: str = "", mine: bool = False,
             keyword: str = Query("", max_length=32),
-            before: int | None = Query(None, gt=0, le=2147483647), user_id: UUID = Depends(require_user)):
+            before: int | None = Query(None, gt=0, le=2147483647),
+            sort: Literal["latest", "random"] = "latest",
+            cursor: str | None = Query(None, max_length=43, pattern=r"^[0-9]+(\.[0-9]+){3}$"),
+            user_id: UUID = Depends(require_user)):
     response.headers["Cache-Control"] = "private, no-store"
     admin = str(user_id) in web_admin_ids()
-    query = gallery_page(category, keyword, before, PAGE + 1, owner=user_id if mine else None, with_owner=True)
+    owner = user_id if mine else None
+    if (sort == "random" and before is not None) or (sort == "latest" and cursor is not None):
+        raise HTTPException(422, "分页参数与排序方式不匹配")
+    try:
+        order = Shuffle.parse(cursor) if cursor else None
+    except ValueError:
+        raise HTTPException(422, "无效的图库分页参数") from None
     with session_scope(request.app.state.engine) as session:
-        rows = session.execute(query).all()
-        page = rows[:PAGE]
+        if sort == "random":
+            page, following = shuffled_page(session, category, keyword, owner, order, PAGE)
+        else:
+            query = gallery_page(category, keyword, before, PAGE + 1, owner=owner, with_owner=True)
+            rows = session.execute(query).all()
+            page = rows[:PAGE]
+            following = page[-1].id if len(rows) > PAGE else None
         return {
             "items": [{"id": row.id, "url": row.url, "category": row.category,
                        "mine": row.owner_id == user_id,
                        "can_delete": admin or row.owner_id == user_id} for row in page],
-            "next": rows[PAGE - 1].id if len(rows) > PAGE else None,
+            "next": following,
             "categories": sorted({row.category for row in page}),
             "upload": bool(see_api_key()),
         }
