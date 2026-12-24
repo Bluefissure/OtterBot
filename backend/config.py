@@ -170,8 +170,3 @@ def web_admin_ids() -> Iterator[str]:
 
 def see_api_key() -> SecretStr:
     return SecretStr(os.getenv("SEE_API_KEY", "").strip())
-
-
-def public_bots_file() -> Path | None:
-    path = os.getenv("OTTERBOT_PUBLIC_BOTS_FILE")
-    return Path(path) if path else None

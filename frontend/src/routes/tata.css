@@ -12,7 +12,7 @@
 }
 .tata .filters button[aria-pressed=true]::after { background: var(--accent); }
 .tata :is(h2, p) { padding: 0; margin: 0; text-align: left; }
-.tata :is(h2, .tata-badge, .tata-row, .tata-actions, .tata-profile, .tata-id, .tata-flags, .tata-command, .tata-status) {
+.tata :is(h2, .tata-badge, .tata-row, .tata-actions, .tata-profile, .tata-command) {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
 }
 .tata h2 { font-size: 20px; line-height: 1.45; }
@@ -28,33 +28,17 @@
 }
 .tata-official, .tata-guide > :first-child { background: linear-gradient(110deg, var(--sea), var(--foam)); }
 .tata .tata-profile { gap: 16px; flex-wrap: nowrap; }
-.tata-profile img, .tata .tata-icon { width: 68px; height: 68px; border-radius: 50%; flex: none; }
+.tata-profile img { width: 68px; height: 68px; border-radius: 50%; flex: none; }
 .tata-profile img { background: #fff9; object-fit: cover; }
-.tata-icon { display: grid; place-items: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.tata-icon svg { width: 50%; height: 50%; }
 .tata .tata-badge { color: var(--accent); gap: 4px; font-size: 13px; white-space: nowrap; }
 .tata .tata-row { justify-content: space-between; width: 100%; margin-top: auto; }
 .tata-primary, .tata-secondary { padding: 10px 16px; border-radius: 12px; }
 .tata-primary { background: #086f9b; color: white; }
 .tata-secondary { color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent); }
 .tata-text, .tata-copy { color: var(--accent); min-height: 36px; }
-.tata .tata-heading { margin: 26px 0 14px; }
-.tata-heading h2 { font-size: 18px; }
-.tata-heading h2 svg { color: var(--accent); width: 22px; height: 22px; }
-.tata-heading h2 span { font-size: 14px; color: var(--muted); }
-.tata-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 16px; }
-.tata-community-card { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; padding: 18px; border: 1px solid var(--line); border-radius: 18px; }
-.tata-community-card:hover { border-color: var(--accent); }
-.tata-community-card .tata-icon { width: 48px; height: 48px; }
-.tata-identity { min-width: 0; overflow-wrap: anywhere; }
-.tata-id, .tata-flags, .tata-status { color: var(--muted); font-size: 14px; }
-.tata-id span, .tata-command code { user-select: all; font-variant-numeric: tabular-nums; }
-.tata .tata-id, .tata .tata-copy { gap: 5px; }
-.tata .tata-copy { font-size: 13px; }
+.tata-command code { user-select: all; font-variant-numeric: tabular-nums; }
+.tata .tata-copy { gap: 5px; font-size: 13px; }
 .tata-copy svg { width: 14px; height: 14px; }
-.tata-flags { grid-column: 1 / -1; }
-.tata-flags span { background: var(--tint); font-size: 13px; padding: 3px 8px; border-radius: 8px; }
-.tata .tata-status { justify-content: center; background: var(--tint); border-radius: 16px; padding: 24px 16px; }
 .tata-guide { display: grid; grid-template-columns: 1fr 1.35fr; align-items: start; gap: clamp(24px, 4vw, 64px); }
 .tata-guide > :first-child { gap: 16px; }
 .tata-command { border-bottom: 1px solid var(--line); padding: 10px 0; font-size: 14px; }
@@ -74,6 +58,4 @@
   .tata .tata-row, .tata .tata-actions { gap: 6px; }
   .tata-primary, .tata-secondary { padding: 10px; }
   .tata-content :is(a, button) { font-size: 13px; gap: 4px; }
-  .tata .tata-heading { margin: 16px 0 8px; }
-  .tata-community-card { padding: 14px; }
 }

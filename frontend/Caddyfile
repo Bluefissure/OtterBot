@@ -31,7 +31,7 @@
 	@ambiguous expression `{http.request.orig_uri}.matches("(?i)^[^?]*(//|/[.]{1,2}(/|[?]|$)|%2f|%5c|%2e)")`
 	@spa path_regexp spa `^/(index[.]html|(tata|quest|hunt|image|links|developer|admin|account(/groups)?)/?)?$`
 	@readonly expression `"{$READ_ONLY:0}" != "0"`
-	@private not path_regexp public `^/api/(quest/(search|[0-9]+(/path/[0-9]+)?)|tata|image|account/(status|me))$`
+	@private not path_regexp public `^/api/(quest/(search|[0-9]+(/path/[0-9]+)?)|image|account/(status|me))$`
 	@huntEvents expression `{http.request.method} == "GET" && {http.request.orig_uri}.matches("^/api/hunt/events[?]world_id=[1-9][0-9]*(,[1-9][0-9]*){0,63}$")`
 	@large expression `{http.request.header.Content-Length} != "" && int({http.request.header.Content-Length}) > 20971520`
 	@unknown not host localhost 127.0.0.1 {$WEB_HOST:v2.xn--v9x.net}

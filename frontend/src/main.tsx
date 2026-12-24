@@ -3,7 +3,6 @@ import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useMatch, useSea
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react'
 import { ArrowUpRight, BookOpen, Coffee, Compass, Map, MessagesSquare, Moon, Search, Sparkles, Sun, X } from 'lucide-react'
 import './style.css'
-import './routes/directory'
 
 function lazyPage(load: () => Promise<{ default: ComponentType }>) {
   return lazy(async () => {
