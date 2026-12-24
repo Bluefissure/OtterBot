@@ -8,11 +8,13 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from redis.asyncio import Redis
-from sqlalchemy import insert, select, update
+from sqlalchemy import delete, insert, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.schema import CreateSchema, DropSchema
 from starlette.testclient import TestClient
 
 from backend.database import Base, make_engine
+from backend.gallery import GalleryImage
 from backend.game_version import GameVersion
 from backend.game_weather import GameWeather, GameWeatherRate, GameWeatherRateEntry, GameWeatherZone
 from backend.identity import User
@@ -64,6 +66,31 @@ class MCPServerTests(unittest.TestCase):
         with self.engine.begin() as db:
             db.execute(insert(MCPPermission).values(client_id=self.client_id, tool='hunt_history'))
 
+    def test_transport_compatibility(self):
+        headers = {'Authorization': f'Bearer {self.keys[0]}'}
+        del self.http.headers['accept']
+        init = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+            'protocolVersion': '2025-11-25', 'capabilities': {}, 'clientInfo': {'name': 'test', 'version': '1'},
+        }}
+        for path in ('/mcp', '/mcp/'):
+            response = self.http.post(path, headers=headers, json=init, follow_redirects=False)
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()['result']['serverInfo']['version'])
+        for header, value, expected in [('Accept', 'text/plain', 406), ('Origin', 'https://other.test', 403)]:
+            response = self.http.post('/mcp', headers={**headers, header: value}, json=init)
+            self.assertEqual(response.status_code, expected)
+
+    def test_audit_failure_does_not_disclose_results_or_mask_rejections(self):
+        self.grant()
+        with patch('backend.mcp_server.audit', side_effect=SQLAlchemyError('private')):
+            for name, arguments, code in [('unknown', {}, -32003), ('hunt_history', {}, -32602),
+                                          ('hunt_history', {'world_id': 1044}, -32603)]:
+                result = self.rpc('tools/call', name=name, arguments=arguments).json()
+                self.assertEqual(result['error']['code'], code)
+                self.assertNotIn('private', str(result))
+                self.assertNotIn('result', result)
+            self.assertEqual(result['error']['message'], 'Audit unavailable')
+
     def test_grants_and_disable_apply_without_reconnecting(self):
         self.assertEqual(self.rpc(key=None).status_code, 401)
         self.assertEqual(self.rpc().json()['result']['tools'], [])
@@ -76,6 +103,21 @@ class MCPServerTests(unittest.TestCase):
             db.execute(update(MCPClient).values(status='disabled'))
             self.assertEqual(set(db.scalars(select(MCPUsageLog.status))), {'forbidden', 'ok'})
         self.assertEqual(self.rpc(key=1).status_code, 401)
+
+    def test_input_errors_name_the_field_without_echoing_values(self):
+        with self.engine.begin() as db:
+            db.execute(insert(MCPPermission), [
+                {'client_id': self.client_id, 'tool': tool} for tool in ('weather_forecast', 'fishing_windows')
+            ])
+        for tool in self.rpc().json()['result']['tools']:
+            limit = tool['inputSchema']['properties']['limit']
+            self.assertEqual((limit['minimum'], limit['maximum']), (1, 12))
+        for args, hint in [({}, 'territory'), ({'territory': '海港', 'limit': 'private'}, 'integer'),
+                           ({'territory': '海港', 'limit': 99}, '12')]:
+            error = self.rpc('tools/call', name='weather_forecast', arguments=args).json()['error']
+            self.assertEqual(error['code'], -32602)
+            self.assertIn(hint, error['message'])
+            self.assertNotIn('private', error['message'])
 
     def test_independent_game_grants_and_market_weight(self):
         with self.engine.begin() as db:
@@ -91,6 +133,24 @@ class MCPServerTests(unittest.TestCase):
             reply = self.rpc('tools/call', name='market_price', arguments={'world_id': 1044, 'item_id': 2})
             self.assertEqual(reply.json()['error']['code'], -32029)
             self.assertEqual(acquire.call_args.args[-1], 5)
+
+    def test_gallery_grants_are_independent_and_hide_uploader(self):
+        url = 'https://i.loli.net/example.png'
+        with self.engine.begin() as db:
+            user = db.scalar(select(MCPClient.owner_id).where(MCPClient.id == self.client_id))
+            db.execute(insert(GalleryImage).values(id=1, owner_id=user, category='海边', url=url))
+            db.execute(insert(MCPPermission).values(client_id=self.client_id, tool='gallery_search'))
+        tools = self.rpc().json()['result']['tools']
+        self.assertEqual([tool['name'] for tool in tools], ['gallery_search'])
+        self.assertIn('NSFW', tools[0]['description'])
+        result = self.rpc('tools/call', name='gallery_search', arguments={'keyword': '海'}).json()
+        self.assertEqual(result['result']['structuredContent']['result'],
+                         [{'id': 1, 'url': url, 'category': '海边'}])
+        for name, args in [('gallery_random', {}), ('gallery_image', {'image_id': 1, 'include_image': True})]:
+            self.assertEqual(self.rpc('tools/call', name=name, arguments=args).json()['error']['code'], -32003)
+        with self.engine.begin() as db:
+            db.execute(delete(MCPPermission).where(MCPPermission.client_id == self.client_id))
+        self.assertEqual(self.rpc('tools/call', name='gallery_search', arguments={}).json()['error']['code'], -32003)
 
     def test_weather_publication_and_audit(self):
         args = {'territory': '海港', 'limit': 1}
@@ -120,6 +180,9 @@ class MCPServerTests(unittest.TestCase):
             **args, 'weather': '薄雾', 'start_hour': 0, 'end_hour': 24,
         }).json()['result']
         self.assertEqual(result['structuredContent']['result'][0]['previous_weather'], '薄雾')
+        unknown = self.rpc('tools/call', name='weather_forecast', arguments={'territory': '不存在'}).json()
+        self.assertEqual(unknown['error']['code'], -32602)
+        self.assertIn('territory', unknown['error']['message'])
         with self.engine.begin() as db:
             Base.metadata.tables[GameWeatherRateEntry.__tablename__].drop(db)
         self.assertEqual(self.rpc('tools/call', **forecast).json()['error']['message'], 'Weather catalog unavailable')
@@ -127,7 +190,7 @@ class MCPServerTests(unittest.TestCase):
             statuses = db.execute(select(MCPUsageLog.tool, MCPUsageLog.status)).all()
             self.assertCountEqual(statuses, [('weather_forecast', 'forbidden'), ('weather_forecast', 'error'),
                                              ('weather_forecast', 'ok'), ('fishing_windows', 'ok'),
-                                             ('weather_forecast', 'error')])
+                                             ('weather_forecast', 'error'), ('weather_forecast', 'error')])
 
     def test_unknown_tool_does_not_store_caller_input(self):
         self.grant()

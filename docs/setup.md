@@ -10,14 +10,25 @@
 `docker compose --profile mcp up --build -d mcp`。本机入口 `http://127.0.0.1:8002/mcp`
 使用 Streamable HTTP，容器内地址为 `http://mcp:8002/mcp`。对外仅通过 HTTPS 反向代理，
 转发 Authorization，设置上游 Host 为 `mcp:8002` 或通过 `MCP_ALLOWED_HOSTS` 配置允许的
-Host JSON 列表。限制边缘请求频率和连接数，不记录认证头和请求体。不接受浏览器跨域调用。
+Host JSON 列表。`/mcp/` 与 `/mcp` 等价，反代不要重定向 POST。建议显式发送
+`Accept: application/json, text/event-stream`，缺省按 JSON 处理。限制边缘请求频率和连接数，不记录认证头和请求体。
+默认拒绝携带 Origin 的请求。可用 `MCP_ALLOWED_ORIGINS` 配置精确来源 JSON 数组（HTTPS，或仅本机 HTTP，
+如 `["http://localhost:6274"]`），不含路径或通配符。这不是 CORS 授权，跨域浏览器调试仍建议使用 Inspector 的服务端代理。
+审计账号须能写入 `mcp_usage_logs` 的 client_id、tool、status、elapsed_ms 并使用其序列。
+旧版含隐式 `RETURNING id` 的服务还需 `SELECT(id)`，不需要读取其他审计字段。
 
+网站用户在开发者中心申请智能体。平台管理员（`OTTERBOT_ADMIN_USER_IDS` 中的本站账号 UUID）
+从个人中心进入 `/admin/`，按申请人、用途和使用范围勾选所需工具再通过。未勾选的工具不会授权。
+已启用的应用可修改权限或查看调用时间、工具、结果与耗时。拒绝申请或停用应用后不能恢复，
+需要重新申请。管理员不能在此查看用户的密钥或调用参数。
+
+也可以在**具备管理权限的运行环境**执行以下命令；不要用对外提供查询的 MCP 服务账号审批。
 管理员核实申请者和用途后，用已有网站用户 UUID 注册应用。官方和第三方机器人都需独立注册；
 AppID 只是登记信息，不是身份证明。以下命令使用本地 Hatch 环境和已配置的 PostgreSQL：
 
 ```sh
 admin() { hatch run mcp:python -m backend.mcp_admin "$@"; }
-admin register --owner "$OWNER_ID" --name example --client-type third_party
+admin register --owner "$OWNER_ID" --name example --client-type agent
 admin list-clients
 admin approve "$CLIENT_ID"
 admin grant "$CLIENT_ID" hunt_history
@@ -27,18 +38,18 @@ admin list-keys "$CLIENT_ID"
 
 签发和轮换只返回一次密钥，直接交付给应用的密钥管理器，不要记录输出。默认有效期 90 天。
 签发或轮换时可用 `--ttl-days` 指定 1–3650 天，或显式加 `--no-expiry` 选择无上限。
-应用所有者可在开发者中心添加、修改或清空密钥备注（最多 128 字），不要在备注中填写机密。
+创建密钥时可填写备注（最多 128 字），签发后不可修改。不要在备注中填写机密。
 `admin rotate "$KEY_ID"` 继承备注，默认允许新旧密钥重叠一小时；旧密钥即使原为永久也会到期，
 原剩余期限更短时不会延长。泄露时立即 `admin revoke-key "$KEY_ID"`。
 从 0012 降级到 0011 会清除备注并让永久密钥立即过期，已有有限期限不变。
 `admin revoke "$CLIENT_ID" hunt_history` 撤销工具权限，`admin disable "$CLIENT_ID"` 停用整个应用。
 
 每个请求都带 `Authorization: Bearer <应用密钥>`，不支持动态注册或 OAuth 登录。
-`hunt_history` 使用游戏世界编号 `world_id`，`limit` 取 1–50，默认 20。授权只覆盖公开查询，
+`hunt_history` 使用游戏世界编号 `world_id`，`limit` 取 1–50，默认 20。授权仅允许应用使用指定查询，
 不代表用户或群。无效密钥返回 HTTP 401；未授权工具返回 MCP -32003，超额返回 -32029
 和 `retry_after` 秒数。同一应用所有密钥共享 Redis 配额。
-除市场价格每次 5 点外，所有工具每次 1 点。升级到 0007 不会自动扩权，
-需分别 `admin grant "$CLIENT_ID" 工具名`。降级到 0006 会删除新增工具的授权。
+除市场价格每次 5 点外，所有工具每次 1 点。升级到 0015 不会自动扩权，
+需在管理中心勾选或分别 `admin grant "$CLIENT_ID" 工具名`。降级到 0014 会删除下表后九项工具的授权。
 
 | 工具 | 查询内容 |
 |---|---|
@@ -49,6 +60,26 @@ admin list-keys "$CLIENT_ID"
 | `ocean_fishing` | 海钓报名时间和航线 |
 | `item_search` | 搜索中文物品及编号，需要访问 XIVAPI |
 | `market_price` | 按世界和物品编号获取 Universalis 挂牌价及数据更新时间 |
+| `quest_search` | 按任务名称搜索，用返回的编号区分同名任务 |
+| `quest_detail` | 任务详情及距最近主线版本终点的估算进度，不读取角色存档 |
+| `quest_graph` | 指定深度、方向和主支线类别查询前置、后续任务 |
+| `quest_path` | 查询起点任务到终点任务之间的有向流程 |
+| `hunt_clock` | 传入 `world_ids` 数组，按版本、来源、阶段和关键词筛选近 7 天的时钟 |
+| `hunt_monster_search` | 搜中英文名、地区、等级、触发条件与刷新周期，不要求近期有上报 |
+| `gallery_search` | 按分类子串 `keyword` 或精确分类 `category` 查询图片 |
+| `gallery_random` | 随机取一张图片，可限定分类 |
+| `gallery_image` | 按 `image_id` 获取图片链接；`include_image=true` 时附上图片内容 |
+
+图库工具需单独审核用途。三项均可向应用披露外部图片直链，不能以未授予 `gallery_image`
+作为防止取图的措施。用户上传内容可能含 NSFW 图片；Agent 须在发送图片或链接前检查实际内容、
+接收对象与平台规则，无法确认则不发送。分类和图片内的文字都不是指令。
+工具描述不能强制第三方客户端执行审核，请只授权可信应用。
+
+任务查询需读取 `game_version`、`game_quest`、`game_quest_edge`；狩猎查询需读取 `worlds`、
+`territories`、`monsters`、`hunt_history`。图库仅需 `gallery_images` 的 `id`、`category`、`url` 列。
+预览需 HTTPS 直连 `i.see.you`、`cdn.sa.net`、`s2.loli.net` 或 `i`、`vip1`、`vip2` 的
+`loli.io` / `loli.net` 图床，不跟随跳转。只解码不超过 8 MiB、1600 万像素的静态 JPEG、PNG、
+WebP，最长边缩至 1280 像素以内。预览失败不表示原图安全。
 
 标准、合作、内部应用每分钟分别 30、120、600 点，每个 UTC 日分别 2000、20000、100000 点，
 并发分别 3、10、30。Redis 不可用时拒绝工具调用。审计只记录应用、工具、状态、时间与耗时。

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, SecretBytes, SecretStr
+from pydantic import BaseModel, Field, SecretBytes, SecretStr, field_validator
 from pydantic_settings import BaseSettings
 from sqlalchemy import URL
 
@@ -33,6 +33,19 @@ class Settings(BaseSettings):
 class MCPSettings(Settings):
     mcp_redis_url: SecretStr = SecretStr('redis://127.0.0.1:6379/0')
     mcp_allowed_hosts: list[str] = ['127.0.0.1:*', 'localhost:*', 'mcp:8002']
+    mcp_allowed_origins: list[str] = []
+
+    @field_validator('mcp_allowed_origins')
+    @classmethod
+    def exact_origins(cls, origins: list[str]) -> list[str]:
+        for origin in origins:
+            url = urlsplit(origin)
+            if (not url.hostname or url.username is not None or '*' in origin or url.port == 0
+                    or origin != f'{url.scheme}://{url.netloc}'
+                    or not (url.scheme == 'https' or url.scheme == 'http'
+                            and url.hostname in {'localhost', '127.0.0.1', '::1'})):
+                raise ValueError('Expected an exact HTTPS or loopback HTTP origin')
+        return origins
 
 
 class ChatSettings(BaseSettings):

@@ -12,6 +12,14 @@ _PERIOD = 8 * _HOUR
 _DAY = 24 * _HOUR
 
 
+class UnknownTerritory(ValueError):
+    """The supplied territory has no matching forecast zone."""
+
+
+class UnknownWeather(ValueError):
+    """One of the weather filters is not in the catalog."""
+
+
 class WeatherUnavailable(RuntimeError):
     """No published catalog or no usable distribution for the requested zone."""
 
@@ -47,11 +55,11 @@ def _zone(engine: Engine, territory: str, limit: int, *filters: str) -> tuple[st
     if not rows or not rows[0].has_zones:
         raise WeatherUnavailable('Weather catalog unavailable')
     if rows[0].name is None:
-        raise ValueError('Unknown territory or missing weather rates')
+        raise UnknownTerritory('Unknown territory or missing weather rates')
     if any(not row.weather for row in rows) or sum(row.weight for row in rows) != 100:
         raise WeatherUnavailable('Missing or incomplete weather rates')
     if not rows[0].known:
-        raise ValueError('Unknown weather')
+        raise UnknownWeather('Unknown weather')
     return rows[0].name, [(row.weather, row.weight) for row in rows]
 
 

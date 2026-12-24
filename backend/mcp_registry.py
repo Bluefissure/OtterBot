@@ -58,6 +58,9 @@ class MCPAPIKey(Base):
 TOOL_COSTS = {
     "hunt_history": 1, "world_search": 1, "weather_forecast": 1,
     "fishing_windows": 1, "ocean_fishing": 1, "item_search": 1, "market_price": 5,
+    "quest_search": 1, "quest_detail": 1, "quest_graph": 1, "quest_path": 1,
+    "hunt_clock": 1, "hunt_monster_search": 1,
+    "gallery_search": 1, "gallery_random": 1, "gallery_image": 1,
 }
 
 
@@ -118,6 +121,7 @@ def audit(engine: Engine, client_id: UUID, tool: str, status: str, elapsed_ms: i
     if (tool != "unknown" and tool not in TOOL_COSTS) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", status):
         raise ValueError("Invalid MCP usage labels")
     with engine.begin() as db:
-        db.execute(insert(MCPUsageLog).values(
+        # An audit writer does not need SELECT(id) for an implicit RETURNING.
+        db.execute(insert(MCPUsageLog).inline().values(
             client_id=client_id, tool=tool, status=status, elapsed_ms=elapsed_ms,
         ))

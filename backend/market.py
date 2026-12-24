@@ -3,8 +3,13 @@
 import asyncio
 from itertools import islice
 import json
+from typing import Annotated
 
 import httpx
+from pydantic import Field
+
+MarketLimit = Annotated[int, Field(ge=1, le=10)]
+MarketId = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 
 _ITEM_SEARCH = "https://xivapi-v2.xivcdn.com/api/search"
@@ -55,7 +60,7 @@ async def _fetch(url: str, params: dict[str, str | int]) -> dict:
     return data
 
 
-async def item_search(query: str, limit: int = 5) -> list[dict]:
+async def item_search(query: Annotated[str, Field(min_length=1, max_length=100)], limit: MarketLimit = 5) -> list[dict]:
     """Find CN game item IDs by literal substring of the Chinese item name."""
     _check_limit(limit)
     if not isinstance(query, str) or not 1 <= len(query) <= 100 or not query.isprintable() or not query.strip():
@@ -81,7 +86,7 @@ async def item_search(query: str, limit: int = 5) -> list[dict]:
     return items
 
 
-async def market_price(world_id: int, item_id: int, limit: int = 5) -> dict:
+async def market_price(world_id: MarketId, item_id: MarketId, limit: MarketLimit = 5) -> dict:
     """Return current listings in Universalis order and the upload time in Unix milliseconds."""
     _check_limit(limit)
     if not _valid_id(world_id) or not _valid_id(item_id):

@@ -1,6 +1,9 @@
 """FFXIV ocean fishing registration windows from the legacy /ofish rotation."""
 
 from time import time
+from typing import Annotated
+
+from pydantic import Field
 
 
 _INTERVAL = 2 * 3600
@@ -34,7 +37,7 @@ _DESCRIPTIONS = {
 }
 
 
-def ocean_fishing(limit: int = 3) -> list[dict]:
+def ocean_fishing(limit: Annotated[int, Field(ge=1, le=12)] = 3) -> list[dict]:
     """Return 1–12 windows, including open registration, in Unix seconds [start, end)."""
     if type(limit) is not int or not 1 <= limit <= 12:
         raise ValueError("limit must be an integer from 1 to 12")

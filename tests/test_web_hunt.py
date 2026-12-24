@@ -82,7 +82,7 @@ class WebHuntTests(unittest.TestCase):
         self.client.cookies.set(SESSION, "valid")
         self.enterContext(patch("backend.web_hunt.time", return_value=NOW))
         with engine.begin() as db:
-            user_id = uuid4()
+            self.user_id = user_id = uuid4()
             db.execute(insert(User).values(id=user_id))
             db.execute(insert(WebSession), [
                 dict(token_hash=digest(token), user_id=user_id, expires_at=datetime.now(UTC) + timedelta(days=days))
@@ -131,6 +131,13 @@ class WebHuntTests(unittest.TestCase):
                     else:
                         self.assertEqual(result.status_code, 401)
                         self.assertEqual(result.json(), {"detail": "请先登录"})
+
+    def test_notification_test_access_is_not_shared_with_world_data(self):
+        for admin in (True, False):
+            with patch.dict(os.environ, OTTERBOT_ADMIN_USER_IDS=str(self.user_id if admin else uuid4())):
+                for result in (self.client.get("/api/hunt"), self.client.post("/api/hunt", json={})):
+                    self.assertIs(result.json()["can_test_notifications"], admin)
+                    self.assertNotIn(str(self.user_id), result.text)
 
     def test_default_world_and_explicit_selection(self):
         self.assertEqual(self.client.get("/api/hunt").json()["world_id"], 1044)

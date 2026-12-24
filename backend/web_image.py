@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.config import see_api_key, web_admin_ids
 from backend.database import session_scope
 from backend.gallery import GalleryImage
+from backend.gallery_query import gallery_page
 from backend.web_account import require_origin, require_user
 
 router = APIRouter(prefix="/image")
@@ -27,17 +28,9 @@ def gallery(request: Request, response: Response, category: str = "", mine: bool
             before: int | None = Query(None, gt=0, le=2147483647), user_id: UUID = Depends(require_user)):
     response.headers["Cache-Control"] = "private, no-store"
     admin = str(user_id) in web_admin_ids()
-    query = select(GalleryImage)
-    if mine:
-        query = query.where(GalleryImage.owner_id == user_id)
-    if category:
-        query = query.where(GalleryImage.category == category)
-    if term := keyword.strip():
-        query = query.where(GalleryImage.category.icontains(term, autoescape=True))
-    if before:
-        query = query.where(GalleryImage.id < before)
+    query = gallery_page(category, keyword, before, PAGE + 1, owner=user_id if mine else None, with_owner=True)
     with session_scope(request.app.state.engine) as session:
-        rows = session.scalars(query.order_by(GalleryImage.id.desc()).limit(PAGE + 1)).all()
+        rows = session.execute(query).all()
         page = rows[:PAGE]
         return {
             "items": [{"id": row.id, "url": row.url, "category": row.category,
