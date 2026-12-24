@@ -59,7 +59,9 @@ handle；只读联调不要添加这两个入口。禁用访问日志和包含�
 request_body {
     max_size 20971520
 }
-handle /mcp {
+@mcp path /mcp /mcp/
+handle @mcp {
+    rewrite * /mcp
     reverse_proxy 127.0.0.1:8002 {
         header_up Host mcp:8002
         header_up -Forwarded
@@ -145,11 +147,13 @@ PG_VOLUME=example-pg18
 REDIS_VOLUME=example-redis
 RABBIT_VOLUME=example-rabbit
 PG_SOCKET_DIR=/srv/example/pgsocket
-GROUP_UID=65534
-GROUP_GID=65534
+GROUP_UID=61542
+GROUP_GID=61542
 WEB_NET=10.217.62
 GROUP_NET=10.217.63
 PUSH_NET=10.217.64
+MCP_NET=10.217.86
+OTTERBOT_MCP_IMAGE=otterbot-mcp:release-1
 OTTERBOT_API_IMAGE=otterbot-api:release-1
 OTTERBOT_API_GREEN_IMAGE=otterbot-api:release-2
 OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
@@ -160,23 +164,32 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
   cookie、vhost 和队列，不要因节点名变化误启空节点。`PG_SOCKET_DIR` 是原有专用套接字目录，
   读写挂到 `/var/run/postgresql`，不是数据备份。禁止双挂写入、用空卷代替或自动初始化。
 - `GROUP_UID`、`GROUP_GID` 必须与宿主原有 `/run/ob-group-registry` 的属主、属组相符；
-  宿主启动时先重建专用目录（0700），仅 `group-worker` 同路径读写，创建 `events.sock`（0600）。
+  宿主启动时先重建专用目录（0700），仅 `background` 中的 `group-worker` 同路径读写，创建 `events.sock`（0600）。
   保持旧端唯一事件发送路径；停机期间数据报可能丢失，不要另启消费者。
-- 网段参数是互不重叠、未占用的私网 IPv4 前三段，各用 `.0/28`。API 只监听 `WEB_NET.5:8001`（蓝）
+- 网段参数为互不重叠的私网 IPv4 前三段。WEB 和 MCP 各预留首个 /28，GROUP 和 PUSH 分别预留前两个和前七个 /28。
+  API 只监听 `WEB_NET.5:8001`（蓝）
   或 `WEB_NET.6:8001`（可选绿，各自独占地址），
   仅信任 `WEB_NET.1`。宿主必须隔离非受信进程，确认 Caddy 来源确为该网关，覆盖来访转发头；
   按原站点保留旧回调和受保护路由，核对登录门禁、图库 GET 与写操作的分流，禁止匿名回退。
-- `GROUP_NET.2`（蓝）和专留的 `.6`（绿）经 `.4` 到 `graph.qq.com`，与 `.3`（登记）经 `.5` 到 `api.bot.qq.com`。
-  `.3` 不可访问 `.4`；两个网络的 `.6` 不得分给其他服务。
-  `PUSH_NET.2`（worker）经 `.3` 至 `.7` 依次到 `bots.qq.com`、`api.sgroup.qq.com`、
-  `api.ffxivsonar.com`、`bluefissure.cn`、`nest.garlandtools.cn`。每个代理仅接受指定源，固定目标 TCP 443，
-  不解密 TLS，不按路径过滤。不得为 SMTP、图床上传或代理故障增设直连。Bird MQTT 和 Sonar WSS
-  分用独立出口网，不接消息网；切换前另核对宿主出站规则与获准源站，独立桥本身不是域名白名单。
+- `egress` 仅连接九个内部目的网和独立外联网，不接数据库。`GROUP_NET` 下 `.2/.6`（蓝/绿）经 `.4` 到
+  `graph.qq.com`；`.18/.22`（蓝/绿）及 `.19`（登记）经 `.21` 到 `api.bot.qq.com`。
+  `PUSH_NET` 下仅发送器经 `.3/.20/.37/.54/.71` 分别到 `bots.qq.com`、`api.sgroup.qq.com`、
+  `api.ffxivsonar.com`、`bluefissure.cn`、`nest.garlandtools.cn`。每条路只接受指定源。共享服务重启会同时中断所有出口。
+  `background` 经 `.83/.99` 长连接至 `tree.garlandtools.cn:443`、`api.ffxivsonar.com:443`。
+  不解密 TLS，不按路径过滤。不得为 SMTP、图床上传或代理故障增设直连。各后台进程共享容器网络，
+  都能接触数据库、消息总线和以上两个源及 QQ 群出口；进程间隔离的是凭据和文件，不是网络。
 
 ### 服务变量
 
-在 `/etc/otterbot/secrets/` 按下表创建相互独立的 `<服务名>.env`（仅部署管理员可读，按 Compose
-env_file 语法写入，字面值用单引号）。仅同一网站角色的 `api`、`api-green` 共用 `api.env`。
+在 `/etc/otterbot/secrets/` 按下表创建相互独立的 `<角色名>.env`。仅同一网站角色的 `api`、`api-green`
+共用 `api.env`。独立服务按 Compose env_file 语法写入，字面值用单引号。
+`background` 按原角色名只读挂载五份 dotenv 文件和 `bird.json`，由监督进程检查文件权限后降权启动。
+五份 dotenv 仅允许表列变量（不展开 `${...}`）。文件须为普通文件，权限 0400 或 0600，属主和属组分别为：
+`group-worker` 用 GROUP_UID/GROUP_GID，`bird` 和 `bird.json` 用 65534:65534，`sonar` 用 61543:61543，
+`publisher` 用 61544:61544，`hunt-retention` 用 61545:61545。登记账号不得为 root 或与其他角色重合。
+宿主密钥目录只允许部署管理员进入，核对容器 UID 映射。挂载缺失或权限不符时整组拒启。
+若 QQ 授权由独立服务管理，可将三项 QQ 配置单独只读挂载为 `/run/roles/group-qq.env`，
+属主、属组、权限与 `group-worker.env` 相同。此时 `group-worker.env` 仅提供数据库配置，不允许重复覆盖。
 不要跨角色复用整份文件、从运行容器导出或把 `compose config` 展开结果写入日志。
 **PG 客户端**各给 `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`，非默认端口另给 `POSTGRES_PORT`；
 `POSTGRES_HOST=db` 由编排设置。各自使用既有最小权限角色，不使用库主或迁移角色。
@@ -189,10 +202,11 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
 | `redis` | 无必填变量，可为空文件；保留 AOF，独立内网，不向应用分发 Redis 凭据 |
 | `rabbit` | 沿用原卷的节点配置与授权，可为空文件；不靠默认用户变量重置已有用户 |
 | `api` | PG 客户端（网站）、`OTTERBOT_WEB_ORIGIN`、`OTTERBOT_QQ_CONNECT_APP_ID`、`OTTERBOT_QQ_CONNECT_APP_SECRET`、`OTTERBOT_QQ_CONNECT_REDIRECT_URI`、`OTTERBOT_QQ_BRIDGE_SECRET`（与宿主旧站桥配对）、下行群应用三项；按需 `OTTERBOT_ADMIN_USER_IDS` |
+| `mcp` | 独立 PG 客户端、`MCP_REDIS_URL`（主机 `redis`，使用现有 MCP 缓存卷）、`MCP_ALLOWED_HOSTS`，可选 `MCP_ALLOWED_ORIGINS`；宿主 Caddy 将 `/mcp`、`/mcp/` 内部重写为 `/mcp` 转至 `MCP_NET.5:8002`，设置 Host `mcp:8002`，不转发 Cookie |
 | `group-worker` | PG 客户端（仅登记所需列和序列）、`QQ_APP_ID`、`QQ_APP_SECRET`、`OTTERBOT_GROUP_UNION_ISSUER`；不授予登录桥密钥 |
 | `hunt-retention` | PG 客户端（过期清理） |
 | `bird` | PG 客户端（Bird 历史及 outbox 入队）；另将 MQTT 配置 `bird.json` 单文件只读挂到 `/run/bird/config.json`，仅授权容器 UID 65534 读取 |
-| `sonar` | PG 客户端（Sonar 历史及 outbox 入队）；可选 `SONAR_API`，仅批准的 WSS 地址 |
+| `sonar` | PG 客户端（Sonar 历史及 outbox 入队）；生产编排使用默认 WSS 地址 |
 | `publisher` | PG 客户端（读待发 ID、记发布）、`AMQP_URL`（专用 vhost、发布角色，主机 `pushmq`） |
 | `worker` | PG 客户端（订阅、投递认领）、独立 `AMQP_URL`（消费及重试、死信发布）、`QQ_APP_ID`、`QQ_APP_SECRET`、`QBOT_RELAY_URL`（获准的 HTTPS 图片中继）、`QBOT_RELAY_TOKEN`、`WATERMARK` |
 
@@ -202,30 +216,46 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
 
 ### 冷启动与恢复
 
-1. 先在受控构建环境以同一版本的 `Dockerfile.api`、`Dockerfile.relay` 构建并核对镜像；
-   部署机预置上述两个本地镜像及三种基础镜像。核对绑定、备份、数据库授权与迁移版本。以下简写仅用于生产文件：
+1. 先在受控构建环境以同一版本的 `Dockerfile.api`（分别构建 API、`ENVIRONMENT=mcp`）、`Dockerfile.relay` 构建并核对镜像；
+   部署机预置上述三个本地镜像及三种基础镜像。核对绑定、备份、数据库授权与迁移版本。以下简写仅用于生产文件：
    ```sh
    prod() { docker compose --env-file /etc/otterbot/production.conf -f docker-compose.prod.yml "$@"; }
    prod --profile push config --quiet
    ```
 2. 关闭发送和写入口，停旧单例与原卷使用者，保留回退材料。`prod up -d --no-build db redis rabbit`，
    确认三者健康、数据及队列正确。用单独获批的迁移身份核对 Alembic head，不由业务容器自动升级。
-3. 冷启动默认蓝槽：`prod up -d --no-build api group-worker hunt-retention`。若上次切至绿槽，则改用
-   `prod --profile green up -d --no-build api-green group-worker hunt-retention`，不要同时启动蓝槽。
-   核对两个群代理、登记套接字、保留任务与当前槽的 `/health/ready`。用宿主 Caddy 验证 HTTPS、登录、回调及访问控制后再切流。
-4. 推送须单独批准。核查旧接收器、发布及消费者均已停，确认水位、积压年龄、在途、死信、未确认投递与出口，
-   再 `prod --profile push up -d --no-build worker`，确认唯一消费者和五个代理就绪后，
-   `prod --profile push up -d --no-build publisher bird sonar`。逐源核验订阅、入队、确认和去重，不以进程存活代替业务验收。
-5. 宿主重启后先复核存储、目录、基础服务和入口。常驻服务 `unless-stopped`，日志使用 `local`（每容器 5 × 10 MiB）；
-   两个接收器自行退避，退出后查明原因再人工启动。发布与消费仅异常退出时最多自动重试三次，手动停机或宿主重启后
+3. 冷启动默认蓝槽：`prod up -d --no-build api mcp`。若上次切至绿槽，改用
+   `prod --profile green up -d --no-build api-green mcp`，不要同时启动蓝槽。
+   核对出口、MCP 未认证 POST 返回 401 与当前槽的 `/health/ready`。用宿主 Caddy 验证 HTTPS、登录、回调及访问控制后再切流。
+4. `push` 同时控制群登记、清理和推送。核查旧接收器、发布、消费者、登记和清理都已停，确认水位、
+   积压年龄、在途、死信、未确认投递与出口。授权后先 `prod --profile push up -d --no-build worker`，
+   确认唯一消费者和五条推送出口就绪，再 `prod --profile push up -d --no-build background`。
+   检查登记套接字、清理日志、双源订阅、入队、发布确认及去重。`background` 健康仅代表五个进程均存活至少两秒。
+5. 宿主重启后先复核存储、目录、基础服务和入口。日志使用 `local`（每容器 5 × 10 MiB）。`background`
+   不自动重启；两个接收器自行退避，进程退出后整组标记不健康，其他任务继续。排除拒绝原因后人工重启整组；
+   群登记、清理和发布进程退出时按 1–60 秒退避重启。独立消费容器仅异常退出时最多自动重试三次，宿主重启后
    重新执行推送审批检查。结果未知不重发。回退先停推送与写入，切回兼容入口，确认无双写再恢复原单例；
    不删卷、不降级数据库、不批量重放。
 
-### 0014 与版本门禁
+### 网站管理中心
+
+宿主反代需将 `/admin/` 和 `/admin` 加入 v2 网站页面列表，`/api/admin/*` 与其他私有 API
+一样仅走正常网站入口，不列入只读白名单。勿改旧站同名路径。在网站服务配置
+`OTTERBOT_ADMIN_USER_IDS`（逗号分隔的本站账号 UUID）；未配置时不授予任何账号管理权限。
+
+分权部署时，除原网站权限外，网站数据库角色需能读取 `mcp_clients` 的申请及状态字段，
+更新 `status, approved_at, updated_at`，读取 `mcp_usage_logs`，并对 `mcp_permissions`
+拥有 SELECT、INSERT、DELETE 和 UPDATE(tool)（用于行锁）。不要给 MCP 查询进程这些管理权限。
+在开放入口前用隔离申请验证审核、撤权和普通账号拒绝访问。
+
+### 数据库版本门禁
 
 `/health/ready` 要求库内唯一 revision 与镜像 head **完全相等**。先按各自镜像的 `alembic heads`
 和获准的只读 `alembic current` 核对；禁止改版本标记、放宽检查或用 `/health/live` 代替。
 
+- **0014 → 0015** 同样需要维护窗。0015 仅修改 `mcp_permissions` 的工具名约束，不自动授权。
+  即使不启动 MCP，网站也要使用与 0015 匹配的 API 镜像。先备份、暂停授权操作并排空旧 API，
+  由迁移角色升级；验证新 API 就绪、旧应用权限不变，再恢复入口。降级将删除九项新工具的授权。
 - **0013 → 0014 不是同 head 蓝绿**。0014 仅增加触发器及函数，表、列不变，旧 SQL 可用不等于旧 API 就绪。
   即使新旧容器都在运行，升级后 0013 的 readiness 也会返回 503。先在隔离恢复副本验收，
   备妥可在 0014 就绪的修复镜像和兼容的旧静态；安排维护窗，暂关入口、排空在途并协调所有写方。
@@ -271,7 +301,7 @@ Caddy 原生对 `text/event-stream` 逐次刷新；该路径全链路关闭缓�
 或开启 `push`。不重启登记、清理、接收器、发布或消费服务。仅在以下条件都满足时使用：
 
 1. 两槽均是预置的不可变版本，蓝用 `OTTERBOT_API_IMAGE`，绿用 `OTTERBOT_API_GREEN_IMAGE`。
-   **先**在单独维护窗使 `group-graph`、`group-bot` 使用支持 `.6` 的版本并核对防火墙；旧代理不接受绿槽，
+   **先**在单独维护窗切换到统一 `egress` 并核对防火墙，确认放行绿槽的 `.6` 和 `.22`，
    必要时只重建这两个代理，不得绕过出口。每槽一个进程，按默认值两槽为数据库预留至少
    `2 × (5 + 5 + 1) = 22` 个连接，另留其他服务和管理余量；QQ 限额跨槽合计，不能翻倍。
 2. 宿主由本地受限管理员管理，使用同一 Caddy 二进制、环境和本机受限管理端点，可手动 validate/reload。

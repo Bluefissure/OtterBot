@@ -1,4 +1,4 @@
-"""One fixed TLS passthrough per process. Never take a destination from the client."""
+"""One fixed TLS passthrough per internal interface; no client-selected destinations."""
 
 import argparse
 import asyncio
@@ -6,15 +6,21 @@ from functools import partial
 from ipaddress import IPv4Address
 
 # Listener, permitted client(s) on the internal /28, upstream. TLS stays end to end.
-_ROUTES = {
-    "group-graph": (4, (2, 6), "graph.qq.com"),
-    "group-bot": (5, (2, 3, 6), "api.bot.qq.com"),
-    "push-route3": (3, (2,), "bots.qq.com"),
-    "push-route4": (4, (2,), "api.sgroup.qq.com"),
-    "push-route5": (5, (2,), "api.ffxivsonar.com"),
-    "push-route6": (6, (2,), "bluefissure.cn"),
-    "push-route7": (7, (2,), "nest.garlandtools.cn"),
-}
+_GROUP = (
+    (4, (2, 6), "graph.qq.com"),
+    (21, (18, 19, 22), "api.bot.qq.com"),
+)
+_PUSH = (
+    (3, (2,), "bots.qq.com"),
+    (20, (18,), "api.sgroup.qq.com"),
+    (37, (34,), "api.ffxivsonar.com"),
+    (54, (50,), "bluefissure.cn"),
+    (71, (66,), "nest.garlandtools.cn"),
+)
+_FEEDS = (
+    (83, (82,), "tree.garlandtools.cn"),
+    (99, (98,), "api.ffxivsonar.com"),
+)
 
 
 async def _copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -24,13 +30,13 @@ async def _copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
     writer.write_eof()
 
 
-async def _forward(sources: set[str], upstream: tuple[str, int], reader: asyncio.StreamReader,
+async def _forward(sources: set[str], upstream: tuple[str, int], timeout: int | None, reader: asyncio.StreamReader,
                    writer: asyncio.StreamWriter) -> None:
     try:
         if writer.get_extra_info("peername")[0] not in sources:
             return
-        # These are short HTTPS requests, not the long-lived MQTT/WSS feeds.
-        async with asyncio.timeout(90):
+        # Feed clients handle liveness via MQTT/WebSocket heartbeats.
+        async with asyncio.timeout(timeout):
             remote, outgoing = await asyncio.wait_for(asyncio.open_connection(*upstream), timeout=8)
             try:
                 async with asyncio.TaskGroup() as tasks:
@@ -45,18 +51,24 @@ async def _forward(sources: set[str], upstream: tuple[str, int], reader: asyncio
         writer.close()
 
 
-async def _serve(route: str, prefix: str) -> None:
-    listener, clients, hostname = _ROUTES[route]
+async def _serve(prefix: str, listener: int, clients: tuple[int, ...], hostname: str, timeout: int | None) -> None:
     address = str(IPv4Address(f"{prefix}.{listener}"))
     sources = {f"{prefix}.{client}" for client in clients}
-    handler = partial(_forward, sources, (hostname, 443))
+    handler = partial(_forward, sources, (hostname, 443), timeout)
     async with await asyncio.start_server(handler, address, 443) as server:
         await server.serve_forever()
 
 
+async def _main(group: str, push: str) -> None:
+    async with asyncio.TaskGroup() as tasks:
+        for prefix, routes, timeout in ((group, _GROUP, 90), (push, _PUSH, 90), (push, _FEEDS, None)):
+            for route in routes:
+                tasks.create_task(_serve(prefix, *route, timeout))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("route", choices=_ROUTES)
-    parser.add_argument("prefix")
+    parser.add_argument("group")
+    parser.add_argument("push")
     args = parser.parse_args()
-    asyncio.run(_serve(args.route, args.prefix))
+    asyncio.run(_main(args.group, args.push))

@@ -1,5 +1,5 @@
 # Standalone; never merge with docker-compose.yml. See docs/docker.md for cutover gates.
-name: otterbot-prod
+name: otterbot
 
 x-service: &service
   restart: unless-stopped
@@ -24,10 +24,6 @@ x-egress: &egress
   sysctls:
     net.ipv4.ip_unprivileged_port_start: "443"
 
-x-push-egress: &push-egress
-  <<: *egress
-  profiles: [push]
-
 x-db-client: &db-client
   POSTGRES_HOST: db
 
@@ -41,11 +37,10 @@ x-web-api: &web-api
   stop_grace_period: 35s
   depends_on:
     db: {condition: service_healthy}
-    group-graph: {condition: service_started}
-    group-bot: {condition: service_started}
+    egress: {condition: service_started}
   extra_hosts:
     - "graph.qq.com:${GROUP_NET:-10.217.63}.4"
-    - "api.bot.qq.com:${GROUP_NET:-10.217.63}.5"
+    - "api.bot.qq.com:${GROUP_NET:-10.217.63}.21"
   healthcheck:
     test: [CMD, python, -c, "import http.client as h, os; c=h.HTTPConnection(os.environ['UVICORN_HOST'],8001,timeout=8); c.request('GET','/health/ready'); exit(c.getresponse().status != 200)"]
     interval: 10s
@@ -106,6 +101,31 @@ services:
       timeout: 8s
       retries: 12
 
+  mcp:
+    <<: *api
+    image: ${OTTERBOT_MCP_IMAGE:-otterbot-mcp:prod}
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+      args: {ENVIRONMENT: mcp}
+    env_file: /etc/otterbot/secrets/mcp.env
+    environment:
+      <<: *db-client
+      UVICORN_HOST: ${MCP_NET:-10.217.86}.5
+    command: [python, -m, uvicorn, backend.mcp_server:create_app, --factory, --port, "8002", --no-access-log]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks:
+      data: {}
+      cache: {ipv4_address: "${MCP_NET:-10.217.86}.5"}
+      mcp-out: {}
+    healthcheck:
+      test: [CMD, python, -c, "import http.client as h, os; c=h.HTTPConnection(os.environ['UVICORN_HOST'],8002,timeout=3); c.request('POST','/mcp'); exit(c.getresponse().status != 401)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
   api:
     <<: *web-api
     build:
@@ -117,7 +137,8 @@ services:
     networks:
       data: {}
       web: {ipv4_address: "${WEB_NET:-10.217.62}.5"}
-      group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.2"}
+      graph: {ipv4_address: "${GROUP_NET:-10.217.63}.2"}
+      bot: {ipv4_address: "${GROUP_NET:-10.217.63}.18"}
 
   api-green:
     <<: *web-api
@@ -129,79 +150,72 @@ services:
     networks:
       data: {}
       web: {ipv4_address: "${WEB_NET:-10.217.62}.6"}
-      group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.6"}
+      graph: {ipv4_address: "${GROUP_NET:-10.217.63}.6"}
+      bot: {ipv4_address: "${GROUP_NET:-10.217.63}.22"}
 
-  group-worker:
-    <<: *api
-    user: "${GROUP_UID:-65534}:${GROUP_GID:-65534}"
-    env_file: /etc/otterbot/secrets/group-worker.env
+  background:
+    <<: *relay
+    build:
+      context: .
+      dockerfile: Dockerfile.relay
+    init: true
+    user: "0:0"
+    cap_add: [SETUID, SETGID, KILL]
+    entrypoint: [python, -m, backend.background]
+    command: []
     environment:
-      <<: *db-client
-      OTTERBOT_GROUP_SOCKET: /run/ob-group-registry/events.sock
-    command: [python, -m, backend.group_registry, listen]
+      GROUP_UID: ${GROUP_UID:-61542}
+      GROUP_GID: ${GROUP_GID:-61542}
     volumes:
       - type: bind
         source: /run/ob-group-registry
         target: /run/ob-group-registry
         bind: {create_host_path: false}
-    depends_on:
-      db: {condition: service_healthy}
-      group-bot: {condition: service_started}
-    networks:
-      data: {}
-      group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.3"}
-    extra_hosts:
-      - "api.bot.qq.com:${GROUP_NET:-10.217.63}.5"
-
-  hunt-retention:
-    <<: *api
-    env_file: /etc/otterbot/secrets/hunt-retention.env
-    environment: *db-client
-    command: [python, -m, backend.hunt_retention]
-    depends_on:
-      db: {condition: service_healthy}
-    networks: [data]
-
-  bird:
-    <<: *relay
-    build:
-      context: .
-      dockerfile: Dockerfile.relay
-    env_file: /etc/otterbot/secrets/bird.env
-    environment:
-      <<: *db-client
-      BIRD_HUNTS_ONLY: "1"
-    command: [receive, bird, --config, /run/bird/config.json, --enqueue]
-    volumes:
-      - type: bind
-        source: /etc/otterbot/secrets/bird.json
-        target: /run/bird/config.json
+      - &role-file
+        type: bind
+        source: /etc/otterbot/secrets/group-worker.env
+        target: /run/roles/group-worker.env
         read_only: true
         bind: {create_host_path: false}
+      - <<: *role-file
+        source: /etc/otterbot/secrets/hunt-retention.env
+        target: /run/roles/hunt-retention.env
+      - <<: *role-file
+        source: /etc/otterbot/secrets/publisher.env
+        target: /run/roles/publisher.env
+      - <<: *role-file
+        source: /etc/otterbot/secrets/bird.env
+        target: /run/roles/bird.env
+      - <<: *role-file
+        source: /etc/otterbot/secrets/sonar.env
+        target: /run/roles/sonar.env
+      - <<: *role-file
+        source: /etc/otterbot/secrets/bird.json
+        target: /run/bird/config.json
     depends_on:
       db: {condition: service_healthy}
-    networks: [data, bird-out]
-
-  sonar:
-    <<: *relay
-    env_file: /etc/otterbot/secrets/sonar.env
-    command: [receive, sonar, --enqueue]
-    depends_on:
-      db: {condition: service_healthy}
-    networks: [data, sonar-out]
-
-  publisher:
-    <<: *relay
-    restart: "on-failure:3"
-    env_file: /etc/otterbot/secrets/publisher.env
-    command: [publish]
-    depends_on:
-      db: {condition: service_healthy}
-      rabbit: {condition: service_healthy}
-    networks: [data, push-bus]
+      rabbit: {condition: service_started}
+      egress: {condition: service_started}
+    healthcheck:
+      test: [CMD, python, -m, backend.background, health]
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      data: {}
+      push-bus: {}
+      bot: {ipv4_address: "${GROUP_NET:-10.217.63}.19"}
+      bird: {ipv4_address: "${PUSH_NET:-10.217.64}.82"}
+      sonar: {ipv4_address: "${PUSH_NET:-10.217.64}.98"}
+    extra_hosts:
+      - "api.bot.qq.com:${GROUP_NET:-10.217.63}.21"
+      - "tree.garlandtools.cn:${PUSH_NET:-10.217.64}.83"
+      - "api.ffxivsonar.com:${PUSH_NET:-10.217.64}.99"
 
   worker:
     <<: *relay
+    init: true
     restart: "on-failure:3"
     env_file: /etc/otterbot/secrets/worker.env
     # Read the approved, persistent watermark from this role only, not Compose interpolation.
@@ -211,69 +225,40 @@ services:
     depends_on:
       db: {condition: service_healthy}
       rabbit: {condition: service_healthy}
-      push-route3: {condition: service_started}
-      push-route4: {condition: service_started}
-      push-route5: {condition: service_started}
-      push-route6: {condition: service_started}
-      push-route7: {condition: service_started}
+      egress: {condition: service_started}
     networks:
       data: {}
       push-bus: {}
-      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.2"}
+      token: {ipv4_address: "${PUSH_NET:-10.217.64}.2"}
+      send: {ipv4_address: "${PUSH_NET:-10.217.64}.18"}
+      map: {ipv4_address: "${PUSH_NET:-10.217.64}.34"}
+      image: {ipv4_address: "${PUSH_NET:-10.217.64}.50"}
+      nest: {ipv4_address: "${PUSH_NET:-10.217.64}.66"}
     extra_hosts:
       - "bots.qq.com:${PUSH_NET:-10.217.64}.3"
-      - "api.sgroup.qq.com:${PUSH_NET:-10.217.64}.4"
-      - "api.ffxivsonar.com:${PUSH_NET:-10.217.64}.5"
-      - "bluefissure.cn:${PUSH_NET:-10.217.64}.6"
-      - "nest.garlandtools.cn:${PUSH_NET:-10.217.64}.7"
+      - "api.sgroup.qq.com:${PUSH_NET:-10.217.64}.20"
+      - "api.ffxivsonar.com:${PUSH_NET:-10.217.64}.37"
+      - "bluefissure.cn:${PUSH_NET:-10.217.64}.54"
+      - "nest.garlandtools.cn:${PUSH_NET:-10.217.64}.71"
 
-  group-graph:
+  egress:
     <<: *egress
-    command: [python, -m, backend.egress, group-graph, "${GROUP_NET:-10.217.63}"]
+    command: [python, -m, backend.egress, "${GROUP_NET:-10.217.63}", "${PUSH_NET:-10.217.64}"]
     networks:
-      group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.4"}
-      group-out: {}
-  group-bot:
-    <<: *egress
-    command: [python, -m, backend.egress, group-bot, "${GROUP_NET:-10.217.63}"]
-    networks:
-      group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.5"}
-      group-out: {}
-
-  push-route3:
-    <<: *push-egress
-    command: [python, -m, backend.egress, push-route3, "${PUSH_NET:-10.217.64}"]
-    networks:
-      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.3"}
-      push-out: {}
-  push-route4:
-    <<: *push-egress
-    command: [python, -m, backend.egress, push-route4, "${PUSH_NET:-10.217.64}"]
-    networks:
-      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.4"}
-      push-out: {}
-  push-route5:
-    <<: *push-egress
-    command: [python, -m, backend.egress, push-route5, "${PUSH_NET:-10.217.64}"]
-    networks:
-      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.5"}
-      push-out: {}
-  push-route6:
-    <<: *push-egress
-    command: [python, -m, backend.egress, push-route6, "${PUSH_NET:-10.217.64}"]
-    networks:
-      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.6"}
-      push-out: {}
-  push-route7:
-    <<: *push-egress
-    command: [python, -m, backend.egress, push-route7, "${PUSH_NET:-10.217.64}"]
-    networks:
-      push-link: {ipv4_address: "${PUSH_NET:-10.217.64}.7"}
-      push-out: {}
+      graph: {ipv4_address: "${GROUP_NET:-10.217.63}.4"}
+      bot: {ipv4_address: "${GROUP_NET:-10.217.63}.21"}
+      token: {ipv4_address: "${PUSH_NET:-10.217.64}.3"}
+      send: {ipv4_address: "${PUSH_NET:-10.217.64}.20"}
+      map: {ipv4_address: "${PUSH_NET:-10.217.64}.37"}
+      image: {ipv4_address: "${PUSH_NET:-10.217.64}.54"}
+      nest: {ipv4_address: "${PUSH_NET:-10.217.64}.71"}
+      bird: {ipv4_address: "${PUSH_NET:-10.217.64}.83"}
+      sonar: {ipv4_address: "${PUSH_NET:-10.217.64}.99"}
+      egress-out: {}
 
 networks:
   data: {internal: true}
-  cache: {internal: true}
+  cache: {internal: true, ipam: {config: [{subnet: "${MCP_NET:-10.217.86}.0/28"}]}}
   push-bus: {internal: true}
   web:
     internal: true
@@ -281,20 +266,18 @@ networks:
       config:
         - subnet: ${WEB_NET:-10.217.62}.0/28
           gateway: ${WEB_NET:-10.217.62}.1
-  group-link:
-    internal: true
-    ipam:
-      config:
-        - subnet: ${GROUP_NET:-10.217.63}.0/28
-  push-link:
-    internal: true
-    ipam:
-      config:
-        - subnet: ${PUSH_NET:-10.217.64}.0/28
-  group-out: {}
-  push-out: {}
-  bird-out: {}
-  sonar-out: {}
+  # One destination per interface: no SNI parser or client-selected upstream.
+  graph: {internal: true, ipam: {config: [{subnet: "${GROUP_NET:-10.217.63}.0/28"}]}}
+  bot: {internal: true, ipam: {config: [{subnet: "${GROUP_NET:-10.217.63}.16/28"}]}}
+  token: {internal: true, ipam: {config: [{subnet: "${PUSH_NET:-10.217.64}.0/28"}]}}
+  send: {internal: true, ipam: {config: [{subnet: "${PUSH_NET:-10.217.64}.16/28"}]}}
+  map: {internal: true, ipam: {config: [{subnet: "${PUSH_NET:-10.217.64}.32/28"}]}}
+  image: {internal: true, ipam: {config: [{subnet: "${PUSH_NET:-10.217.64}.48/28"}]}}
+  nest: {internal: true, ipam: {config: [{subnet: "${PUSH_NET:-10.217.64}.64/28"}]}}
+  egress-out: {}
+  mcp-out: {}
+  bird: {internal: true, ipam: {config: [{subnet: "${PUSH_NET:-10.217.64}.80/28"}]}}
+  sonar: {internal: true, ipam: {config: [{subnet: "${PUSH_NET:-10.217.64}.96/28"}]}}
 
 volumes:
   pgdata:
