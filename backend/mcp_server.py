@@ -26,7 +26,7 @@ from backend.config import MCPSettings
 from backend.database import make_engine
 from backend.hunt_query import hunt_history
 from backend.mcp_quota import QuotaExceeded, quota
-from backend.market import MarketError, MarketId, MarketLimit, MarketNotFound, MarketPrice, item_search, market_price
+from backend.market import MarketError, MarketId, MarketLimit, MarketNotFound, MarketPrice, item_search, market_price, market_prices
 from backend.mcp_registry import TOOL_COSTS, Principal, audit, authenticate
 from backend.ocean import ocean_fishing
 from backend.weather import UnknownTerritory, UnknownWeather, WeatherUnavailable, fishing_windows, weather_forecast
@@ -139,7 +139,7 @@ def create_app(settings: MCPSettings | None = None):
 
     @server.tool(annotations=read_only)
     def world_search(query: Annotated[str, Field(max_length=32)] = '') -> list[dict]:
-        """Resolve a Chinese server name to the numeric world_id for hunts and markets. Empty lists all."""
+        """Resolve CN server names to world_id. Empty lists all; pass IDs as market_price.world_ids or omit for all CN."""
         statement = select(World.world_id, World.name).where(World.world_id > 0).order_by(World.world_id)
         if query.strip():
             statement = statement.where(World.name.contains(query.strip(), autoescape=True))
@@ -172,10 +172,23 @@ def create_app(settings: MCPSettings | None = None):
         return await weather_query(fishing_windows, territory, weather, start_hour, end_hour, previous_weather, limit)
 
     @server.tool(name='market_price', annotations=read_only)
-    async def price(world_id: MarketId, item_id: MarketId, limit: MarketLimit = 5) -> MarketPrice:
-        """Return listings in Universalis order and the upload time in Unix milliseconds."""
+    async def price(
+        item_id: MarketId,
+        world_ids: Annotated[list[MarketId], Field(min_length=1, max_length=64)] | None = None,
+        limit: MarketLimit = 5,
+        world_id: MarketId | None = None,
+    ) -> MarketPrice:
+        """按单价升序查询在售物品，limit 是合计条数。省略选服查全中国区；world_ids 接受 world_search
+        返回的服务器编号列表，每条报价含服名、编号、更新时间（Unix 毫秒）。旧版单服 world_id 不可与列表同传。"""
+        if world_id is not None and world_ids is not None:
+            raise MCPError(-32602, 'world_ids 和 world_id 不能同时指定')
         try:
-            return await market_price(world_id, item_id, limit)
+            if world_id is not None:
+                return await market_price(world_id, item_id, limit)
+            catalog = await asyncio.to_thread(world_search)
+            if not catalog:
+                raise MCPError(-32603, '服务器目录暂不可用')
+            return await market_prices({row['world_id']: row['name'] for row in catalog}, world_ids, item_id, limit)
         except MarketNotFound:
             raise MCPError(-32602, '未找到该服务器和物品的市场数据，请用 world_search 核对 world_id、item_search 核对 item_id') from None
         except MarketError:

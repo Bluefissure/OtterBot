@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.schema import CreateSchema, DropSchema
 from starlette.testclient import TestClient
 
+from backend.catalog import World
 from backend.database import Base, make_engine
 from backend.gallery import GalleryImage
 from backend.game_version import GameVersion
@@ -146,6 +147,42 @@ class MCPServerTests(unittest.TestCase):
                 self.assertIn('item_id', error['message'])
         with mock_api(lambda request: httpx.Response(503)):
             self.assertEqual(price()['error']['code'], -32603)
+
+    def test_market_world_list_and_all_china(self):
+        import httpx
+        from jsonschema import validate
+        from tests.test_market import MARKET, mock_api
+
+        with self.engine.begin() as db:
+            db.execute(insert(MCPPermission).values(client_id=self.client_id, tool='market_price'))
+            db.execute(insert(World), [
+                dict(id=n, name=name, world_id=world, area_id=1, group_id=1, alter_names='')
+                for n, (world, name) in enumerate([(1044, '拉诺西亚'), (1060, '萌芽池')], 1)
+            ])
+        tool = self.rpc().json()['result']['tools'][0]
+        def price(**kwargs):
+            return self.rpc('tools/call', name='market_price', arguments={'item_id': 5179, **kwargs}).json()
+
+        with mock_api(lambda r: httpx.Response(200, json=MARKET)):
+            result = price(world_ids=[1044])['result']['structuredContent']
+            validate(result, tool['outputSchema'])
+            self.assertEqual(result['world_ids'], [1044])
+            self.assertEqual(result['listings'], [])
+        region = {'itemID': 5179, 'regionName': '中国', 'worldUploadTimes': {'1060': 77, '1044': 33},
+                  'listings': [{'worldID': 1060, 'pricePerUnit': 7, 'quantity': 2, 'hq': False}]}
+        with mock_api(lambda r: httpx.Response(200, json=region)):
+            for args in ({}, {'world_ids': [1044, 1060]}):
+                result = price(**args)['result']['structuredContent']
+                validate(result, tool['outputSchema'])
+                self.assertEqual(result['listings'][0]['world_name'], '萌芽池')
+        with mock_api(lambda r: self.fail('invalid selection reached upstream')):
+            for args in ({'world_ids': [99999]}, {'world_ids': [1044], 'world_id': 1060}):
+                self.assertEqual(price(**args)['error']['code'], -32602)
+        from jsonschema import ValidationError
+        validate({'item_id': 5179, 'world_ids': [1044] * 64}, tool['inputSchema'])
+        for ids in ([], [0], [1044] * 65):
+            with self.assertRaises(ValidationError):
+                validate({'item_id': 5179, 'world_ids': ids}, tool['inputSchema'])
 
     def test_independent_game_grants_and_market_weight(self):
         with self.engine.begin() as db:

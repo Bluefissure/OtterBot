@@ -62,6 +62,52 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
             ],
         })
 
+    async def test_subset_global_limit_deduplicates_and_rejects_partial_prices(self):
+        worlds = {1044: "拉诺西亚", 1060: "萌芽池", 1081: "神意之地"}
+        calls = []
+        def respond(request):
+            calls.append(request.url.path)
+            if request.url.path.endswith("/1044/5179"):
+                return httpx.Response(200, json=MARKET | {
+                    "listings": [{"pricePerUnit": 10, "quantity": 1, "hq": False}]})
+            self.assertNotIn("listings", request.url.params)
+            return httpx.Response(200, json={
+                "itemID": 5179, "regionName": "中国",
+                "worldUploadTimes": {str(i): i * 1000 for i in worlds},
+                "listings": [{"worldID": i, "pricePerUnit": p, "quantity": 2, "hq": True}
+                             for i, p in [(1081, 2), (1081, 3), (1060, 7), (1044, 10), (1060, 20)]],
+            })
+
+        with mock_api(respond):
+            result = await market.market_prices(worlds, [1044, 1060, 1044], 5179, 2)
+            self.assertEqual(calls, ["/api/v2/China/5179"])
+            self.assertEqual(result["world_ids"], [1044, 1060])
+            self.assertEqual([(r["world_name"], r["price_per_unit"], r["last_upload_time"])
+                              for r in result["listings"]], [("萌芽池", 7, 1060000), ("拉诺西亚", 10, 1044000)])
+            single = await market.market_prices(worlds, [1044], 5179, 1)
+            self.assertEqual(single["listings"][0]["world_id"], 1044)
+        with mock_api(lambda request: httpx.Response(429)), self.assertRaises(market.MarketError):
+            await market.market_prices(worlds, [1044, 1081], 5179, 1)
+
+    async def test_region_prices_use_one_request_and_check_source(self):
+        worlds = {1044: "拉诺西亚", 1060: "萌芽池"}
+        data = {"itemID": 5179, "regionName": "中国", "worldUploadTimes": {"1044": 11, "1060": 22},
+                "listings": [{"worldID": 1060, "pricePerUnit": 7, "quantity": 2, "hq": False}]}
+        calls = []
+        def respond(request):
+            calls.append(request.url.path)
+            return httpx.Response(200, json=data)
+
+        with mock_api(respond):
+            for selection in (None, [1060, 1044]):
+                result = await market.market_prices(worlds, selection, 5179, 1)
+                self.assertEqual(result["listings"][0]["last_upload_time"], 22)
+                self.assertEqual(result["listings"][0]["world_name"], "萌芽池")
+            self.assertEqual(calls, ["/api/v2/China/5179"] * 2)
+            data["worldUploadTimes"] = {}
+            with self.assertRaises(market.MarketError):
+                await market.market_prices(worlds, None, 5179, 1)
+
     async def test_empty_results(self):
         with mock_api(lambda request: httpx.Response(200, json={"results": []})):
             self.assertEqual(await market.item_search("不存在", 10), [])

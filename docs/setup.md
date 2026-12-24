@@ -129,6 +129,7 @@ admin list-keys "$CLIENT_ID"
 只传 `inputSchema` 声明的参数，天气和钓鱼的 `territory` 不能为空。校验失败不会回显参数值。
 未知天气、无法预报的区域或市场查不到对应服务器与物品的数据时返回 `-32602`。
 市场查询可用 `world_search` 和 `item_search` 核对编号；查询成功但暂无在售记录时 `listings` 为空数组。
+`market_price` 传 `{"item_id":2,"limit":1}` 查全中国区最低挂牌价，传 `{"item_id":2,"world_ids":[1044,1060],"limit":5}` 查指定服合计最便宜的五条。列表接受 1–64 个服编号，自动去重。每条报价包含服务器、单价、数量、HQ 和该服最后上传时间（Unix 毫秒）。单服也可用 `[1060]`。旧参数 `world_id` 保留原返回格式，不能与 `world_ids` 同传。部分服查询失败时不返回不完整的最低价。
 `hunt_history` 的 `world_id` 是游戏世界编号，`limit` 取 1–50，默认 20。
 权限检查后先申请配额再校验参数，不要反复重试错误输入。
 
@@ -146,7 +147,7 @@ admin list-keys "$CLIENT_ID"
 | `fishing_windows` | 按区域、前后天气和艾欧泽亚小时筛选未来 7 天的时段；需自行提供鱼的条件 |
 | `ocean_fishing` | 海钓报名时间和航线 |
 | `item_search` | 搜索中文物品及编号，需要访问 XIVAPI |
-| `market_price` | 按世界和物品编号获取 Universalis 挂牌价及数据更新时间 |
+| `market_price` | 按物品编号查询全国服或指定服务器列表的最低挂牌价及来源（每次只请求一次 Universalis） |
 | `quest_search` | 按任务名称搜索，用返回的编号区分同名任务 |
 | `quest_detail` | 任务详情及距最近主线版本终点的估算进度，不读取角色存档 |
 | `quest_graph` | 指定深度、方向和主支线类别查询前置、后续任务 |
