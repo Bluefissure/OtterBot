@@ -20,7 +20,7 @@ type Target = {
   rank: string; info: string; reports: Partial<Record<Source, Report>>
 }
 type Snapshot = {
-  now: number; now_ms: number; next_expiry: number | null
+  now: number; now_ms: number; next_expiry: number | null; can_test_notifications: boolean
   world_ids: number[]; maintenance: number | null; targets: Target[]
   worlds: World[]
   versions: string[]; counts: [number, number, number]; total: number; next_transition: number | null
@@ -74,7 +74,8 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
   const [busy, setBusy] = useState(true)
   const [visible, setVisible] = useState(!document.hidden)
   const watching = (active && visible) || alerts.enabled
-  const [connected, setConnected] = useState(false)
+  const [streamState, setStreamState] = useState<'connecting' | 'live' | 'retrying' | 'failed'>('connecting')
+  const connected = streamState === 'live'
   const request = useRef<(() => void) | null>(null)
   function refresh() { request.current?.() }
 
@@ -159,7 +160,7 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
             if (killed <= latest(before) || nowMs - killed * 1000 > 60000) continue
             const line = t.instance === null ? '' : ` · ${t.instance} 线`
             const server = data.worlds.find(w => w.id === t.world_id)?.name
-            void notify(key, killed, `${server ?? t.world_id} · ${t.name} 已击杀`, {
+            void notify(key, killed, `${server ?? t.world_id} · ${t.name} 已触发`, {
               body: `${t.zone}${line} · ${clock.format(killed * 1000)}`, tag: `hunt:${key}`,
             })
           }
@@ -204,21 +205,24 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
   }, [current, body, term, watching, requireLogin, alerts.enabled, source, activeOnly])
 
   useEffect(() => {
-    setConnected(false)
+    setStreamState('connecting')
     if (!watching || !current) return
+    if (!window.EventSource) {
+      setStreamState('failed')
+      return
+    }
     let stream: EventSource | undefined
     let retry: number
     let update: number | undefined
     let failures = 0
     function connect() {
-      if (!window.EventSource) return
       const events = new EventSource(`/api/hunt/events?world_id=${current}`)
       stream = events
       events.addEventListener('ready', () => {
         generation.current++
         updates.current = 0
         failures = 0
-        setConnected(true)
+        setStreamState('live')
         refresh()
       })
       events.addEventListener('update', () => {
@@ -236,9 +240,9 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
         generation.current++
         updates.current = 0
         events.close()
-        setConnected(false)
-        if (!failures) refresh() // EventSource hides HTTP 401.
-        retry = window.setTimeout(connect, Math.min(60000, 2000 * 2 ** failures++))
+        setStreamState(++failures >= 3 ? 'failed' : 'retrying')
+        if (failures === 1) refresh() // EventSource hides HTTP 401.
+        retry = window.setTimeout(connect, Math.min(60000, 2000 * 2 ** (failures - 1)))
       }
     }
     connect()
@@ -257,7 +261,7 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
   const match = snapshot?.body === body ? snapshot : undefined
   const catalog = snapshot?.data.world_ids.join(',') === current ? snapshot.data : undefined
   return {
-    data: match?.data, offset: match?.offset, visible, connected,
+    data: match?.data, offset: match?.offset, visible, streamState: error ? 'failed' : streamState,
     catalog, worlds: snapshot?.data.worlds ?? [], error, busy, refresh,
   }
 }
@@ -335,7 +339,7 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
     })
   }, [worldIds, version, source, stage, term, favorites])
   const alerts = useHuntNotifications()
-  const { data, catalog, worlds, error, busy, refresh, offset, visible, connected } =
+  const { data, catalog, worlds, error, busy, refresh, offset, visible, streamState } =
     useSnapshot(current, body, term, chooseWorlds, requireLogin, alerts, source, stage === '触发期', active)
   function chooseVersion(value: string) {
     if (!current) return
@@ -384,13 +388,18 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
       <Choice label="数据来源" value={source} onChange={value => setSource(value as Source | '')} options={sourceOptions} />
       {data?.maintenance != null && <span className="hunt-maintenance">最近维护 <Timestamp time={data.maintenance}/></span>}
       <div className="hunt-sync">
+        <span role="status" data-stream={streamState}>
+          {streamState === 'live' ? '实时监听中' : streamState === 'retrying' ? '正在重连' :
+            streamState === 'failed' ? '连接失败' : '正在连接'}
+        </span>
         {alerts.supported && <button type="button" className="hunt-alerts" aria-pressed={alerts.enabled}
-          disabled={alerts.asking} onClick={alerts.toggle} title="当前列表有新击杀时发送系统通知">
+          disabled={alerts.asking} onClick={alerts.toggle} title="当前列表有新上报时发送系统通知">
           {alerts.enabled ? <BellRing size={16}/> : <Bell size={16}/>}通知
         </button>}
-        {data && <span className={error ? 'hunt-stale' : ''}>{precise.format(data.now * 1000)} {error ? '旧记录' : '更新'}</span>}
+        {alerts.supported && catalog?.can_test_notifications &&
+          <button type="button" disabled={alerts.asking} onClick={alerts.test}>测试通知</button>}
         <button type="button" disabled={busy} onClick={refresh} title="立即刷新" aria-label="立即刷新">
-          <RefreshCw size={15}/>{busy ? '刷新中…' : connected ? '立即刷新' : '定时同步'}
+          <RefreshCw size={15}/>{busy ? '刷新中…' : '立即刷新'}
         </button>
       </div>
     </div>
@@ -488,7 +497,7 @@ const Row = memo(function Row({ row, open, starred, toggleStar, setExpanded, coo
     {open && <div className="hunt-detail">
       {server && <div><b>所在服务器</b>{server} · {zone} · {line}</div>}
       <div><b>触发条件</b>{info || '暂无公开条件'}</div>
-      <div><b>计时依据</b>{base > killed ? '维护后首次刷新' : `${sources[origin]} 击杀记录`} · <Timestamp time={base}/></div>
+      <div><b>计时依据</b>{base > killed ? '维护后首次刷新' : `${sources[origin]} 上报记录`} · <Timestamp time={base}/></div>
       <div><b>最近上报</b>{history.map(([id, event]) => <span key={id} className={origin === id ? 'hunt-current' : ''}>{sources[id]} <Timestamp time={event.killed}/></span>)}</div>
     </div>}
   </article>

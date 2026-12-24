@@ -77,14 +77,30 @@ export function useHuntNotifications() {
     return () => { live.current = false }
   }, [enabled])
 
+  const allowed = () => live.current && permission() === 'granted'
+
   async function notify(key: string, killed: number, title: string, options: NotificationOptions) {
-    const allowed = () => live.current && permission() === 'granted'
     const reserve = () => allowed() && claim(key, killed)
     let claimed: boolean
     try {
       claimed = navigator.locks ? await navigator.locks.request(`hunt:${key}`, reserve) : reserve()
     } catch { claimed = reserve() }
-    if (!claimed || !allowed()) return
+    if (claimed && allowed()) await show(title, options)
+  }
+
+  async function test() {
+    if (!allowed()) {
+      setMessage(permission() === 'denied' ? '请在浏览器的网站设置中允许通知。' : '请先开启狩猎通知。')
+      return
+    }
+    setAsking(true)
+    setMessage('')
+    try {
+      await show('狩猎时钟 · 测试通知', { body: '这是一条测试通知，不是狩猎报告。', tag: 'hunt:test' })
+    } finally { setAsking(false) }
+  }
+
+  async function show(title: string, options: NotificationOptions) {
     function failed() { setMessage('系统通知发送失败，请检查浏览器和系统设置。') }
     try {
       const notice = new Notification(title, options)
@@ -107,5 +123,5 @@ export function useHuntNotifications() {
       } catch { failed() }
     }
   }
-  return { supported: access !== 'unsupported', enabled, asking, message, toggle, notify }
+  return { supported: access !== 'unsupported', enabled, asking, message, toggle, notify, test }
 }
