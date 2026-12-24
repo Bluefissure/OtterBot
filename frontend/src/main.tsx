@@ -118,7 +118,7 @@ function PageLayout({ id, title, label, Page }: typeof pages[number]) {
       <div className="wrap">
         <div className="kicker"><Compass size={18} /> {label}</div>
         <h1>{title}</h1>
-        <img className="mascot" src={mascot} alt="" />
+        <img className="mascot" src={`${mascot}?v=20261224`} alt="" />
       </div>
     </section>
     <Suspense fallback={<p role="status">加载中…</p>}><Page /></Suspense>
