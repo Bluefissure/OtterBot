@@ -21,8 +21,8 @@ export function LoginRequired({ returnTo }: { returnTo: keyof typeof pages }) {
       if (!response.ok) throw new Error()
       const data = await response.json()
       if (controller.signal.aborted) return
-      if (data?.email_available === true || data?.login_available === true) setStatus('available')
-      else if (data?.email_available === false && data?.login_available === false) setStatus('disabled')
+      if (data?.login_available === true) setStatus('available')
+      else if (data?.login_available === false) setStatus('disabled')
       else setStatus('error')
     }
     check().catch(() => { if (!controller.signal.aborted) setStatus('error') })
