@@ -1,8 +1,12 @@
-# OtterBot
+# OtterBot v2
 
-[![CI](https://github.com/Bluefissure/OtterBot/actions/workflows/python-3.14.yml/badge.svg?branch=v2)](https://github.com/Bluefissure/OtterBot/actions/workflows/python-3.14.yml) [![CodeFactor](https://www.codefactor.io/repository/github/bluefissure/otterbot/badge/master)](https://www.codefactor.io/repository/github/bluefissure/otterbot/overview/master) [![license](https://img.shields.io/badge/license-GPL-blue.svg)](https://github.com/Bluefissure/OtterBot/blob/master/LICENSE)
+[![CI](https://github.com/Bluefissure/OtterBot/actions/workflows/python-3.14.yml/badge.svg?branch=v2)](https://github.com/Bluefissure/OtterBot/actions/workflows/python-3.14.yml) [![license](https://img.shields.io/badge/license-GPL-blue.svg)](https://github.com/Bluefissure/OtterBot/blob/v2/LICENSE)
 
-A QQ bot for Final Fantasy XIV (mostly served for CN server).
+A website, QQ bot and MCP server for Final Fantasy XIV, focused on Chinese servers.
+
+- [使用指南](docs/use.md) · [狩猎时钟与提醒](docs/hunt-clock.md) · [API 与 MCP](docs/webapi.md)
+- [开发指南](docs/develop.md) · [环境与数据](docs/setup.md) · [Docker 部署](docs/docker.md)
+- [v1 历史文档](docs/legacy/index.md) — for the Django site and older bot integrations, not for new deployments.
 
 Documentation is generated from [`docs/`](docs/index.md) with ProperDocs:
 
@@ -13,5 +17,6 @@ hatch run docs:build
 hatch run docs:serve
 ```
 
-Development checks are `hatch run test` and `hatch run typecheck`.
-See [环境配置](docs/setup.md).
+For the v2 backend, run `hatch run api-test:typecheck` and `hatch run api-test:test`.
+For the frontend, run `npm ci` and `npm run build` in `frontend/`.
+See the [development guide](docs/develop.md) for integration prerequisites and relay checks.

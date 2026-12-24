@@ -2,89 +2,78 @@
 
 ## v2 独立接收与官方推送
 
-新入口不依赖 Django、Channels 或 Redis。先按[环境配置](setup.md)设置 PostgreSQL 18，
-在独立验证库上运行 `hatch run api:alembic upgrade head`，导入世界、区域和怪物目录。
-不要让旧站和新站同时对外发送。
+只更新[网页时钟](hunt-clock.md)时，运行接收器即可。`receive` 默认**写入 PostgreSQL 历史，但不入队、不发 QQ**，不依赖 Django、Channels、Redis 或 RabbitMQ。网页通知和官方群订阅互相独立。
+
+按部署方式选一条路径：下文 Hatch 命令用于独立进程；开发容器只示范限时接收；生产 `push` 已编排整条推送链路，按 [Docker 冷启动与恢复](docker.md#冷启动与恢复)操作，不要再运行同职责的独立进程。没有发送授权时不要启动生产 `background`。
+
+### 准备目录与验收库
+
+1. 在获准的独立 PostgreSQL 18 验证库上配置 `POSTGRES_*`，用迁移身份执行 `hatch run api:alembic upgrade head`。开发 Compose 请改用[容器内迁移](docker.md#独立启动新版网站)，`db` 没有宿主端口。迁移、导入、接收和验收必须指向同一个目标库。
+2. 按[从 MySQL 5.7 迁移到 PostgreSQL 18](setup.md#从-mysql-57-迁移到-postgresql-18)使用授权离线副本和只读源账号，先对账，核准后执行 `backend.import_legacy --apply`，再对账验收。无授权数据时先取得可用目录，不要直连线上源库。`import_game` 的任务和天气数据不能代替 `worlds`、`territories`、`monsters`。
+3. 核对游戏世界编号、目标编号和区域映射。找不到世界、怪物或对应区域会跳过事件，日志显示 `Skipping unknown world` 或 `Skipping unknown monster`。旧账号、群和订阅不会随迁；[官方群登记与订阅](official-qq.md)需另行办理。
+
+## 配置
+
+以下是接收进程读取的来源配置，不是 Compose 自动透传清单。独立运行时默认路径为 `utils/secret/bird_config.json` 和 `utils/secret/sonar_config.json`，可在 `receive bird` 或 `receive sonar` 后加 `--config` 指向受限文件。私有文件保持 `0600`，不要提交或打入镜像。
+
+- **Sonar**：默认 `wss://api.ffxivsonar.com/feed/relay`。`SONAR_API` 优先于 JSON 的 `sonar_url`，使用不含凭据的 WSS 地址。
+- **银山雀（Bird）**：MQTT 经 TLS 连接 `tree.garlandtools.cn:443/mqtt`。`BIRD_MQTT_USERNAME`、`BIRD_MQTT_PASSWORD` 优先于 JSON 的 `mqtt.username`、`mqtt.password`。只收狩猎时设 `BIRD_HUNTS_ONLY=1`，不订阅特殊 FATE。每次启动使用随机 MQTT 客户端 ID；并行观察前仍须确认来源许可。
+
+开发 Compose 的 `relay` 只传 PG 连接配置。自定义来源须向该服务显式传入变量，或把私有配置单文件只读挂载到容器内、授权 UID 65534 读取，并用容器内路径指定 `--config`。生产 `background` 使用专用 Bird 挂载、只订阅狩猎，Sonar 使用默认地址；不要往角色文件里加未允许的键。
+
+### 限时接收，不发送
+
+在仓库根目录按来源选用，省略 `--duration` 会持续接收。限时参数只接受正的有限秒数，不能和 `--enqueue` 同用。
 
 ```sh
 hatch run relay:python -m backend.relay receive sonar --duration 60
-hatch run relay:python -m backend.relay receive bird --duration 60
+BIRD_HUNTS_ONLY=1 hatch run relay:python -m backend.relay receive bird --duration 60
 ```
 
-Bird 使用下文的 MQTT 配置，Sonar 可用 `SONAR_API` 覆盖地址。可传 `--config` 指定来源配置。
-新版 Bird 接收器每次启动使用独立的随机 MQTT 客户端 ID。并行接收前仍需确认来源许可。
-仅为时钟接收狩猎时，设置 `BIRD_HUNTS_ONLY=1` 可不订阅特殊 FATE。
-默认只收不发：写入狩猎历史，不生成推送任务，也不连接 RabbitMQ 或 QQ。省略 `--duration`
-持续接收。容器可用 `docker compose run --rm --build relay receive sonar --duration 60`。
-对照旧站日志中的来源及 `世界编号_目标编号_分线` 核验。新历史使用负 ID，旧库同步和
-`--prune` 只处理正 ID。并行验收使用独立库，不能直接合计两条链路的重复观测。
+开发容器可改用 `docker compose run --rm --build relay receive sonar --duration 60`。这些命令都不是无写入试跑。用独立库对照来源和 `世界编号_目标编号_分线`：可识别的首次狩猎应出现 `history=recorded outbox=shadow`，重复为 `history=duplicate`。实时历史使用负 ID；旧库同步和 `--prune` 只处理正 ID。不要直接合计两条链路的重复观测。
 
-同一来源、世界、目标和分线一小时内记一次。特殊 FATE 解析后只记录日志，不写狩猎历史，
-不推送官方群。官方推送仅限等级为数字加 S 的狩猎。Sonar 要求满血；银山雀（Bird）使用带坐标的
-实时目击，允许省略 HP，忽略死亡、纯血量更新与订阅时回送的保留消息。
-同一世界、目标和分线由两来源共享一小时推送窗口，首次合格入队决定来源和地图，后续重复不延长窗口。
-两来源分别记录历史；只收不发、非满血 Sonar 和不合格事件不会占用推送窗口。
+同一来源、世界、目标和分线一小时内记一次历史。特殊 FATE 解析后只记日志，不写狩猎历史、不推送官方群。官方推送只接收等级为数字加 S 的狩猎：Sonar 要求满血，Bird 使用有坐标的实时目击，允许省略 HP，忽略死亡、纯血量更新和订阅时回送的保留消息。两来源各记历史，但同一世界、目标和分线共享一小时推送窗口。首次合格入队决定来源和地图，重复不延长窗口；只收不发和不合格事件不占用推送窗口。
 
-启用双来源时，分别运行两个接收进程，共用一个发布进程和一个官方推送消费者。仅发布进程
-和消费者需要 `AMQP_URL`，使用专用 RabbitMQ 虚拟主机。消费者单独注入 `QQ_APP_ID`、`QQ_APP_SECRET`、
-`QBOT_RELAY_URL`（可信 HTTPS 图片中继）和 `QBOT_RELAY_TOKEN`，不传 `--qq-root` 时不读取配置文件。
-首次启用或从单群扩展到所有已订阅群前，记录切换水位，重启沿用该水位。仅发送 ID 大于水位且入队
-不足 300 秒的任务。接收进程持续入队时，须计入已分配但尚未提交的 ID；由有权限的操作者只读查询：
+### 推送角色与权限
+
+同一套库每个来源只设一个入队进程，共用一个发布进程和一个官方发送消费者。分别注入最小权限 PG 身份，均不使用迁移账号。生产的角色文件、属主、目录和受限出口见 [Docker 服务变量](docker.md#服务变量)。
+
+| 角色 | 所需权限与配置 |
+| --- | --- |
+| 接收器 | 读取世界、怪物和区域目录；读写 `relay_dedup` 完成认领；写 `hunt_history`、`USAGE` 于 `hunt_history_relay_id_seq`，并授予 `SELECT (id) ON hunt_history` 供 `RETURNING` 使用，不必开放整表读取。入队另需 `relay_outbox` 的 `INSERT`、`SELECT(id)` 和 `relay_outbox_id_seq` 的 `USAGE`。无需 QQ 或队列凭据 |
+| `publish` | 读取并锁定待发 outbox ID，确认后更新 `published_at`；专用 `AMQP_URL`，不持有 QQ 凭据 |
+| `worker` | 读任务、群和订阅，认领并更新 `relay_deliveries`；独立 `AMQP_URL`，允许消费、重试及死信发布。单独提供 `QQ_APP_ID`、`QQ_APP_SECRET`、[部署者自建的 HTTPS 图片中转](official-qq.md)地址 `QBOT_RELAY_URL` 和 `QBOT_RELAY_TOKEN`；不传 `--qq-root` 时不读取旧 QQ 文件 |
+
+发布和消费使用同一专用 RabbitMQ vhost，两者都要能声明持久队列 `otterbot.relay` 和 `otterbot.relay.dead`。正常队列只传任务 ID，不传群清单。数据库历史写入还须满足[通知触发器要求](docker.md#数据库版本门禁)。
+
+## 切换
+
+首次启用或从单群扩到全部已订阅群时，先核实群主授权、主动发言权限、目标订阅和出口，停掉重叠的旧发送器，核查在途、积压、死信和未确认投递。旧 Redis 与新版数据库不共享去重记录。切换时由获准的操作者只读查询，计入已分配但尚未提交的 ID：
 
 ```sql
 SELECT greatest(coalesce((SELECT max(id) FROM relay_outbox), 0),
                 (SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM relay_outbox_id_seq));
 ```
 
+将核准结果持久保存为 `WATERMARK`。重启沿用，不重算，不以零兜底。只投递 ID **大于**水位且入队不足 300 秒的任务；水位不按事件发生时间过滤。不要把限时观察当作试发。
+
+**仅独立进程部署**：分别在各自授权的运行环境启动下列常驻命令，每行一个进程。先确认唯一消费者及图片、QQ 出口可用，再启发布和所需来源；同一来源若已有只收进程，先停再换。生产 Compose 改为先启动 `worker`，再启动 `background`，不要执行此命令组。
+
 ```sh
+hatch run relay:python -m backend.relay worker --send --after-outbox-id "$WATERMARK"
+hatch run relay:python -m backend.relay publish
 hatch run relay:python -m backend.relay receive sonar --enqueue
 BIRD_HUNTS_ONLY=1 hatch run relay:python -m backend.relay receive bird --enqueue
-hatch run relay:python -m backend.relay publish
-hatch run relay:python -m backend.relay worker --send --after-outbox-id "$WATERMARK"
 ```
 
-从已有 Sonar 推送升级时，保留去重记录，Sonar 无需停机。先切换支持双来源的消费者，
-再停止旧 Bird 接收器并以原授权启动唯一的 Bird 入队进程。Bird 接收角色在原历史写入权限外需
-`relay_outbox` 的 `INSERT` 和 `SELECT(id)`、`relay_outbox_id_seq` 的 `USAGE`，无需 QQ 或队列凭据。
-回退前先停 Bird 入队；不要重放旧事件。
+已有 **v2 Sonar 独立进程** 增加 Bird 时，保留原水位与去重记录，Sonar 可持续入队。先替换为支持双来源的唯一消费者，再停原 Bird 接收器，核准新增入队权限后启动唯一 Bird 入队进程。回退先停 Bird 入队，不重放旧事件。此步骤不适用于旧版单群出口或合并管理的生产 `background`。
 
-消费者向同一机器人应用下所有主动启用匹配世界和等级（例如 `90S` 或通配 `S`）订阅的群推送，
-不会自动开通订阅。一个群同时命中多条订阅仍只发一次，发送前重新检查是否已取消。
-RabbitMQ 队列 `otterbot.relay` 仅传递任务 ID。明确失败最多尝试三次，最终转到
-`otterbot.relay.dead`。超时或进程中断可能使发送结果未知；先核查 `relay_deliveries`
-中长期 `sent_at IS NULL` 的记录，不要直接重发。未完成的任务在停机期间可能积压，
-恢复发送前检查待投递时间和队列，避免推送过期消息。
+### 验收与恢复
+
+- 以获准的测试应用和群核对入队、发布确认、消费与回执。发送范围是**同一机器人应用下所有匹配的已订阅群**，不是单个测试别名。世界与等级（如 `90S` 或通配 `S`）均须匹配；多条命中每群只发一次，发送前再查是否取消。地图准备失败可退为文字，不因 QQ 投递结果不明而改发文字。
+- 明确失败最多尝试三次，持续失败的任务进 `otterbot.relay.dead`。超时或进程中断可能留下未知结果，先核查 `relay_deliveries` 中长期 `sent_at IS NULL` 的认领及回执，不能据此判定没发出。不要清空认领、降低水位或直接重发。
+- 恢复前核对原水位、积压年龄、未发布 ID、队列、死信与在途任务。回退先停发送和入队，确认没有重叠写入和发送，再恢复原单例。生产 `background` 同时承担登记、清理与发布，停启前一并评估；停机期间漏掉的群事件须单独补查。
 
 ## 旧版群和频道转发
 
-`utils/hunt_relay/` 处理 Bird MQTT 和 Sonar WebSocket。两条来源共用狩猎查询、Redis 去重，以及旧的 QQ 群和频道出口。Bird 的特殊 FATE 只发到已订阅的旧群；Sonar 继续支持群和已配置频道里的特殊 FATE。官方 QQ 群是单独的、需要主动开启的 Sonar 出口。
-
-在仓库根目录、项目 Python 环境中：
-
-```sh
-python -m utils.hunt_relay --source bird --target both --check
-python -m utils.hunt_relay --source sonar --target group --dry-run --duration 15
-hatch run test
-```
-
-必须显式选择 `--check`、`--dry-run` 或 `--send`。
-
-- `--check` 只检查配置、数据库和 Redis，不连接来源或 QQ。
-- `--dry-run` 读取来源并解析上报，不写狩猎日志或 Redis，不登录 QQ，也不发送。
-- `--target both` 同时走旧群和旧频道，不包含官方群。
-
-## 配置
-
-默认私有文件是 `utils/secret/bird_config.json` 和 `utils/secret/sonar_config.json`。用 `--config` 换文件。私有配置和机器人 YAML 保持 `0600`。
-
-- Bird 的 `mqtt.username` 和 `mqtt.password` 可用 `BIRD_MQTT_USERNAME`、`BIRD_MQTT_PASSWORD` 覆盖。默认端点是 `tree.garlandtools.cn:443/mqtt`，走 TLS。群 worker 除 `h/+/+/+` 外还订阅特殊 FATE。`maps.catalog_url` 默认是 SilverDasher 目录；`maps.cache_dir` 默认是私有 JSON 旁边的 `bird-map-cache`。
-- Sonar 使用 `sonar_url` 或 `SONAR_API`，默认 `wss://api.ffxivsonar.com/feed/relay`。
-- `redis.host`、`redis.port`、`redis.db` 默认是本机或 Docker 的 Redis，端口 `6379`，库 `0`。旧群和旧频道的键跨来源共用；狩猎日志和官方群认领各自有命名空间。认领一小时后过期。发送失败不自动重试。
-- `guild.config` 是 botpy YAML 路径，相对 JSON 文件；绝对路径则直接使用。`BIRD_GUILD_CONFIG` 或 `SONAR_GUILD_CONFIG` 优先。
-- `guild.area_channels` 和 `guild.world_channels` 把数据库区域 ID 或世界 ID 映射到频道 ID 字符串列表。Sonar FATE 使用单独的 `guild.fate_area_channels` 和 `guild.fate_world_channels`。同一频道命中两条路由时只发一份。
-
-官方群的选群和世界过滤见 [官方 QQ 群](official-qq.md)。那个出口只发满血 S 级，按狩猎去重，没有按群冷却。
-
-## 切换
-
-[`utils/hunt_relay/supervisor.conf`](https://github.com/Bluefissure/OtterBot/blob/build/hatch/utils/hunt_relay/supervisor.conf) 是默认禁用的模板。先验证两个来源和各自的私有路由。切换时，先停同一来源、同一出口的旧 worker，再启动替代进程。不要为了试跑把模板装成常驻任务。
+旧群、频道、特殊 FATE 和 Redis 路由见[历史转发说明](legacy/hunt-relay.md#旧版群和频道转发)。新版仍复用 `utils/hunt_relay` 的来源解析和 `qqbot` 的发送组件；保留依赖不代表要同时启动旧 worker。

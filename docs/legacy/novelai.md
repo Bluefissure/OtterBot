@@ -2,6 +2,8 @@
 
 
 
+> **v1 历史联动**。不适用于 [v2](../use.md)，请勿提供第三方服务的密钥或账号信息。
+
 目前可以通过三种方式调用：（实际是两种
 
 - [自建 NovelAI 后端](#自建-novelai-后端)
@@ -17,7 +19,7 @@
 
 ### Colab 白嫖
 
-1. 准备个 Google 账号，登录，访问 [Colab](https://colab.research.google.com/drive/1QWex3orO-RwxYL2l2E2Fh8KRenFIKTYn?usp=sharing)，依次执行步骤 1. 2. 5.
+1. 旧教程依赖特定的 Colab 笔记本，分享地址已从归档中移除。以下步骤仅供对照。
 2. 运行 5. 之后找到 log 中的 cloudflare 网址，复制下来。![quicker_b41e4134-bbce-4057-b5b6-2e4d6d00e9d9.png](https://vip2.loli.io/2022/10/18/DoAqZuiltzULbc2.png)
 3. 私聊领养的机器人 `/bot novelai api 复制的网址` 设置后端 API
 4. （可选）私聊领养的机器人 `/bot novelai group clear` 清空可用群

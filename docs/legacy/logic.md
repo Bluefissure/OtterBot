@@ -1,4 +1,4 @@
-功能的实现与修改。
+> **v1 历史架构**。以下源码链接固定到 v2 分支创建前的版本。新版见[开发指南](../develop.md)。
 
 ### 处理逻辑
 
@@ -15,11 +15,11 @@
 
 ### Channels Consumer
 
-[代码](https://github.com/Bluefissure/FFXIVBOT/blob/master/ffxivbot/consumers.py)
+[代码](https://github.com/Bluefissure/OtterBot/blob/27c07cd8bc2b4f80e30e4c5146a28ff6e200ffa8/ffxivbot/consumers.py)
 
 目前通过[AsyncWebsocketConsumer](https://channels.readthedocs.io/en/latest/topics/consumers.html#asyncwebsocketconsumer)实现，处理Event上报消息与API回调消息，同时可以通过这个连接调用API。
 
-Django中设定的CHANNEL_LAYER为RedisChannelLayer使得可以在系统的其他位置调用channels，也可以开放api，具体代码可以参考 [`ffxivbot/views.py`](https://github.com/Bluefissure/FFXIVBOT/blob/master/ffxivbot/views.py) 中的api部分。
+Django 的 `CHANNEL_LAYER` 使用 RedisChannelLayer，其他进程可通过 Channels 发送消息，见 [API 处理器](https://github.com/Bluefissure/OtterBot/blob/27c07cd8bc2b4f80e30e4c5146a28ff6e200ffa8/ffxivbot/views/api/api.py)。
 
 优先级相关设定为：
 
@@ -33,9 +33,9 @@ PPS：消息队列中的消息60s后仍未调度会被自动清除。
 
 ### 功能修改与添加
 
-[`pika_rabbit.py`](https://github.com/Bluefissure/FFXIVBOT/blob/master/ffxivbot/pika_rabbit.py)中通过`handlers`的模块提供不同的功能，具体调用方式参考对应代码（其实是简单的`getattr`）
+[`pika_rabbit.py`](https://github.com/Bluefissure/OtterBot/blob/27c07cd8bc2b4f80e30e4c5146a28ff6e200ffa8/ffxivbot/pika_rabbit.py)中通过`handlers`的模块提供不同的功能，具体调用方式参考对应代码（其实是简单的`getattr`）
 
-不同的功能的代码存储于[`ffxivbot/handlers`](https://github.com/Bluefissure/FFXIVBOT/tree/master/ffxivbot/handlers)文件夹下，如果有对功能的修改或是添加，需要修改功能的注册过程[`ffxivbot/__init__.py`](https://github.com/Bluefissure/FFXIVBOT/blob/master/ffxivbot/handlers/__init__.py)
+不同的功能的代码存储于[`ffxivbot/handlers`](https://github.com/Bluefissure/OtterBot/tree/27c07cd8bc2b4f80e30e4c5146a28ff6e200ffa8/ffxivbot/handlers)文件夹下，如果有对功能的修改或是添加，需要修改功能的注册过程[`ffxivbot/__init__.py`](https://github.com/Bluefissure/FFXIVBOT/blob/master/ffxivbot/handlers/__init__.py)
 
 架构很乱，即便已经重构过一次但是仍存在诸多问题，欢迎各位dalao批评指正/激情PR。
 

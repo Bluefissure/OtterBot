@@ -1,3 +1,5 @@
+> **v1 历史联动**。不适用于 [v2](../use.md)，请勿向旧地址发送令牌。
+
 在某次更新中，支持了IFTTT的推送消息，下文主要介绍`IF This Then That`的配置方法：
 
 ## IF This
@@ -62,7 +64,7 @@
 
 1. 首先，群需要通过`/group register`命令在后台注册
 2. 然后，群主和管理员可以使用`/ifttt register 频道名称`的命令给群组初始化推送频道，这个命令耗时较长，会默认将群内所有成员添加至推送列表
-3. （可选）群主访问[QQ群推广界面](https://qun.qq.com/join.html)，选择对应群聊，并将网页代码中的`href=`后面的引号内容复制，并在开头加上`https:`，例如：`https://shang.qq.com/wpa/qunwpa?idkey=1fde3df849c5837e60e1911cc26e6bd86c92800dda917dd0e5746b1a8ed996f0`来得到回调地址，然后将这个地址通过`/ifttt callback_link 回调地址`的命令告诉獭獭，点击IFTTT的推送消息则会自动跳转到QQ的对应群内
+3. （可选）旧版允许群主配置 QQ 群邀请链接。归档不再提供示例邀请地址。
 4. 通过`/ifttt push 消息`则会推送对应消息到IFTTT频道内的所有听众
 
 ## What's more

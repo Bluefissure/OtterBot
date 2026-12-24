@@ -1,4 +1,4 @@
-> 历史客户端说明，描述 CoolQ / OneBot 接入，不是当前官方 QQ 机器人。
+> **v1 历史客户端**。以下是 CoolQ / OneBot 接入方式，并非[当前官方 QQ 机器人](../official-qq.md)。
 
 # mcl+onebot-mirai
 
@@ -45,7 +45,7 @@ bots:
         reverseHost: xn--v9x.net
         reversePort: 80
         # 访问口令，獭窝申请的时候的token
-        accessToken: 
+        accessToken: "<独立生成的访问令牌>"
         reversePath: /ws
         reverseApiPath: /api
         reverseEventPath: /event
@@ -57,7 +57,7 @@ bots:
         postMessageFormat: string
         reverseHost: 127.0.0.1
         reversePort: 8080
-        accessToken: reversePath
+        accessToken: "<独立生成的访问令牌>"
         reversePath: /ws
         reverseApiPath: /api
         reverseEventPath: /event
@@ -70,7 +70,7 @@ bots:
       postMessageFormat: string
       wsHost: 0.0.0.0
       wsPort: 6700
-      accessToken: ''
+      accessToken: "<独立生成的访问令牌>"
 
 ```
 
@@ -92,12 +92,12 @@ bots:
 ```yaml
 accounts: 
   - # 账号, 现只支持 QQ 数字账号
-    account: 123456
+    account: "<机器人账号>"
     password: 
       # 密码种类, 可选 PLAIN 或 MD5
       kind: PLAIN
       # 密码内容, PLAIN 时为密码文本, MD5 时为 16 进制
-      value: pwd
+      value: "<仅在本机配置>"
     # 账号配置. 可用配置列表 (注意大小写):
     # "protocol": "ANDROID_PHONE" / "ANDROID_PAD" / "ANDROID_WATCH"
     configuration: 

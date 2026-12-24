@@ -1,4 +1,4 @@
-> 历史客户端说明，描述 OneBot 接入，不是当前官方 QQ 机器人。
+> **v1 历史客户端**。以下是 OneBot 接入方式，并非[当前官方 QQ 机器人](../official-qq.md)。
 
 # [go-cqhttp](https://github.com/Mrs4s/go-cqhttp)
 

@@ -1,122 +1,35 @@
-author: [Reshirem](https://github.com/Reshirem)
+# 狩猎时钟
 
-modified by: Bluefissure
+<a id="简述"></a>
 
-- [起源](#起源)
-- [简述](#简述)
-- [命令](#命令)
-- [网页](#网页)
-- [触发器](#触发器)
-- [后记](#后记)
-
-## 起源
-
-最近回坑了FFXIV，然后发现小牛的狩猎平台居然崩了！让我这个喜欢挖苍白的摸鱼小能手非常苦恼。加上最近开放了跨服，以至于萌发了这个想法。先看了一下素素站，公告上是说国服5.0后再重新开放新的狩猎平台，所以打算先以该项目暂时顶替（用我的粪代码）
-
-## 简述
-
-目前，獭獭の狩猎时钟，支持对怪物的击杀时间/触发时间单独查询，并支持天气/月相的辅助运算，并且能够快速查询特定服务器上可触发的狩猎怪（目前只支持s怪查询）
-
-游戏服务器维护完后只需要一个命令，就可以把触发时长修改为维护后的触发时长（由群内大佬参考wiki后总结提供）
-
-目前此功能需要通过"/hunt register 服务器"将QQ群注册为狩猎群组，非狩猎群组无法使用
-
-~~除跨服群外，建议申请狩猎群组须为该服的触发组のQQ群组，避免承包瓜田。~~
-
-单独查询时附带的触发条件从狩猎平台上获取（如不便小牛大佬可联系我们修改or删除
-
-獭爹说已经可以用 [ACT触发器](#触发器) 来标记击杀了
-
-目前獭獭の狩猎时钟算法并不完善，但獭獭还在努力的进步当中（doge）
-
-暂时服务器和怪物名称的输入只支持全称，但以后会支持昵称的（doge）
-
-## 命令
-
-```
-/hunt (help)
-列出功能の帮助
-/hunt register [服务器]
-将本群注册为狩猎群组
-/huntc <怪物名称> [服务器]	或 /hunt check <怪物名称> [服务器]
-单独查询怪物的击杀时间、开始触发时间、高几率触发时间、触发条件、[下次可触发时间]
-/huntl [服务器] 或 /hunt list cd [服务器]
-列出可以触发的狩猎怪
-/hunt edit <怪物名称> <1970-01-01 00:00:00> [服务器]
-修改怪物的击杀时间
-/hunt kill <怪物名称> [服务器]
-修改怪物的击杀时间为现在
-/hunt maintain
-设置群组绑定的服务器为维护后状态（适合维护时间和其他服不一致的服使用）
-/hunt maintain global
-设置所有服务器为维护后的状态（该命令虽然开发，但为了统一不发生重复的问题，尽量由我来使用）
-/hunt public
-设置群组记录的击杀日志为公开模式，即所有用户均可见
-```
+**自己看提醒**用网页通知，**让 QQ 群收到消息**用群订阅。两者分别设置，互不影响。
 
 ## 网页
 
-尽管提供了诸如/huntl一类的命令列出狩猎怪的CD情况，过长的命令会导致群内刷屏&机器人屏蔽，比较建议的方式是通过网页进行查看：
+1. 在[个人中心](https://v2.xn--v9x.net/account/)用 QQ 登录，再打开[狩猎时钟](https://v2.xn--v9x.net/hunt/)（`/hunt/`）。新版需要登录，不用发注册命令，也没有匿名公开模式。
+2. 选择服务器。可以按版本、数据来源（银山雀、Sonar、手动上报）和「触发期 / 冷却中」筛选，也可以搜索怪名或地区。点星标后可用「只看收藏」。
+3. 查看连接状态。加载失败时点「重试」或「恢复默认服」，也可临时[访问旧站时钟](https://xn--v9x.net/hunt/sonar/)。
 
-1. 网页地址为：http://xn--v9x.net/hunt
-2. 如果要求登录，则需要登录獭&网站的账户：
-   1. 访问 http://xn--v9x.net/register 进行注册
-   2. 注册账户时需要的獭獭认证需要通过私聊獭獭"/bot register"获取
-   3. 注册完毕后可以通过右上角的用户中心绑定QQ第三方登录
+## 在本机接收通知
 
-几点需要说明的：
+点时钟上的「通知」，允许浏览器发送系统通知。保持本站标签页打开；切到本站其他页面仍可监听，关闭标签页后不能靠它离线收消息。再点一次可关闭提醒。
 
-- 如果存在公开数据与所在群内的记录日志相冲突，则会以群内记录的日志为主
-- 在左侧可以看到所计算的CD来源是那些群，鼠标移动到进度条上也可以看到本条CD的计算的具体来源
+当前列表中已有的目标被上报为「已触发」时，只有距上报时间不超过 60 秒才会提醒。同一目标一分钟内的重复上报只提醒一次。首次加载不补发历史提醒，冷却结束也不会触发通知。
 
-## 触发器
+看不到按钮？请用支持系统通知的浏览器通过 HTTPS 打开。收不到提醒时，检查网站通知权限、系统通知设置和页面是否显示「实时监听中」。
 
-可以使用 [Triggernometry](https://github.com/paissaheavyindustries/Triggernometry/wiki) 导入如下触发器，并修改对应的机器人QQ&自己的QQ&群号&Token，即可实现狩猎怪自动上报。
+## 让 QQ 群接收推送
 
-```xml
-<?xml version="1.0"?>
-<TriggernometryExport Version="1">
-  <ExportedFolder Id="b79b0e84-ee56-4cb9-8192-eed2bdf6470c" Name="S怪击杀上传-20191227" Enabled="true">
-    <Folders />
-    <Triggers>
-      <Trigger Enabled="true" Name="【需要设置机器人QQ自己QQ群号和token】击杀狩猎怪【strict_zone区域检测，verbos错误提示】" Id="ed50080a-470e-4784-a24f-c16531a468ea" RegularExpression="Death 19:........:(?&lt;monster&gt;护土精灵|咕尔呱洛斯|伽洛克|火愤牛|南迪|牛头黑神|雷德罗巨蛇|乌尔伽鲁|夺心魔|千竿口花希达|虚无探索者|布隆特斯|巴拉乌尔|努纽努维|蚓螈巨虫|萨法特|阿格里帕|凯撒贝希摩斯|极乐鸟|神穆尔鸟|刚德瑞瓦|苍白骑士|卢克洛塔|优昙婆罗花|爬骨怪龙|盐和光|巨大鳐|伽马|兀鲁忽乃朝鲁|伊休妲|顾尼图|阿格拉俄珀|多智兽|得到宽恕的炫学|戾虫|得到宽恕的叛乱|得到宽恕的流言|沉思之物|阿姆斯特朗|俄菲翁尼厄斯|狭缝):">
-        <Actions>
-          <Action OrderNumber="1" UseTTSTextExpression="${monster}击杀" UseTTSRateExpression="5" TextAuraFontSize="9" TextAuraFontName="SimSun" ActionType="UseTTS">
-            <Condition Enabled="false" Grouping="Or" />
-            <Conditions />
-          </Action>
-          <Action OrderNumber="2" JsonEndpointExpression="https://xn--v9x.net/api/?tracker=hunt&amp;bot_qq=机器人QQ号&amp;qq=你的QQ号&amp;group=群号&amp;token=你的token号&amp;at=false&amp;strict_zone=true&amp;verbose=true" JsonPayloadExpression="{&quot;monster&quot;:&quot;${monster}&quot;, &quot;zone&quot;:&quot;${_zone}${var:zone}&quot;, &quot;time&quot;: &quot;${_timestamp}&quot;, &quot;worldid&quot;: &quot;${_ffxivparty[1].currentworldid}&quot;}" TextAuraFontSize="9" TextAuraFontName="SimSun" ActionType="GenericJson">
-            <Condition Enabled="false" Grouping="Or" />
-            <Conditions />
-          </Action>
-        </Actions>
-        <Condition Enabled="false" Grouping="Or" />
-      </Trigger>
-      <Trigger Enabled="true" Name="区域/分线" Id="c7a35798-45d1-4d39-a91b-082b3fed3085" RegularExpression="ChatLog 00:0039::当前所在副本区为“.*(?&lt;zone&gt;||)”。">
-        <Actions>
-          <Action OrderNumber="1" VariableOp="SetString" VariableName="zone" VariableExpression="${zone}" TextAuraFontSize="9" TextAuraFontName="SimSun" ActionType="Variable">
-            <Condition Enabled="false" Grouping="Or" />
-          </Action>
-          <Action OrderNumber="2" UseTTSTextExpression="分线地图" UseTTSRateExpression="5" TextAuraFontSize="9" TextAuraFontName="SimSun" Enabled="False" ActionType="UseTTS">
-            <Condition Enabled="false" Grouping="Or" />
-          </Action>
-        </Actions>
-        <Condition Enabled="false" Grouping="Or" />
-      </Trigger>
-    </Triggers>
-  </ExportedFolder>
-</TriggernometryExport>
-```
+1. 邀请[官方獭獭](use.md)进群。请**群主本人**用对应 QQ 登录，进入「个人中心 → [群管理](https://v2.xn--v9x.net/account/groups/)」（`/account/groups/`）。普通管理员和群成员不能代办。
+2. 在「我的群聊」选择群，再选一个或多个服务器，选择「全部 S 级」或某一版本的 S 级，点「开启订阅」。不需要保持网页打开。
+3. 停收时，在对应服务器和等级旁点「关闭订阅」。同一条消息同时匹配全部和指定版本只发一次；要完全停收，记得关闭所有匹配项。
 
-请注意，本触发器的分线通过匹配日志实现，需要通过游戏内的“/instance”命令或手动经历一次分线才能获取所在分线区域。错误的分线会导致自动上报错误的分线，还望谨慎操作，及时在群内复核。
+**找不到群？** 登录不会自动登记。网站只列出已登记且经 QQ 核验你仍是群主的群。站点开启自动登记后，可在群内 @ 官方獭獭，再回网页刷新。仍看不到群，请联系站点管理员检查群登记和群主核验。
 
-另外需要注意的是，陆行鸟的死亡会导致错误的击杀被上报，虽然后台已经屏蔽了上报的狩猎怪与所在地图不符的虚假信息，也可能存在部分误报的情况，还望谨慎操作，及时在群内复核。
+**订阅已保存却没有推送？** 请检查对应机器人在群内主动发送消息的权限。
 
-## 后记
+<a id="起源"></a><a id="命令"></a><a id="触发器"></a><a id="后记"></a>
 
-目前獭獭の狩猎时钟可选做为群内私有模式或公开模式，请通过"/hunt public"来进行更改：
+## 旧版资料
 
-- 私有模式：非QQ群成员无法查看记录的CD
-- 公开模式：任何人均可通过网页查看记录的CD
-
-如有发现恶意上传数据/攻击服务器的群组（包括并不限于通过API和命令进行编辑），我们有权取消狩猎群组。
+[旧版时钟说明](legacy/hunt-clock.md)保留了项目起源、旧命令和 ACT 触发器，仅供旧站用户参考。

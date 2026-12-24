@@ -1,12 +1,57 @@
 # 环境配置
 
-当前开发版本使用 Python 3.14、Hatch 和 uv。依赖范围在 [`pyproject.toml`](https://github.com/Bluefissure/OtterBot/blob/build/hatch/pyproject.toml)，精确版本在锁文件里。不要再安装已删除的 `requirements.txt`。
+v2 网站由前端、Python API 和 PostgreSQL 18 组成。先选一种开发方式，确认目标库，再按功能导入数据。
+MCP 和[狩猎中继](hunt-relay.md)按需启用。生产发布和回退看 [Docker](docker.md)，不要叠加开发栈。
+<a id="手动运行"></a><a id="业务配置"></a>
+旧站资料：[Django 手动运行](legacy/setup.md#手动运行) · [业务配置](legacy/setup.md#业务配置) · [Windows 历史教程](legacy/setup-windows.md)。
 
-旧 Wiki 里的宝塔、LNMP 和 Python 3.9 步骤已停用。[Windows 历史教程](setup-windows.md) 只作对照。
+## 容器
+
+在隔离的开发环境，从仓库根目录执行。先通过受控环境设置开发库的 `POSTGRES_PASSWORD`，
+核对项目、容器名和卷；已有卷会复用，更改初始化变量不会重置库或密码。
+不要直接全量 `docker compose up`：它不会默认启动前端，却会启动旧 Django、RabbitMQ 和历史清理，
+可能迁移已有库、删除过期记录并在非回环地址发布端口。
+
+```sh
+docker compose build api
+docker compose run --rm api alembic upgrade head
+docker compose --profile frontend up -d --build frontend
+curl -fsS http://127.0.0.1:8001/health/ready
+```
+
+迁移在容器内连接 `db`，开发 Compose 不向宿主发布 PostgreSQL 端口。不要改用默认连接
+`localhost` 的宿主 Hatch 命令。`/health/live` 只检查进程；`/health/ready` 要求数据库唯一版本
+等于 API 镜像的 Alembic head，否则返回 503。前端等 API 健康后启动，Caddy 发布在回环地址
+`127.0.0.1:8080`。按[入口与发布](docker.md#入口与发布)设置允许的 Host、HTTPS 和可信代理。
+
+## 本机开发
+
+**后端**：使用 Python 3.14、uv 和 Hatch，依赖声明见仓库根目录 `pyproject.toml`，精确版本见各环境锁文件。
+准备独立、可直连的 PostgreSQL 18，注入 `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DB`、
+`POSTGRES_USER`、`POSTGRES_PASSWORD`。下文 Hatch 管理命令均以可访问目标库为前提。
+
+```sh
+uv python install 3.14
+uv tool install --python 3.14 hatch==1.18.2
+hatch run api:alembic upgrade head
+hatch run api:uvicorn backend.main:app --port 8001 --no-access-log
+```
+
+**前端**：另开终端，在 `frontend/` 使用 Node.js 24，执行 `npm ci`、`npm run dev`。
+预览发布产物用 `npm run build` 后接 `npm run preview`。两种模式都把 `/api/` 代理到
+`127.0.0.1:8001`，不会启动后端。登录与写入请使用配置好的同源 HTTPS 入口；不要把服务密钥放进前端。
+
+### 数据准备
+
+迁移只建表。任务和天气用 [import_game](#导入新版任务和天气)，图库可按授权[恢复旧索引](#恢复旧图库索引)。
+狩猎另需世界、区域和怪物目录，按[离线迁移](#从-mysql-57-迁移到-postgresql-18)对账并验收；
+`import_game` 不能替代它。中继会跳过未知世界或怪物。不要直接把已有业务数据的库当作空目标库。
 
 ## 注册机器人使用 MCP
 
-先迁移 PostgreSQL（`hatch run api:alembic upgrade head`），再运行
+### 服务入口
+
+先按上文在开发 Compose 的 `db` 完成迁移，再运行
 `docker compose --profile mcp up --build -d mcp`。本机入口 `http://127.0.0.1:8002/mcp`
 使用 Streamable HTTP，容器内地址为 `http://mcp:8002/mcp`。对外仅通过 HTTPS 反向代理，
 转发 Authorization，设置上游 Host 为 `mcp:8002` 或通过 `MCP_ALLOWED_HOSTS` 配置允许的
@@ -17,10 +62,28 @@ Host JSON 列表。`/mcp/` 与 `/mcp` 等价，反代不要重定向 POST。建�
 审计账号须能写入 `mcp_usage_logs` 的 client_id、tool、status、elapsed_ms 并使用其序列。
 旧版含隐式 `RETURNING id` 的服务还需 `SELECT(id)`，不需要读取其他审计字段。
 
-网站用户在开发者中心申请智能体。平台管理员（`OTTERBOT_ADMIN_USER_IDS` 中的本站账号 UUID）
+### 申请和密钥管理
+
+网站用户登录 `/developer/` 申请智能体，说明用途和所需工具。平台管理员（`OTTERBOT_ADMIN_USER_IDS` 中的本站账号 UUID）
 从个人中心进入 `/admin/`，按申请人、用途和使用范围勾选所需工具再通过。未勾选的工具不会授权。
 已启用的应用可修改权限或查看调用时间、工具、结果与耗时。拒绝申请或停用应用后不能恢复，
 需要重新申请。管理员不能在此查看用户的密钥或调用参数。
+
+**开发者中心**只管理自己的应用。启用后可创建多把密钥，分别交给不同调用方。
+
+- 创建和轮换都使用当前选择的**新密钥有效期**：7、30、90（默认）、180、365 天或无上限。
+  创建时可填最多 128 字符的非机密备注，首尾空白去除，空白视为未填；保存后不能编辑。
+- 完整密钥只在签发或轮换时显示一次。先复制到服务端密钥管理器，再关闭提示或刷新页面。
+  若操作后列表同步失败，先保存已显示的密钥，再刷新核对，不要重复提交。丢失后不能找回，须替换并撤销旧密钥。
+- 列表显示前缀、备注、状态、创建、到期和上次使用时间。已撤销项在网页隐藏，已过期项仍显示但不能轮换。
+  轮换继承原备注，不继承原期限；旧密钥最多再用一小时，原期限更短则不延长，永久密钥也会到期。
+  及时更新调用方并验收。泄露时立即撤销，不要等待重叠期结束。撤销不可恢复；永久停用应用会让所有密钥失效。
+- **网站 API** 使用网站会话，不用 MCP 密钥。`GET /api/developer` 返回应用和密钥元数据（含撤销时间），
+  不返回完整密钥。`POST /api/developer/{client_id}/keys` 可传 `note`，轮换用
+  `POST /api/developer/{client_id}/keys/{key_id}/rotate`。两者 `ttl_days` 省略为 90，整数范围 1–3650，
+  显式 `null` 表示无上限。禁止缓存响应或记录响应体。
+
+### 管理员命令
 
 也可以在**具备管理权限的运行环境**执行以下命令；不要用对外提供查询的 MCP 服务账号审批。
 管理员核实申请者和用途后，用已有网站用户 UUID 注册应用。官方和第三方机器人都需独立注册；
@@ -36,18 +99,42 @@ admin issue "$CLIENT_ID"
 admin list-keys "$CLIENT_ID"
 ```
 
-签发和轮换只返回一次密钥，直接交付给应用的密钥管理器，不要记录输出。默认有效期 90 天。
-签发或轮换时可用 `--ttl-days` 指定 1–3650 天，或显式加 `--no-expiry` 选择无上限。
-创建密钥时可填写备注（最多 128 字），签发后不可修改。不要在备注中填写机密。
-`admin rotate "$KEY_ID"` 继承备注，默认允许新旧密钥重叠一小时；旧密钥即使原为永久也会到期，
-原剩余期限更短时不会延长。泄露时立即 `admin revoke-key "$KEY_ID"`。
+`issue` 和 `admin rotate "$KEY_ID"` 仅输出一次完整密钥，不记录终端输出。默认 90 天，
+可用 `--ttl-days` 指定 1–3650 天或用 `--no-expiry` 选择无上限。轮换默认重叠一小时，
+可用 `--overlap-seconds` 调整。泄露时立即 `admin revoke-key "$KEY_ID"`。
 从 0012 降级到 0011 会清除备注并让永久密钥立即过期，已有有限期限不变。
 `admin revoke "$CLIENT_ID" hunt_history` 撤销工具权限，`admin disable "$CLIENT_ID"` 停用整个应用。
 
-每个请求都带 `Authorization: Bearer <应用密钥>`，不支持动态注册或 OAuth 登录。
-`hunt_history` 使用游戏世界编号 `world_id`，`limit` 取 1–50，默认 20。授权仅允许应用使用指定查询，
-不代表用户或群。无效密钥返回 HTTP 401；未授权工具返回 MCP -32003，超额返回 -32029
-和 `retry_after` 秒数。同一应用所有密钥共享 Redis 配额。
+### MCP 鉴权和错误处理
+
+包括 `initialize`、`tools/list`、`tools/call` 在内，每个 HTTP 请求都必须带且只带一个
+`Authorization: Bearer <应用密钥>`，密钥为非空 ASCII，最长 256 字符。不支持动态注册或 OAuth 登录，
+不能用网站 Cookie、QQ AppID 或旧接口令牌代替。请求体上限 64 KiB。应用不代表用户或群；
+`tools/list` 只列当前授权工具。每次请求重新鉴权，撤权和停用无需等客户端重连。
+
+先看 HTTP 状态，再检查 JSON-RPC 的 `error`，不要把 HTTP 200 当作调用成功。
+
+| 返回 | 处理 |
+| --- | --- |
+| HTTP 401，`WWW-Authenticate: Bearer` | 缺少、重复或无效的认证头，密钥过期、撤销或应用未启用。核对代理转发和密钥状态。 |
+| HTTP 503，`authentication unavailable` | 鉴权数据库不可用；先恢复服务，不要重新签发。 |
+| HTTP 403 / 406 | 分别检查 Origin 白名单和 Accept 协商。 |
+| `-32003` | 工具不存在或未授权；重新获取工具列表，按需申请权限。 |
+| `-32602` | 参数错误。按 `tools/list` 的 `inputSchema` 修正缺失字段、类型、范围或筛选条件，再调用。 |
+| `-32029` | 配额或并发超限，至少等待 `error.data.retry_after` 秒。 |
+| `-32603` | 工具执行、数据源、Redis、超时或审计故障。先检查服务；成功结果若无法写入审计也不会返回。 |
+
+例如 `weather_forecast` 缺少 `territory` 时提示 `Missing required arguments: territory`；
+`limit` 传字符串会提示 `limit: expected type integer`，传 99 会提示 `limit: expected maximum 12`。
+只传 `inputSchema` 声明的参数，天气和钓鱼的 `territory` 不能为空。校验失败不会回显参数值。
+未知天气、无法预报的区域或市场查不到对应服务器与物品的数据时返回 `-32602`。
+市场查询可用 `world_search` 和 `item_search` 核对编号；查询成功但暂无在售记录时 `listings` 为空数组。
+`hunt_history` 的 `world_id` 是游戏世界编号，`limit` 取 1–50，默认 20。
+权限检查后先申请配额再校验参数，不要反复重试错误输入。
+
+### 工具与配额
+
+同一应用所有密钥共享 Redis 配额。
 除市场价格每次 5 点外，所有工具每次 1 点。升级到 0015 不会自动扩权，
 需在管理中心勾选或分别 `admin grant "$CLIENT_ID" 工具名`。降级到 0014 会删除下表后九项工具的授权。
 
@@ -84,36 +171,6 @@ WebP，最长边缩至 1280 像素以内。预览失败不表示原图安全。
 标准、合作、内部应用每分钟分别 30、120、600 点，每个 UTC 日分别 2000、20000、100000 点，
 并发分别 3、10、30。Redis 不可用时拒绝工具调用。审计只记录应用、工具、状态、时间与耗时。
 
-## Pydantic AI 游戏助手
-
-单独使用 `agent` 环境。`AGENT_PROVIDER` 可选 `openai`（默认，支持兼容接口）和
-`anthropic`，通过 `AGENT_MODEL` 选择模型，`AGENT_BASE_URL` 可覆盖供应商地址。
-独立注入 `AGENT_API_KEY` 和 `AGENT_MCP_KEY`，后者为已审核应用的密钥，按需授权上述工具。
-`AGENT_MCP_URL` 默认 `http://127.0.0.1:8002/mcp`；跨主机务必使用可信 HTTPS 地址。
-`AGENT_REDIS_URL` 指向会话库。应用、群和用户共同隔离上下文，私聊不复用群聊；
-最近 4 轮可见问答在 Redis 保留 30 分钟。不把路由标识作为提示词发送给模型。
-用户文本和工具结果会发给所选模型供应商，部署前确认其数据政策。
-
-默认每轮最多 5 次模型请求、10 次工具调用、16000 个累计 token、40 秒。
-可用 `AGENT_REQUESTS`、`AGENT_TOOL_CALLS`、`AGENT_TOKENS`、`AGENT_TIMEOUT` 调整。
-支持定价的模型还可设置 `AGENT_COST_USD`。用量按模型响应统计，最后一次调用可能超出阈值；
-需要严格账单上限时也要在供应商侧设置。
-
-## QQ 官方机器人被动回复
-
-在已授权 MCP 应用和模型配置之外，给 `agent` 单独注入 `QQ_APP_ID` 和 `QQ_APP_SECRET`。
-不要把这些变量写入仓库或公开 Compose 展开结果。先完成数据库升级，再执行
-`docker compose --profile agent up -d --build agent`。也可用 `hatch run agent:python -m uvicorn backend.qq_agent:create_app --factory --port 8003 --no-access-log`。
-在官方平台开通群 @ 和私聊事件，配置 HTTPS 回调地址，仅代理 `POST /qq` 至
-`127.0.0.1:8003/qq`。保留原始请求体、签名和时间戳头，保持服务器时钟同步。
-回调完成平台验证后用测试群和私聊分别验收。不要同时运行另一个消费相同事件的旧机器人。
-
-单个应用部署一个实例。仅处理文本，超过 2000 字符或同一发送者一分钟内超过 10 条时不回复。
-事件验签后先写入专用 Redis，再确认回调；按会话分配到四条顺序队列。等待超过 180 秒的消息丢弃。
-回复前取走任务，发送结果不明不重发；取走后发生进程中断可能丢失这一次回复。
-Redis 数据卷包含消息路由和对话数据，限制访问和备份留存；键过期不等于磁盘立即擦除。
-被动回复不调用狩猎主动订阅推送，也不能代替用户更改订阅。
-
 ## 新版网站
 
 新版网站的狩猎时钟仅登录后可见。`/api/hunt` 的 GET 和 POST 均需有效网站会话；
@@ -127,8 +184,8 @@ Redis 数据卷包含消息路由和对话数据，限制访问和备份留存�
 每条目标的 `world_id` 区分不同服的同名怪和分线。
 时钟共用一条同源 `GET /api/hunt/events?world_id=1060,1044` 连接；单服仍可传 `world_id=1060`。
 进入时钟时检查系统通知权限，点击「通知」可申请授权或静音。启用后，在同一标签页内切换站点栏目
-仍按时钟的筛选条件接收提醒。超过 60 秒的击杀只更新记录，不补发通知。
-同一浏览器的多个标签页对同一击杀去重。页面关闭或浏览器暂停标签页后不保证接收。
+仍按时钟的筛选条件接收「已触发」提醒。距上报时间超过 60 秒时，只更新记录，不补发通知。
+同一浏览器打开多个标签页时，同一次触发只提醒一次。页面关闭或浏览器暂停标签页后不保证接收。
 移动端需通过 HTTPS 提供站点根目录下的 `/hunt-notify.js`，无需配置 Web Push 服务。
 代理须传递会话、允许流式响应，禁止缓存或缓冲。事件不携带筛选内容或用户标识；首次连接、恢复和收到更新后
 客户端按当前筛选条件重新查询，断线期间仍能低频同步。不要把这一路由接到 QQ 推送队列。
@@ -151,39 +208,47 @@ Redis 数据卷包含消息路由和对话数据，限制访问和备份留存�
 
 ### 配置管理
 
-v2 的变量和默认值集中在 `backend/config.py`。网站、群登记、MCP、Agent 和中继按各自职责读取，
+v2 的变量和默认值集中在 `backend/config.py`。网站、群登记、MCP 和中继按各自职责读取，
 不要把所有服务的密钥合到一个文件。开发、验收、正式环境各自使用独立的数据库和配置；
 只读预览不是另一套可写生产服务。开发时由进程环境注入；Compose 部署时用
 `docker compose --env-file /受控目录/环境名.env --profile frontend up -d frontend`，
 只传递 `docker-compose.yml` 中明确列出的服务变量。更改环境后需重建受影响的容器，
 不能只执行 `restart`。不要把展开的 Compose 配置、凭据或生产账号提交到仓库。
 
-| 作用域 | 配置入口 |
-| --- | --- |
-| 站点、图库、账号、邮件 | `OTTERBOT_WEB_*`、`OTTERBOT_ADMIN_USER_IDS`、`SEE_API_KEY`、`OTTERBOT_QQ_CONNECT_*`、`OTTERBOT_QQ_BRIDGE_SECRET`、`OTTERBOT_SMTP_*`、`OTTERBOT_PUBLIC_BOTS_FILE` |
-| 群管理、登记 | 网站 Compose 的 `OTTERBOT_GROUP_QQ_APP_ID/SECRET` 映射到进程的 `QQ_APP_ID/SECRET`，另有 `OTTERBOT_GROUP_UNION_ISSUER`、登记器 `OTTERBOT_GROUP_SOCKET` |
-| 数据、MCP、Agent | `POSTGRES_*`、`MCP_*`、`AGENT_*`；Agent 自己的机器人身份与网站互联分开 |
-| 狩猎 | `AMQP_URL`、`BIRD_HUNTS_ONLY`、`BIRD_MAP_CACHE_DIR`；接收源授权由 `--config` 绑定，发送器独立绑定 QQ 和图片中继 |
+`--env-file` 提供插值来源，不会把任意变量送进容器。以下是**开发 Compose** 的默认边界；
+未接入的变量和挂载需在对应服务的覆盖文件中显式声明，或单独运行该进程。
 
-在 `frontend/` 使用 Node.js 24，执行 `npm ci`、`npm run build` 和 `npm run preview`。
-本机开发使用 `npm run dev`，`/api/` 代理到 `127.0.0.1:8001`。先对目标 PostgreSQL
-运行 `hatch run api:alembic upgrade head`，再用 `hatch run api:uvicorn backend.main:app --port 8001 --no-access-log` 启动 API。
-使用 Compose 时，完成数据库迁移后运行 `docker compose --profile frontend up -d --build frontend`；
-Caddy 默认仅发布 `127.0.0.1:8080`，可按下文链接为同一实例增开回环 HTTPS 8443 或接入外部 HTTPS 代理。
-设置 `OTTERBOT_WEB_HOST` 为登记的单个域名，`OTTERBOT_WEB_READ_ONLY=1` 可限制为匿名只读。不要记录 OAuth 回调的查询参数。
+| 服务 | 已接入 | 另需配置 |
+| --- | --- | --- |
+| `db`、`hunt-retention` | 库名、用户、密码；清理器使用 `POSTGRES_HOST=db` | `db` 持久卷不是临时库；清理器启动即删过期记录 |
+| `frontend` | `OTTERBOT_WEB_HOST`、`OTTERBOT_WEB_READ_ONLY` 映射为 `WEB_HOST`、`READ_ONLY`；Caddy 数据与配置卷 | 设置单个登记域名；只读预览设 `1`，不提供登录 |
+| `api` | PostgreSQL、`OTTERBOT_WEB_ORIGIN`、`OTTERBOT_ADMIN_USER_IDS`、QQ 互联和桥密钥、SMTP、`SEE_API_KEY`、群凭据与签发范围 | 群凭据映射见[群主管理](#群主管理) |
+| `mcp` | PostgreSQL、`MCP_REDIS_URL` | 未传 `MCP_ALLOWED_HOSTS`、`MCP_ALLOWED_ORIGINS`，默认 Host 为 `127.0.0.1:*`、`localhost:*`、`mcp:8002`，Origin 列表为空 |
+| `relay` | 仅 PostgreSQL，默认 `receive sonar` | 按[中继配置](hunt-relay.md)另传 `AMQP_URL`、`BIRD_HUNTS_ONLY`、`BIRD_MAP_CACHE_DIR` 等所需变量，挂载来源配置并指定命令 |
+
 上线前按 [Docker 入口与发布](docker.md#入口与发布) 配置可信代理、旧站分流和静态资源保留；
 默认直连模式忽略转发头，放在代理后会按代理地址共享邮箱限流。
+
+### 网站账号与后端接口
+
+**前端**：个人中心 `/account/` 提供 QQ 互联登录、绑定状态和退出；登录后可进入群管理，管理员另有管理中心。
+没有邮箱注册、密码登录或「忘记密码」表单。开发者中心管理应用和密钥，审批与工具授权使用管理中心或授权 CLI。
+
+**后端**：以下能力取决于 API 配置和网络出口。生产受限出口不为 SMTP 或图床上传放行直连；
+不要以为设置变量就能发信或上传，也不要绕过出口限制。
 
 - 在 API 环境设置 `OTTERBOT_WEB_ORIGIN`（HTTPS 站点源，无尾斜杠）。未启用任何登录方式时仍可访问公开页面。
   反向代理应覆盖客户端提供的转发头，API 仅信任受控代理的来源地址，以便按客户端限速。不要记录认证请求正文。
 - 邮箱登录和人工重置：数据库升级至 0011 或更新版本。已有的已验证邮箱账号可直接用密码登录，不依赖发信服务。
   未配置 SMTP 时不开放邮箱注册或绑定。不会自动导入旧站账号，也不能用重置码注册。
-- 忘记密码的用户在交流群私聊管理员。管理员须通过已验证邮箱、已关联身份等独立渠道核实账号归属和私聊对象；
+- 邮箱接口为 `/api/account/email/` 下的 `POST request`、`verify`、`login`、`reset`，要求可信同源请求。
+  只有已提供并验收安全的兑换客户端，才可受理人工重置。管理员须通过已验证邮箱、已关联身份等独立渠道核实账号归属和私聊对象；
   不能仅凭自报邮箱、昵称、QQ 号或截图签发。无法核实就拒绝，不向申请人透露账号是否存在。不要索要密码。
   仅授权人员可在与 API 使用同一数据库的受控交互终端执行
   `python -m backend.password_reset --reviewer <管理员标识>`，按提示输入已核实邮箱并确认。
   终端必须关闭录屏和会话日志；不要通过群聊、工单、命令参数或日志传递重置码。
-  将重置码私发给本人，在个人中心「忘记密码」设置新密码。重置码 10 分钟内有效，单次使用，错误 5 次或重新签发即失效。
+  将重置码私发给本人，由受信客户端向 `POST /api/account/email/reset` 提交 `email`、`code`、`password`。
+  重置码 10 分钟内有效，单次使用，错误 5 次或重新签发即失效。
   重设成功后退出所有设备。审核记录保留管理员标识、账号 ID、时间、错误次数和结果，不记录密码或重置码。
 - 如需启用邮箱注册和绑定，在 API 环境同时提供 `OTTERBOT_SMTP_HOST`、`OTTERBOT_SMTP_PORT`、
   `OTTERBOT_SMTP_TLS`（`ssl` 通常用 465，`starttls` 通常用 587）、`OTTERBOT_SMTP_FROM`、
@@ -193,37 +258,37 @@ Caddy 默认仅发布 `127.0.0.1:8080`，可按下文链接为同一实例增开
 - QQ 互联可选：设置 `OTTERBOT_QQ_CONNECT_APP_ID` 和 `OTTERBOT_QQ_CONNECT_APP_SECRET`，
   已有账号请先登录再绑定另一种方式；不会按邮箱合并账号。以下两种回调方式二选一：
   - 直连：登记站点源加 `/api/account/callback`。不设置 `OTTERBOT_QQ_CONNECT_REDIRECT_URI` 和 `OTTERBOT_QQ_BRIDGE_SECRET`。
-  - 与旧站共用 QQ 应用：保留登记地址 `https://xn--v9x.net/api/qqcallback`，先部署支持签名转发的旧站回调。
+  - 与旧站共用 QQ 应用的硬前提是**外部兼容桥已部署并验收**。本分支 Django `web` 会直接换码登录旧站，
+    不按签名分流；新版 Caddy 又拒绝 `/api/qqcallback`，二者都不能替代桥。保留登记地址
+    `https://xn--v9x.net/api/qqcallback`，将此路由交给兼容桥。
     新站 API 设置 `OTTERBOT_WEB_ORIGIN=https://v2.xn--v9x.net` 和
     `OTTERBOT_QQ_CONNECT_REDIRECT_URI=https://xn--v9x.net/api/qqcallback`。两站通过安全部署渠道注入相同的
     `OTTERBOT_QQ_BRIDGE_SECRET`（独立随机生成，至少 32 个非空白可打印 ASCII 字符，不能复用 QQ 应用密钥）。
     旧站只将验证通过的新站请求转到 `https://v2.xn--v9x.net/api/account/callback`。两站时钟须同步，授权有效期 5 分钟。
     只设置一项或配置不合法会停用 QQ 登录和绑定，不会回退到直连。两站和代理均须禁用回调查询串与重定向头日志，
     不缓存回调。不要把密钥写入仓库。更新配置后重启相关服务并重新发起登录。
+    切流前分别验证旧站登录仍回旧站、新站登录回新站且会话有效，篡改或过期的 v2 `state` 被拒绝。
+    失败时停用新站共享登录，恢复原旧站回调路由并复验旧站；改用直连须先登记独立回调。
+
+<a id="图库和公开名单"></a>
+
+### 图库
+
 - `OTTERBOT_ADMIN_USER_IDS` 为本站管理员账号 UUID，多个用英文逗号分隔，默认无管理员。
   图库列表与删除服务须配置相同的值。管理员可从预览中移除任意图库记录（包括历史图片），
   普通用户仅能移除自己的上传。操作不会删除图床原图，也不会改变“我的上传”的归属。
 - `SEE_API_KEY` 只交给 API 服务。图库列表需登录，上传到 S.EE 的原图链接则可公开访问；
   从图库移除不会撤销外链。数据库升级不会自动导入历史图片或旧账号。
-- 如需补充公开领养名单，在 API 进程中设置 `OTTERBOT_PUBLIC_BOTS_FILE` 指向只读 UTF-8 JSON 数组文件。
-  容器部署需单独只读挂载该文件。仅允许公开的机器人记录，字段为 `public`（必须为 true）、
-  `name`、`user_id`（数字字符串）、`auto_accept_friend` 和 `auto_accept_invite`（布尔值）。
-  不要直接挂载旧版配置或数据库备份。
-- 獭獭列表保留已公开的机器人，不提供第三方领养表单。已有申请和管理 API 保留；
-  移除网页入口不等于禁用 API。申请默认不公开，核验前不要据此认定机器人已接入。
-- 运营人员在与 API 使用相同数据库和公开名单的受限终端运行 `python -m backend.adoption list`，
-  不要公开输出。通过所填机器人 QQ 私下核对当前申请编号，独立确认申请人控制该账号、OneBot 已接入，
-  且昵称和自动接受设置与申请一致。若只读名单中已有相同号码，先从名单源移除该条目，
-  再运行 `python -m backend.adoption verify <申请UUID>`。仅核验通过且申请人同意公开的申请会展示。
-  修改昵称或自动接受设置会生成新申请编号，需要重新核验。仅修改公开范围无需重审。
-  取消核验用 `python -m backend.adoption revoke <申请UUID>`，原编号失效。撤回领养只删除本站记录，不会关闭客户端。
-- 开发者可提交应用、管理已批准应用的密钥。审批和授权仍通过管理员命令完成。
 
 ## 开发检查
 
 ```sh
-uv python install 3.14
-uv tool install --python 3.14 hatch==1.18.2
+# v2 后端
+hatch run api-test:test
+hatch run api-test:typecheck
+# 前端
+(cd frontend && npm ci && npm run build)
+# 过渡中继、推送和文档
 hatch run test
 hatch run typecheck
 hatch run docs:build
@@ -231,15 +296,11 @@ hatch run docs:build
 
 改完依赖声明后运行 `UV_CONFIG_FILE="$PWD/.github/lock-target.toml" hatch env lock`。
 CI 用同样的目标平台执行 `hatch env lock --check`，避免因不同 Linux 主机的 glibc 版本导致轮子哈希列表不同。
-此设置仅用于生成和检查锁文件，不要全局设置。`agent` 和 `mcp` 使用各自的独立锁。
-
-## 容器
-
-开发栈是 PostgreSQL 18、Redis 和 RabbitMQ 4.2，见 [Docker](docker.md)。这是空库，不导入线上 MySQL。
+此设置仅用于生成和检查锁文件，不要全局设置。
 
 ## 群主管理
 
-「个人中心 → 我的群聊」可为已登记的官方群一次选择多个服务器，订阅全部 S 级或具体版本。
+「个人中心 → 群管理」可为已登记的官方群一次选择多个服务器，订阅全部 S 级或具体版本。
 重复添加不产生重复订阅；同一条情报同时匹配全部 S 级和具体版本时，每个群只收到一次。
 关闭某一项不会关闭其他匹配项。推送仍需单独启用接收、队列和发送进程。
 
@@ -257,9 +318,14 @@ CI 用同样的目标平台执行 `hatch env lock --check`，避免因不同 Lin
 接口无权限、缺少群主统一标识、已转让或核验失败时，不向原群主开放管理。
 
 Compose 仅将 `OTTERBOT_GROUP_QQ_APP_ID`、`OTTERBOT_GROUP_QQ_APP_SECRET` 映射为 API 内的
-`QQ_APP_ID`、`QQ_APP_SECRET`，另传同名 `OTTERBOT_GROUP_UNION_ISSUER`。默认留空，不继承
-agent 的凭据，也不使用 QQ 互联登录密钥。通过部署密钥管理单独授权最小权限应用，确认它能访问
+`QQ_APP_ID`、`QQ_APP_SECRET`，另传同名 `OTTERBOT_GROUP_UNION_ISSUER`。默认留空，
+不使用 QQ 互联登录密钥。通过部署密钥管理单独授权最小权限应用，确认它能访问
 登记的应用范围内群 OpenID；不能隔离权限时不要开通。禁止把展开后的 Compose 配置写入日志。
+
+生产 `push` 的 `background` 已运行登记监听器、双源入队、发布和清理，`worker` 单独发送。
+登记器默认读取 `/run/roles/group-worker.env`。可把上述三项机器人和签发范围配置拆到
+`/run/roles/group-qq.env`，但生产 Compose 默认未挂载后者，须另加只读绑定，否则保持单文件。
+同一应用只保留一个 QQ 事件发送端，不要重复启动监听器或消费者。
 
 在带有上述机器人配置、相同 `OTTERBOT_GROUP_UNION_ISSUER` 和 `POSTGRES_*` 的 API 环境中登记：
 
@@ -409,7 +475,11 @@ hatch run api-test:python -m backend.import_legacy
 预检将目标库中源快照不再包含的过期正 ID 历史单列为 `expired`，有差异时退出码为 1。
 `--apply` 自动清除这些过期记录，无需 `--prune`；其他 `extra`（包括未来时间的记录）仍受保护。
 
-迁移完成后运行 `docker compose up -d --build hunt-retention`（非 Compose 部署运行
+验收时确认复查退出 0，世界、区域、怪物数量与授权快照相符，抽查世界编号和怪物关联，
+再用登录会话查时钟或用已授权的 `world_search`、`hunt_monster_search` 查目录。近期无记录不代表目录为空。
+
+确认备份和清理范围后，仅当目标是开发 Compose 的同一库时运行
+`docker compose up -d --build hunt-retention`（生产 `background` 已含此任务；独立部署运行
 `python -m backend.hunt_retention` 并保持进程运行）。服务启动时立即清理，之后每小时清理一次，
 失败后 60 秒重试。两次清理之间已过期的记录不会出现在查询中。
 
@@ -428,48 +498,3 @@ hatch run api-test:python -m backend.import_legacy
 仅对已确认关联的网站应用，使用机器人事件的 `author.union_openid` 匹配该应用的
 QQ 互联 `openid`，不是网站 `unionid`。缺少关联配置、标识或已有绑定冲突时不匹配。
 QQ 号码仅预留独立存储，不采集、不导入，不参与登录、身份匹配和授权。
-
-## 手动运行
-
-不需要编译数据库客户端。`psycopg` 使用二进制轮子。
-
-```sh
-hatch shell runtime
-cp FFXIV/settings_example.py FFXIV/settings.py
-cp ffxivbot/config_example.json ffxivbot/config.json
-```
-
-`settings.py` 从 `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_HOST` 和 `POSTGRES_PORT` 读取连接。默认库名和用户是 `otterbot`，主机是 `127.0.0.1:5432`。
-
-```sh
-export POSTGRES_PASSWORD=dev
-python manage.py makemigrations ffxivbot
-python manage.py migrate
-python manage.py loaddata db/*.json
-python manage.py check
-python manage.py createsuperuser
-python manage.py runserver 0.0.0.0:8080
-```
-
-`db/*.json` 是 Boss、天气、服务器等基础数据。结构不匹配时先看迁移错误，不要改锁文件来绕过。
-
-管理员登录如果报 `User has no QQ user`，到 `/admin` 给该用户绑定一个 QQ。
-
-## 业务配置
-
-编辑 `ffxivbot/config.json`：
-
-- `WEB_BASE_URL`：站点地址，用来生成上报地址。
-- `QQ_BASE_URL`：旧的云吸图片地址。
-- `ACCESS_TOKEN`、`SECRET_KEY`：遗留项。
-- `RANDOMORG_TOKEN`：[random.org](https://www.random.org/) token，`/lottery` 使用。
-- `WHATANIME_TOKEN`：[trace.moe](https://trace.moe/) token，以图搜番使用。
-- `TULING_API_KEY`：图灵聊天 token。
-- `OCR_TYPE`：`"baidu"` 或 `"tencent"`。
-- `BAIDU_OCR_ACCESSTOKEN`：百度 OCR token，按百度云鉴权文档获取。
-- `TENCENT_OCR_SECRET*`：腾讯云 OCR 密钥。
-- `CONFIG_GROUP_ID`：管理群号。
-- `ADMIN_ID`、`ADMIN_BOT`：留言推送使用的主人 QQ 和机器人 QQ。
-- `BOT_FATHER`、`BOT_MOTHER`、`USER_NICKNAME`：聊天替换用的默认称呼。
-
-Redis 和 RabbitMQ 仍是运行依赖。RabbitMQ 管理端口默认是 `15672`，`guest` 只能从本机登录。

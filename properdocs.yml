@@ -1,9 +1,11 @@
-site_name: OtterBot
+site_name: OtterBot v2
 site_description: Final Fantasy XIV 的 QQ 机器人
 site_url: https://bluefissure.github.io/OtterBot/
 repo_url: https://github.com/Bluefissure/OtterBot
 repo_name: Bluefissure/OtterBot
 docs_dir: docs
+hooks:
+  - docs_redirects.py
 markdown_extensions:
   - toc:
       slugify: !!python/name:markdown.extensions.toc.slugify_unicode
@@ -13,29 +15,41 @@ theme:
   language: zh
 nav:
   - 首页: index.md
-  - 使用:
-      - 使用文档: use.md
-      - 基本命令: commands.md
-      - 群聊命令: group-commands.md
-      - ACT 联动: act.md
-      - 狩猎时钟: hunt-clock.md
-      - NovelAI: novelai.md
-      - IFTTT: ifttt.md
-      - Webhook: webhook.md
-  - 狩猎转发: hunt-relay.md
-  - 官方 QQ 群: official-qq.md
-  - 领养:
-      - 领养文档: adopt.md
-      - Mirai: mirai.md
-      - OICQ: oicq.md
-      - Go-cqhttp: go-cqhttp.md
-      - 先驱: xianqu.md
-      - 官方 Hook（历史）: official-hook.md
-  - 开发:
-      - 开发文档: develop.md
-      - 环境配置: setup.md
-      - Windows（历史）: setup-windows.md
-      - 测试部署: deploy.md
-      - 功能逻辑: logic.md
-      - WebAPI: webapi.md
-      - Docker: docker.md
+  - 使用指南:
+      - 网站与机器人: use.md
+      - 狩猎时钟与提醒: hunt-clock.md
+  - 开发与接入:
+      - 开发指南: develop.md
+      - API 与 MCP: webapi.md
+      - 环境与数据: setup.md
+  - 部署与运维:
+      - Docker 与生产部署: docker.md
+      - 狩猎转发: hunt-relay.md
+      - 官方 QQ 机器人: official-qq.md
+  - v1 历史文档:
+      - 归档说明: legacy/index.md
+      - 使用与联动:
+          - 使用文档: legacy/use.md
+          - 基本命令: legacy/commands.md
+          - 群聊命令: legacy/group-commands.md
+          - ACT 联动: legacy/act.md
+          - 狩猎时钟: legacy/hunt-clock.md
+          - NovelAI: legacy/novelai.md
+          - IFTTT: legacy/ifttt.md
+          - Webhook: legacy/webhook.md
+      - 机器人接入:
+          - 领养文档: legacy/adopt.md
+          - Mirai: legacy/mirai.md
+          - OICQ: legacy/oicq.md
+          - Go-cqhttp: legacy/go-cqhttp.md
+          - 先驱: legacy/xianqu.md
+          - 官方 Hook: legacy/official-hook.md
+          - 官方 QQ 群: legacy/official-qq.md
+          - 狩猎转发: legacy/hunt-relay.md
+      - 开发与部署:
+          - 环境配置: legacy/setup.md
+          - Windows: legacy/setup-windows.md
+          - 测试部署: legacy/deploy.md
+          - 功能逻辑: legacy/logic.md
+          - WebAPI: legacy/webapi.md
+          - Docker: legacy/docker.md

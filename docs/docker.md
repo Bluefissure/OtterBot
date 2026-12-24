@@ -1,32 +1,87 @@
 # Docker
 
-开发镜像用仓库里的 `Dockerfile` 构建，运行依赖来自 `pylock.runtime.toml`，不包含 `ty`。Compose 文件在仓库根目录，不要再从 `master` 下载旧的 `docker-compose.yml`。
+**本地只启动 `db`、`api` 和 `frontend`。** 生产使用[独立生产编排](#生产宿主-caddy-与独立编排)，不执行下面的开发命令。
+
+## 独立启动新版网站
+
+在仓库根目录使用 Compose v2。选独立开发主机或 Docker 上下文，确认没有同名容器、旧项目和生产卷。
+`db` 固定名为 `otterbot-db`，换项目名不能隔离同名容器。项目卷 `postgres18-data` 首次创建时才初始化
+PostgreSQL 18；已有卷会复用，改环境变量不会重置已有口令。卷来源不明就停下核对，不删卷重试。
+仅在当前终端注入开发专用 `POSTGRES_PASSWORD`，或放在未入库、权限 `0600` 的开发 `.env`；不要带入生产配置。
 
 ```sh
-POSTGRES_PASSWORD=dev docker compose up --build
+export COMPOSE_FILE=docker-compose.yml
+export COMPOSE_PROJECT_NAME=otterbot-v2-dev
+docker compose build api
+docker compose up -d --wait db
+docker compose run --rm api alembic upgrade head
+docker compose --profile frontend up -d --build --wait frontend
+curl -fsS http://127.0.0.1:8001/health/ready
 ```
 
-`POSTGRES_PASSWORD` 必须在环境变量或未入库的 `.env` 里。这会新建一个空的 PostgreSQL 18 数据卷，不读取、不修改线上的 MySQL 5.7。
+每步成功后再继续。只需 API 时，把启动 `frontend` 那行改为 `docker compose up -d --wait api`。
+`db` 不发布宿主端口，容器内使用 `db:5432`；不要用默认连接 `localhost` 的宿主 Hatch 命令迁移这套库。
+API 不自动迁移。`/health/live` 只说明进程存活；`/health/ready` 需要数据库可用且唯一 revision 等于镜像
+head，否则返回 503，前端会等待 API 健康。失败时用同一项目的 `docker compose run --rm api alembic current`
+和 `docker compose run --rm api alembic heads` 对照，不手改版本号。迁移只建结构，业务数据见[环境配置](setup.md)。
 
-只启动独立的 FastAPI 和 PostgreSQL：设置 `POSTGRES_PASSWORD` 后运行
-`docker compose up --build -d api`。访问 `http://127.0.0.1:8001/health/live`
-检查进程，访问 `/health/ready` 检查数据库连接。服务不自动修改表结构。
-在独立开发库上用 `docker compose run --rm api alembic upgrade head` 执行迁移。
+**不要省略服务名运行 `docker compose up`。** 默认不会启动带 profile 的前端，却会拉起 Django `web`、
+Redis、RabbitMQ 和 `hunt-retention`。旧入口自动执行 Django 迁移，清理器启动即删除过期历史；
+`8000` 和 `4369/5671/5672/15671/15672` 未限制在回环地址。加 profile 也不会排除默认服务。
+以下开发命令沿用同一项目；停止网站用 `docker compose --profile frontend stop frontend api db`，先确认没有其他用库进程。
+
+### 可选服务与配置边界
+
+只启动所需服务及其依赖。宿主环境或 `.env` 可供 Compose 插值，不代表每个进程都收到了变量或文件。
+
+| 开发服务 | 默认传入或连接 | 需要另行配置 |
+| --- | --- | --- |
+| `db`、`api` | `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`；API 指向 `db`，发布 `127.0.0.1:8001` | API 按需传网站来源、QQ 互联、SMTP、图库和管理变量 |
+| `api` 群核验 | 宿主 `OTTERBOT_GROUP_QQ_APP_ID`、`OTTERBOT_GROUP_QQ_APP_SECRET` 映射为 `QQ_APP_ID`、`QQ_APP_SECRET`，另传 `OTTERBOT_GROUP_UNION_ISSUER` | 不负责监听群登记套接字 |
+| `frontend` | `OTTERBOT_WEB_HOST`、`OTTERBOT_WEB_READ_ONLY` 映射为 `WEB_HOST`、`READ_ONLY` | 证书与可信代理分别见下文；不要把 API 密钥传给前端 |
+| `mcp` | PG 和 `MCP_REDIS_URL`，依赖 `redis`，发布 `127.0.0.1:8002` | 默认不传 `MCP_ALLOWED_HOSTS`、`MCP_ALLOWED_ORIGINS`；自定义时须显式加入该服务环境，保留内部调用及探活所需 Host |
+| `relay` | 仅 PG，默认 Sonar 只收不发，仍写历史 | 来源变量、配置挂载、AMQP、发送凭据和水位均未配置，见[狩猎转发](hunt-relay.md) |
+| `hunt-retention` | 仅 PG，立即清理后定期运行 | 确认库、保留策略和备份后才单独启用；只运行一份 |
+
+完成迁移并配置授权后，可用 `docker compose --profile mcp up -d --build mcp` 启动 MCP。
+网站不依赖 MCP。不要为试跑中继打开开发 RabbitMQ。
 
 ## 入口与发布
 
-新版由同一个 Caddy 直接提供静态文件并代理 `/api/`，不改旧域名、回调注册和旧后端。
-完成迁移后执行 `docker compose --profile frontend up -d --build frontend`，默认仅发布
+开发前端由同一个 Caddy 提供静态文件并代理 `/api/`，默认仅发布
 `http://127.0.0.1:8080`。HTTP 接受 localhost、127.0.0.1 和 `OTTERBOT_WEB_HOST`
 （默认 `v2.xn--v9x.net`，只填一个受控 DNS 名，不含端口、通配符或空白）。
 `OTTERBOT_WEB_ORIGIN` 设置为浏览器实际使用的 HTTPS 来源，非标准外部端口须包含端口。
 转发上限 20 MiB，不预读整个上传；不要在任一层记录访问详情、查询串、认证头、正文或重定向头。
 
 联调前设置 `OTTERBOT_WEB_READ_ONLY=1` 后重建容器，只接受 GET/HEAD；仅放行
-任务搜索、数字任务详情和路径、`/api/tata`、`/api/image`、`/api/account/status`
+任务搜索、数字任务详情和路径、`/api/image`、`/api/account/status`
 和 `/api/account/me`，不转交 Cookie、Authorization、方法覆盖头，不下发 Cookie。
-只读入口直接拒绝 `/api/hunt` 的 GET 和 POST，也不放行 `/api/hunt/events`，不能用于登录后的狩猎时钟联调。
+放行路径不代表匿名授权：图库列表仍需会话，`/api/image` 在此入口无法取得登录态。
+只读入口直接拒绝 `/api/hunt` 的 GET 和 POST，也不放行 `/api/hunt/events` 或 `/api/admin/*`。
 这只是入口限制；不要另行开放 API、启用登录或连接生产库。
+
+### QQ 互联回调
+
+仅在正常 HTTPS 网站启用。API 配置 `OTTERBOT_WEB_ORIGIN`（无尾斜杠）、
+`OTTERBOT_QQ_CONNECT_APP_ID` 和 `OTTERBOT_QQ_CONNECT_APP_SECRET`，不是机器人的应用凭据。
+
+- **独立应用用直连。** 在 QQ 互联登记本站来源加 `/api/account/callback`，该路径交给 v2 API。
+  `OTTERBOT_QQ_CONNECT_REDIRECT_URI` 和 `OTTERBOT_QQ_BRIDGE_SECRET` 均留空，不需要旧站。
+- **共享旧应用必须先部署并验收外部签名桥。** 只支持 `OTTERBOT_WEB_ORIGIN=https://v2.xn--v9x.net`，
+  保留原登记地址 `https://xn--v9x.net/api/qqcallback`，把 `OTTERBOT_QQ_CONNECT_REDIRECT_URI` 设为该地址。
+  两端安全注入相同的 `OTTERBOT_QQ_BRIDGE_SECRET`（独立随机生成，至少 32 个非空白可打印 ASCII 字符，
+  不得复用应用密钥）。仅填一项或组合不合法会停用 QQ 登录和绑定，不会自动切换到直连。
+
+旧域的 `/api/qqcallback` 必须仍到已验收的旧站桥。桥保留原登录流程，只将验签、时效检查通过的 v2
+请求重定向到固定的 `https://v2.xn--v9x.net/api/account/callback`，由浏览器带回原 `state` 和授权码，
+由 v2 换码；无效的 v2 请求不得按旧登录处理。本分支 `web` 直接换码登录 Django，不做签名分流；
+新版前端也明确拒绝 `/api/qqcallback*`。两者都不能代替桥。
+
+两端校时，禁用回调缓存及查询串、重定向头日志。重建受影响服务后先查 `/api/account/status`，
+再用隔离账号从新旧站分别发起登录，核对各自会话、取消授权、篡改或超过 5 分钟的 v2 `state` 被拒绝。
+共享桥未就绪或验收失败时停用新版 QQ 登录与绑定，保留旧站登记地址和原路由；不要只清空桥配置误切直连。
+恢复配对配置并重新验收后从头登录，不回放授权码。
 
 ### 同实例 HTTPS（可选）
 
@@ -64,13 +119,16 @@ handle @mcp {
     rewrite * /mcp
     reverse_proxy 127.0.0.1:8002 {
         header_up Host mcp:8002
+        header_up -Cookie
         header_up -Forwarded
         header_up X-Forwarded-For {remote_host}
         header_up X-Real-IP {remote_host}
         flush_interval -1
     }
 }
+@notPost not method POST
 handle /qq {
+    respond @notPost 405
     reverse_proxy 127.0.0.1:8003 {
         header_up -Forwarded
         header_up X-Forwarded-For {remote_host}
@@ -97,13 +155,21 @@ handle {
 
 ### 必须沿用旧域名时
 
-以下仅是既有旧站 Nginx 的兼容分流，不属于新版容器。在旧 HTTPS server 保留旧站 `location /`、旧静态与媒体规则，沿用上面的头覆盖、日志、体积限制和
-`/mcp`、`/qq` 精确入口。**不使用**上面的新站 `location /`，改为以下分流（放在其他正则之前，
-移除冲突的 `^~ /api/` 等规则；8000 指原 Django 入口，须限制为仅代理可达）：
+优先使用独立域名。以下仅是已有 Nginx 的部分页面分流，**不提供 v2 管理中心**，也不是共享登录桥。
+旧站保留 `/`、`/admin`、`/admin/` 及其子路径、旧静态和媒体；明确拒绝 v2 管理 API，不能让它落回旧站。
+要开放新版管理中心，请在独立站点同时提供 `/admin`、`/admin/` 和受保护的 `/api/admin/*`。
+
+示例假定 `8000` 是原有受限旧入口（共享登录时须已含外部桥），`8080` 是新版前端，不是让你启动 `web`。
+先在受控 HTTPS server 核对 Host 白名单和上游 Host，覆盖转发头、禁用敏感日志、限制 20 MiB，
+拒绝原始路径中的歧义编码、点段和重复斜杠；按需另配 `/mcp`、`/mcp/` 和 `POST /qq`。
+保留旧站 `location /`，移除冲突的 `^~ /api/` 等规则，把以下正则放在其他正则之前：
 
 ```nginx
 location ^~ /api/qqcallback { proxy_pass http://127.0.0.1:8000; }
-location ~ ^/api/(account|developer|hunt|image|quest|tata)(/|$) {
+location ~ ^/api/admin(/|$) { return 404; }
+location ~ ^/api/(account|developer|hunt|image|quest)(/|$) {
+    proxy_buffering off;
+    proxy_cache off;
     proxy_pass http://127.0.0.1:8080;
 }
 location ~ ^/api(/|$) { proxy_pass http://127.0.0.1:8000; }
@@ -111,19 +177,20 @@ location ~ ^/(tata|quest|hunt|image|links|developer|account(/groups)?)/?$ {
     proxy_pass http://127.0.0.1:8080;
 }
 location ^~ /assets/ { proxy_pass http://127.0.0.1:8080; }
-location ~ ^/((account|developer|hunt|image|quest)(-scene)?\\.svg|otter\\.svg|tata\\.(svg|webp)|limsa\\.webp)$ {
+location ~ ^/((account|developer|hunt|image|quest)(-scene)?[.]svg|links-scene[.]svg|otter[.]svg|tata[.](svg|webp)|limsa[.]webp|hunt-notify[.]js|apple-touch-icon[.]png)$ {
     proxy_pass http://127.0.0.1:8080;
 }
 ```
 
 根页仍属旧站，`/hunt/sonar/`、`/hunt/bird/`、`/hunt/relay/`、`/http/`、`/oauth/`、`/rest/`
-等继续由旧站处理。核对旧静态命名空间与登录 Cookie 无冲突，新登录回调为 `/api/account/callback`；
-新增页面、根静态文件或 API 前缀需同步分流。不能确认兼容时使用独立域名。
+等继续由旧站处理。核对新登录回调 `/api/account/callback`、会话 Cookie 和流式通知；
+`/assets/`、`/hunt-notify.js`（移动通知脚本）、`/apple-touch-icon.png` 和示例中列出的根图像均由新版独占，
+不能用旧文件或 HTML 兜底。新增页面、根静态文件或 API 前缀需同步分流。任何路径或会话冲突都应改用独立域名。
 
 ### 升级与回退
 
-1. 备份并演练恢复，记录当前镜像、路由及静态文件。先执行 `docker compose run --rm api alembic upgrade head`
-   （使用新版 API 镜像），核对 `alembic current` 与 `heads` 一致，不能仅看数据库连通性。
+1. 备份并演练恢复，记录当前镜像、路由及静态文件。开发库使用新版 API 镜像执行上面的容器内迁移；
+   生产库按[数据库版本门禁](#数据库版本门禁)另行审批。核对 `alembic current` 与 `heads` 一致，不能仅看数据库连通性。
 2. 先换 MCP、API 和管理 CLI，再开放永久密钥和新版前端。API 容器换址时同步重建前端以刷新上游地址。
    切换前在隔离入口验收新旧客户端、群核验、回调与限流。
 3. HTML 使用 `no-store`，CDN 不得强缓存。切流前将新旧构建的 `dist/assets` 按哈希合并到受控目录，
@@ -136,7 +203,8 @@ location ~ ^/((account|developer|hunt|image|quest)(-scene)?\\.svg|otter\\.svg|ta
 ## 生产：宿主 Caddy 与独立编排
 
 只用 `docker-compose.prod.yml`，**不要叠加开发、edge 或 TLS 文件**。宿主 Caddy 管理证书、静态版本和分流；
-编排不发布任何端口，不启动旧站、登录桥、附加时钟进程或前端容器。以下是经批准的切换步骤，不是开发启动命令。
+编排不发布任何端口，不启动旧站、登录桥、QQ WebSocket、附加时钟进程或前端容器。
+在独立部署环境执行，不继承开发终端的 `COMPOSE_*`、`.env` 或应用变量。以下步骤须经批准后执行。
 
 ### 外部绑定
 
@@ -165,7 +233,8 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
   读写挂到 `/var/run/postgresql`，不是数据备份。禁止双挂写入、用空卷代替或自动初始化。
 - `GROUP_UID`、`GROUP_GID` 必须与宿主原有 `/run/ob-group-registry` 的属主、属组相符；
   宿主启动时先重建专用目录（0700），仅 `background` 中的 `group-worker` 同路径读写，创建 `events.sock`（0600）。
-  保持旧端唯一事件发送路径；停机期间数据报可能丢失，不要另启消费者。
+  保留[旧端唯一事件发送路径](official-qq.md)，不要停掉仍负责递交事件的机器人或另开第二个。
+  停机期间数据报可能丢失，恢复后按[群主管理](setup.md#群主管理)补查。
 - 网段参数为互不重叠的私网 IPv4 前三段。WEB 和 MCP 各预留首个 /28，GROUP 和 PUSH 分别预留前两个和前七个 /28。
   API 只监听 `WEB_NET.5:8001`（蓝）
   或 `WEB_NET.6:8001`（可选绿，各自独占地址），
@@ -174,7 +243,9 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
 - `egress` 仅连接九个内部目的网和独立外联网，不接数据库。`GROUP_NET` 下 `.2/.6`（蓝/绿）经 `.4` 到
   `graph.qq.com`；`.18/.22`（蓝/绿）及 `.19`（登记）经 `.21` 到 `api.bot.qq.com`。
   `PUSH_NET` 下仅发送器经 `.3/.20/.37/.54/.71` 分别到 `bots.qq.com`、`api.sgroup.qq.com`、
-  `api.ffxivsonar.com`、`bluefissure.cn`、`nest.garlandtools.cn`。每条路只接受指定源。共享服务重启会同时中断所有出口。
+  `api.ffxivsonar.com`、部署者自建的 HTTPS 图片中转、`nest.garlandtools.cn`。每条路只接受指定源。共享服务重启会同时中断所有出口。
+  使用自建中转时，将 `backend/egress.py` 的 `.54` 目标和生产编排中 `worker.extra_hosts` 的 `.54` 主机名
+  一起改成 `QBOT_RELAY_URL` 对应的域名，重新构建出口镜像并更新发送器。只改 URL 不会改变固定出口。
   `background` 经 `.83/.99` 长连接至 `tree.garlandtools.cn:443`、`api.ffxivsonar.com:443`。
   不解密 TLS，不按路径过滤。不得为 SMTP、图床上传或代理故障增设直连。各后台进程共享容器网络，
   都能接触数据库、消息总线和以上两个源及 QQ 群出口；进程间隔离的是凭据和文件，不是网络。
@@ -188,8 +259,10 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
 `group-worker` 用 GROUP_UID/GROUP_GID，`bird` 和 `bird.json` 用 65534:65534，`sonar` 用 61543:61543，
 `publisher` 用 61544:61544，`hunt-retention` 用 61545:61545。登记账号不得为 root 或与其他角色重合。
 宿主密钥目录只允许部署管理员进入，核对容器 UID 映射。挂载缺失或权限不符时整组拒启。
-若 QQ 授权由独立服务管理，可将三项 QQ 配置单独只读挂载为 `/run/roles/group-qq.env`，
-属主、属组、权限与 `group-worker.env` 相同。此时 `group-worker.env` 仅提供数据库配置，不允许重复覆盖。
+默认将三项 QQ 配置与 PG 客户端变量一起放入 `group-worker.env`。生产编排**没有挂载** `group-qq.env`。
+若授权必须拆分，须先为 `background` 另配受审的单文件只读绑定到 `/run/roles/group-qq.env`
+（禁止自动创建源路径），属主、属组、权限与 `group-worker.env` 相同。该文件只放完整的三项 QQ 配置，
+此时 `group-worker.env` 仅提供数据库配置，不允许重复覆盖。
 不要跨角色复用整份文件、从运行容器导出或把 `compose config` 展开结果写入日志。
 **PG 客户端**各给 `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`，非默认端口另给 `POSTGRES_PORT`；
 `POSTGRES_HOST=db` 由编排设置。各自使用既有最小权限角色，不使用库主或迁移角色。
@@ -201,7 +274,7 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
 | `db` | 原 `POSTGRES_DB`、`POSTGRES_USER` 供探活；不要用初始化变量建库或轮换现有口令 |
 | `redis` | 无必填变量，可为空文件；保留 AOF，独立内网，不向应用分发 Redis 凭据 |
 | `rabbit` | 沿用原卷的节点配置与授权，可为空文件；不靠默认用户变量重置已有用户 |
-| `api` | PG 客户端（网站）、`OTTERBOT_WEB_ORIGIN`、`OTTERBOT_QQ_CONNECT_APP_ID`、`OTTERBOT_QQ_CONNECT_APP_SECRET`、`OTTERBOT_QQ_CONNECT_REDIRECT_URI`、`OTTERBOT_QQ_BRIDGE_SECRET`（与宿主旧站桥配对）、下行群应用三项；按需 `OTTERBOT_ADMIN_USER_IDS` |
+| `api` | PG 客户端（网站）、`OTTERBOT_WEB_ORIGIN`；登录按[QQ 互联回调](#qq-互联回调)二选一，只有共享模式才配旧回调与桥密钥。群管理另配 `QQ_APP_ID`、`QQ_APP_SECRET`、`OTTERBOT_GROUP_UNION_ISSUER`；按需 `OTTERBOT_ADMIN_USER_IDS` |
 | `mcp` | 独立 PG 客户端、`MCP_REDIS_URL`（主机 `redis`，使用现有 MCP 缓存卷）、`MCP_ALLOWED_HOSTS`，可选 `MCP_ALLOWED_ORIGINS`；宿主 Caddy 将 `/mcp`、`/mcp/` 内部重写为 `/mcp` 转至 `MCP_NET.5:8002`，设置 Host `mcp:8002`，不转发 Cookie |
 | `group-worker` | PG 客户端（仅登记所需列和序列）、`QQ_APP_ID`、`QQ_APP_SECRET`、`OTTERBOT_GROUP_UNION_ISSUER`；不授予登录桥密钥 |
 | `hunt-retention` | PG 客户端（过期清理） |
@@ -210,7 +283,7 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
 | `publisher` | PG 客户端（读待发 ID、记发布）、`AMQP_URL`（专用 vhost、发布角色，主机 `pushmq`） |
 | `worker` | PG 客户端（订阅、投递认领）、独立 `AMQP_URL`（消费及重试、死信发布）、`QQ_APP_ID`、`QQ_APP_SECRET`、`QBOT_RELAY_URL`（获准的 HTTPS 图片中继）、`QBOT_RELAY_TOKEN`、`WATERMARK` |
 
-代理不接收凭据。水位是[推送切换前记录的 outbox ID](hunt-relay.md)，首次启用前核准并持久保存；
+代理不接收凭据。水位是[推送切换前记录的 outbox ID](hunt-relay.md#切换)，首次启用前核准并持久保存；
 仅发送大于此值且未过期的任务。缺失不得启用，重启不重算、不设默认零。换密时核对配对端并重建对应容器，
 单纯重启不会更新创建时的环境变量。
 
@@ -227,7 +300,9 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
 3. 冷启动默认蓝槽：`prod up -d --no-build api mcp`。若上次切至绿槽，改用
    `prod --profile green up -d --no-build api-green mcp`，不要同时启动蓝槽。
    核对出口、MCP 未认证 POST 返回 401 与当前槽的 `/health/ready`。用宿主 Caddy 验证 HTTPS、登录、回调及访问控制后再切流。
-4. `push` 同时控制群登记、清理和推送。核查旧接收器、发布、消费者、登记和清理都已停，确认水位、
+4. 不需要推送时不要开启 `push`。其 `background` 会同时启动双源入队、发布、群登记监听和历史清理，
+   不能拿来单独试跑登记或只收不发。切换前确认被替代的接收器、发布、消费者、登记监听和清理都已停，
+   保留唯一的群事件发送端。确认[目录、订阅和水位](hunt-relay.md)、
    积压年龄、在途、死信、未确认投递与出口。授权后先 `prod --profile push up -d --no-build worker`，
    确认唯一消费者和五条推送出口就绪，再 `prod --profile push up -d --no-build background`。
    检查登记套接字、清理日志、双源订阅、入队、发布确认及去重。`background` 健康仅代表五个进程均存活至少两秒。
@@ -269,7 +344,7 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
 
 ### 宿主入口与流式通知
 
-不要用开发 `frontend/Caddyfile` 替换宿主配置。保留既有站点、TLS、登录桥（仍指向 v1）、回调、
+不要用开发 `frontend/Caddyfile` 替换宿主配置。保留既有站点、TLS、回调（共享模式旧域仍到已验收的外部桥）、
 只读回环、原始路径防歧义、鉴权和其他分流。只在原生产站点 `/api/hunt(?:/.*)?` 分支内，
 **经过原有安全检查之后、内层精确 `/api/hunt`（可带查询串）及其兜底拒绝之前**，在有序 `route` 中加入：
 
@@ -302,7 +377,7 @@ Caddy 原生对 `text/event-stream` 逐次刷新；该路径全链路关闭缓�
 
 1. 两槽均是预置的不可变版本，蓝用 `OTTERBOT_API_IMAGE`，绿用 `OTTERBOT_API_GREEN_IMAGE`。
    **先**在单独维护窗切换到统一 `egress` 并核对防火墙，确认放行绿槽的 `.6` 和 `.22`，
-   必要时只重建这两个代理，不得绕过出口。每槽一个进程，按默认值两槽为数据库预留至少
+   如需重建统一代理须评估全部出口中断，不得绕过出口。每槽一个进程，按默认值两槽为数据库预留至少
    `2 × (5 + 5 + 1) = 22` 个连接，另留其他服务和管理余量；QQ 限额跨槽合计，不能翻倍。
 2. 宿主由本地受限管理员管理，使用同一 Caddy 二进制、环境和本机受限管理端点，可手动 validate/reload。
    在宿主 `Caddyfile` 的每个 **v2 API** `reverse_proxy` 块内只将原上游地址换成独占一行的
@@ -347,30 +422,7 @@ bash deploy/switch-api.sh switch-same-head green "$NET" "$DIR"
 集成测试默认跳过；仅在独立测试库设置 `POSTGRES_HOST`、`POSTGRES_PORT`、
 `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD` 和 `OTTERBOT_TEST_POSTGRES=1` 后运行。
 
-服务：
-
-| 服务 | 容器 | 说明 |
-| --- | --- | --- |
-| web | otterbot-web | 宿主 `8000` 转发到容器 `8002` |
-| api | Compose 自动命名 | FastAPI，仅监听宿主 `127.0.0.1:8001` |
-| db | otterbot-db | PostgreSQL 18，数据卷 `postgres18-data` |
-| redis | otterbot-redis | Redis |
-| rabbit | otterbot-rbq | RabbitMQ 4.2，管理端口 `15672` |
-
 ## 初始化
 
-```sh
-docker exec -it otterbot-web bash
-python manage.py loaddata db/*.json
-python manage.py createsuperuser
-```
-
-然后通过 `http://127.0.0.1:8000` 访问。管理员登录如果报 `User has no QQ user`，到 `/admin` 绑定 QQ。
-
-队列消费者：
-
-```sh
-python /FFXIVBOT/ffxivbot/pika_rabbit.py
-```
-
-需要多个消费者时另开进程。容器重启后 `nohup` 不会留下来；长期运行用 supervisor 或 Compose 命令，不要靠一次后台启动。
+新版按[独立启动新版网站](#独立启动新版网站)迁移，不执行 Django 初始化，也不启动 Pika。
+维护旧站时才查阅[历史容器、初始化与队列消费者](legacy/docker.md#初始化)。

@@ -1,4 +1,4 @@
-> 进程路径和 Python 3.6 示例来自旧 Wiki。当前依赖和 Python 版本见 [环境配置](setup.md)，容器部署见 [Docker](docker.md)。
+> **v1 历史部署**。进程路径和 Python 3.6 示例来自旧 Wiki，不要用于新部署。当前依赖见[环境配置](../setup.md)，容器部署见 [Docker](../docker.md)。
 
 配置环境后进行的测试与部署。
 

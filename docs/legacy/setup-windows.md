@@ -1,4 +1,4 @@
-> 这页是从 Wiki 迁入的 Windows 历史教程，里面的 Python 3.9 和 `requirements.txt` 已失效。当前安装见 [环境配置](setup.md)。
+> **v1 历史教程**。Python 3.9 和 `requirements.txt` 安装步骤已失效。当前安装见[环境配置](../setup.md)。
 
 # Windows 下的环境配置
 
@@ -96,7 +96,7 @@ default-character-set = utf8mb4
 - 进入虚拟环境：`.\venv-ffxivbot-39\Scripts\activate`
 - 现在你的命令行应该有一个 `(venv-ffxivbot-39)` 的前缀，以后在进行獭窝相关操作时都需要先进入虚拟环境，可自行研究创建包含上述指向脚本文件的内容快速启动獭窝
 - 安装依赖：`pip install -r requirements.txt`
-- 完成！请**阅读下列说明**，同时按 <setup.md#%E9%A1%B9%E7%9B%AE%E9%85%8D%E7%BD%AE%E4%BF%AE%E6%94%B9> 继续配置操作
+- 原 Wiki 的项目配置锚点已失效。旧站配置见 [v1 环境配置](setup.md)。
 
 **注意：在獭爹的原导入db的命令**
 ```
