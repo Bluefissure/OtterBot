@@ -111,13 +111,41 @@ class MCPServerTests(unittest.TestCase):
             ])
         for tool in self.rpc().json()['result']['tools']:
             limit = tool['inputSchema']['properties']['limit']
+            self.assertEqual(tool['inputSchema']['properties']['territory']['minLength'], 1)
             self.assertEqual((limit['minimum'], limit['maximum']), (1, 12))
-        for args, hint in [({}, 'territory'), ({'territory': '海港', 'limit': 'private'}, 'integer'),
+        for args, hint in [({}, 'territory'), ({'territory': ''}, 'territory'),
+                           ({'territory': '海港', 'typo': 'private'}, 'Allowed fields'),
+                           ({'territory': '海港', 'limit': 'private'}, 'integer'),
                            ({'territory': '海港', 'limit': 99}, '12')]:
             error = self.rpc('tools/call', name='weather_forecast', arguments=args).json()['error']
             self.assertEqual(error['code'], -32602)
             self.assertIn(hint, error['message'])
             self.assertNotIn('private', error['message'])
+
+    def test_market_structured_price_and_missing_or_unavailable_data(self):
+        from jsonschema import validate
+        from tests.test_market import MARKET, mock_api
+        import httpx
+
+        with self.engine.begin() as db:
+            db.execute(insert(MCPPermission).values(client_id=self.client_id, tool='market_price'))
+        schema = self.rpc().json()['result']['tools'][0]['outputSchema']
+        def price(world=1044, item=5179):
+            return self.rpc('tools/call', name='market_price', arguments={'world_id': world, 'item_id': item}).json()
+
+        row = {'pricePerUnit': 48, 'quantity': 2, 'hq': False}
+        with mock_api(lambda request: httpx.Response(200, json={**MARKET, 'listings': [row]})):
+            data = price()['result']['structuredContent']
+            validate(data, schema)
+            self.assertEqual(data['listings'], [{'price_per_unit': 48, 'quantity': 2, 'hq': False}])
+        with mock_api(lambda request: httpx.Response(404)):
+            for world, item in ((999999, 5179), (1044, 999999)):
+                error = price(world, item)['error']
+                self.assertEqual(error['code'], -32602)
+                self.assertIn('world_id', error['message'])
+                self.assertIn('item_id', error['message'])
+        with mock_api(lambda request: httpx.Response(503)):
+            self.assertEqual(price()['error']['code'], -32603)
 
     def test_independent_game_grants_and_market_weight(self):
         with self.engine.begin() as db:
@@ -126,6 +154,7 @@ class MCPServerTests(unittest.TestCase):
             ])
         tools = self.rpc().json()['result']['tools']
         self.assertEqual({tool['name'] for tool in tools}, set(TOOL_COSTS))
+        self.assertTrue(all(tool['inputSchema']['additionalProperties'] is False for tool in tools))
         reply = self.rpc('tools/call', name='ocean_fishing', arguments={'limit': 1}).json()
         self.assertIn('result', reply)
 

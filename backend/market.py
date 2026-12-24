@@ -3,7 +3,7 @@
 import asyncio
 from itertools import islice
 import json
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 import httpx
 from pydantic import Field
@@ -22,6 +22,23 @@ class MarketError(RuntimeError):
     """A public data service failed or returned unusable data."""
 
 
+class MarketNotFound(MarketError):
+    """The requested resource is not listed by the upstream service."""
+
+
+class Listing(TypedDict):
+    price_per_unit: int
+    quantity: int
+    hq: bool
+
+
+class MarketPrice(TypedDict):
+    world_id: int
+    item_id: int
+    last_upload_time: int
+    listings: list[Listing]
+
+
 def _check_limit(limit: int) -> None:
     if type(limit) is not int or not 1 <= limit <= 10:
         raise ValueError("limit must be an integer from 1 to 10")
@@ -38,7 +55,7 @@ async def _fetch(url: str, params: dict[str, str | int]) -> dict:
             timeout=_TIMEOUT, follow_redirects=False, headers={"Accept-Encoding": "identity"},
         ) as client, client.stream("GET", url, params=params) as response:
             if response.status_code == 404:
-                raise MarketError("No data found for this request")
+                raise MarketNotFound("No data found for this request")
             response.raise_for_status()
             # Reject compression before decoding so a small payload cannot expand past the cap.
             if response.headers.get("Content-Encoding", "identity").lower() != "identity":
@@ -86,7 +103,7 @@ async def item_search(query: Annotated[str, Field(min_length=1, max_length=100)]
     return items
 
 
-async def market_price(world_id: MarketId, item_id: MarketId, limit: MarketLimit = 5) -> dict:
+async def market_price(world_id: MarketId, item_id: MarketId, limit: MarketLimit = 5) -> MarketPrice:
     """Return current listings in Universalis order and the upload time in Unix milliseconds."""
     _check_limit(limit)
     if not _valid_id(world_id) or not _valid_id(item_id):
@@ -105,7 +122,7 @@ async def market_price(world_id: MarketId, item_id: MarketId, limit: MarketLimit
     ):
         raise MarketError("Invalid market response")
 
-    listings = []
+    listings: list[Listing] = []
     for row in islice(rows, limit):
         if not isinstance(row, dict):
             raise MarketError("Invalid listing")

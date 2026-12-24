@@ -26,7 +26,7 @@ from backend.config import MCPSettings
 from backend.database import make_engine
 from backend.hunt_query import hunt_history
 from backend.mcp_quota import QuotaExceeded, quota
-from backend.market import item_search, market_price
+from backend.market import MarketError, MarketId, MarketLimit, MarketNotFound, MarketPrice, item_search, market_price
 from backend.mcp_registry import TOOL_COSTS, Principal, audit, authenticate
 from backend.ocean import ocean_fishing
 from backend.weather import UnknownTerritory, UnknownWeather, WeatherUnavailable, fishing_windows, weather_forecast
@@ -72,7 +72,9 @@ class ToolPolicy(MethodMiddleware):
     async def on_list_tools(self, ctx, params, call_next):
         principal: Principal = ctx.request.state.principal
         result = await call_next(ctx, params)
-        return result.model_copy(update={'tools': [t for t in result.tools if t.name in principal.tools]})
+        tools = [t.model_copy(update={'input_schema': self.validators[t.name].schema})
+                 for t in result.tools if t.name in principal.tools]
+        return result.model_copy(update={'tools': tools})
 
     async def on_call_tool(self, ctx, params, call_next):
         principal: Principal = ctx.request.state.principal
@@ -88,6 +90,9 @@ class ToolPolicy(MethodMiddleware):
                 arguments = params.arguments or {}
                 for error in self.validators[tool].iter_errors(arguments):
                     # ValidationError.message contains the rejected value. Report only schema constraints.
+                    if error.validator == 'additionalProperties' and isinstance(error.schema, dict):
+                        fields = ', '.join(error.schema['properties'])
+                        raise MCPError(-32602, 'Unexpected argument. Allowed fields: ' + fields)
                     if error.validator == 'required':
                         missing = [key for key in error.validator_value if key not in arguments]
                         raise MCPError(-32602, 'Missing required arguments: ' + ', '.join(missing))
@@ -152,19 +157,31 @@ def create_app(settings: MCPSettings | None = None):
             raise MCPError(-32603, 'Weather catalog unavailable') from None
 
     @server.tool(name='weather_forecast', annotations=read_only)
-    async def forecast(territory: str, limit: Annotated[int, Field(ge=1, le=12)] = 3) -> list[dict]:
+    async def forecast(territory: Annotated[str, Field(min_length=1)],
+                       limit: Annotated[int, Field(ge=1, le=12)] = 3) -> list[dict]:
         """Current and next weather periods for a Chinese zone name. Unix seconds, end exclusive; limit 1–12."""
         return await weather_query(weather_forecast, territory, limit)
 
     @server.tool(name='fishing_windows', annotations=read_only)
-    async def windows(territory: str, weather: str, start_hour: Annotated[int, Field(ge=0, le=23)],
+    async def windows(territory: Annotated[str, Field(min_length=1)], weather: str,
+                      start_hour: Annotated[int, Field(ge=0, le=23)],
                       end_hour: Annotated[int, Field(ge=0, le=24)], previous_weather: str = '',
                       limit: Annotated[int, Field(ge=1, le=12)] = 3) -> list[dict]:
         """Match Chinese weather and ET hours in next 7 real days. Empty weather means any. Hours wrap,
         equal hours mean all day. Unix seconds, end exclusive; limit 1–12. Not a fish species lookup."""
         return await weather_query(fishing_windows, territory, weather, start_hour, end_hour, previous_weather, limit)
 
-    for function in (ocean_fishing, item_search, market_price):
+    @server.tool(name='market_price', annotations=read_only)
+    async def price(world_id: MarketId, item_id: MarketId, limit: MarketLimit = 5) -> MarketPrice:
+        """Return listings in Universalis order and the upload time in Unix milliseconds."""
+        try:
+            return await market_price(world_id, item_id, limit)
+        except MarketNotFound:
+            raise MCPError(-32602, '未找到该服务器和物品的市场数据，请用 world_search 核对 world_id、item_search 核对 item_id') from None
+        except MarketError:
+            raise MCPError(-32603, '市场数据服务暂不可用') from None
+
+    for function in (ocean_fishing, item_search):
         server.tool(annotations=read_only)(function)
     mcp_quest.register(server, engine)
     mcp_hunt.register(server, engine)
@@ -181,8 +198,10 @@ def create_app(settings: MCPSettings | None = None):
     async def managed_lifespan(app):
         try:
             async with lifespan(app) as state:
-                policy.validators = {tool.name: Draft202012Validator(tool.input_schema)
-                                     for tool in await server.list_tools()}
+                policy.validators = {
+                    tool.name: Draft202012Validator({**tool.input_schema, 'additionalProperties': False})
+                    for tool in await server.list_tools()
+                }
                 yield state
         finally:
             await redis.aclose()
