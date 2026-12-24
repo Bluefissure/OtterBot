@@ -1,0 +1,44 @@
+name: Update v2 Python locks
+
+on:
+  schedule:
+    - cron: '17 1 * * 1' # Monday 09:17 Asia/Shanghai
+  workflow_dispatch:
+
+concurrency: update-v2-python-locks
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: v2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.13.13'
+      - name: Install Hatch
+        run: uv tool install --python 3.14 hatch==1.18.2
+      - name: Upgrade all locked environments within declared constraints
+        env:
+          UV_CONFIG_FILE: ${{ github.workspace }}/.github/lock-target.toml
+        run: hatch env lock --upgrade
+      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          base: v2
+          branch: dependencies/v2-python-locks
+          add-paths: 'pylock*.toml'
+          commit-message: Refresh v2 Python dependency locks
+          title: Refresh v2 Python dependency locks
+          body: |
+            Weekly Hatch lock refresh for v2. No dependency ranges are changed.
+            Review the lock changes and confirm Python 3.14 CI passes before merging.

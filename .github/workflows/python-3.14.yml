@@ -54,11 +54,21 @@ jobs:
         version: '0.13.13'
     - name: Install Hatch
       run: uv tool install --python 3.14 hatch==1.18.2
-    - name: Check the lockfile, typecheck, and test
+    - name: Check dependency declarations against committed locks
+      env:
+        UV_CONFIG_FILE: ${{ github.workspace }}/.github/lock-target.toml
       run: |
-        UV_CONFIG_FILE="$PWD/.github/lock-target.toml" hatch env lock --check
-        hatch run typecheck
-        hatch run test
+        # --check resolves into an empty directory. In-place locking reuses uv's pins.
+        hatch env lock
+        if [[ -n "$(git status --porcelain --untracked-files=all -- 'pylock*.toml')" ]]; then
+          git status --short -- 'pylock*.toml'
+          echo "::error::Dependency declarations and committed locks disagree. Run hatch env lock with .github/lock-target.toml."
+          exit 1
+        fi
+    - name: Typecheck relay and bot
+      run: hatch run typecheck
+    - name: Test relay and bot
+      run: hatch run test
     - name: Check FastAPI against PostgreSQL 18
       env:
         OTTERBOT_TEST_POSTGRES: "1"

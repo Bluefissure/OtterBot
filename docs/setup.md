@@ -294,9 +294,14 @@ hatch run typecheck
 hatch run docs:build
 ```
 
-改完依赖声明后运行 `UV_CONFIG_FILE="$PWD/.github/lock-target.toml" hatch env lock`。
-CI 用同样的目标平台执行 `hatch env lock --check`，避免因不同 Linux 主机的 glibc 版本导致轮子哈希列表不同。
-此设置仅用于生成和检查锁文件，不要全局设置。
+改完依赖声明后运行 `UV_CONFIG_FILE="$PWD/.github/lock-target.toml" hatch env lock`，把变动的 `pylock*.toml` 一并提交。
+普通 CI 在已有锁文件上解析，沿用满足声明的版本；依赖声明需要修改锁文件或缺少锁文件时才要求更新。
+不要用 `hatch env lock --check` 检查版本漂移，它会在空目录中重新选择版本。
+这里的 uv 配置用于统一 Linux 目标平台和 wheel 哈希，不要全局设置。
+
+每周更新由 `.github/workflows/update-python-locks.yml` 单独执行 `hatch env lock --upgrade`，
+只在声明范围内升级，向 `v2` 提交一个更新 PR，不自动合并。定时和手动触发要求该工作流存在于 GitHub
+默认分支，且仓库允许 GitHub Actions 创建 PR。合并前确认 Python 3.14 检查已运行并通过。
 
 ## 群主管理
 
