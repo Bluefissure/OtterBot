@@ -2242,6 +2242,7 @@ admin list-keys &quot;$CLIENT_ID&quot;
 只传 <code>inputSchema</code> 声明的参数，天气和钓鱼的 <code>territory</code> 不能为空。校验失败不会回显参数值。
 未知天气、无法预报的区域或市场查不到对应服务器与物品的数据时返回 <code>-32602</code>。
 市场查询可用 <code>world_search</code> 和 <code>item_search</code> 核对编号；查询成功但暂无在售记录时 <code>listings</code> 为空数组。
+<code>market_price</code> 传 <code>{"item_id":2,"limit":1}</code> 查全中国区最低挂牌价，传 <code>{"item_id":2,"world_ids":[1044,1060],"limit":5}</code> 查指定服合计最便宜的五条。列表接受 1–64 个服编号，自动去重。每条报价包含服务器、单价、数量、HQ 和该服最后上传时间（Unix 毫秒）。单服也可用 <code>[1060]</code>。旧参数 <code>world_id</code> 保留原返回格式，不能与 <code>world_ids</code> 同传。部分服查询失败时不返回不完整的最低价。
 <code>hunt_history</code> 的 <code>world_id</code> 是游戏世界编号，<code>limit</code> 取 1–50，默认 20。
 权限检查后先申请配额再校验参数，不要反复重试错误输入。</p>
 <h3 id="工具与配额">工具与配额<a class="headerlink" href="#工具与配额" title="Permanent link">&para;</a></h3>
@@ -2282,7 +2283,7 @@ admin list-keys &quot;$CLIENT_ID&quot;
 </tr>
 <tr>
 <td><code>market_price</code></td>
-<td>按世界和物品编号获取 Universalis 挂牌价及数据更新时间</td>
+<td>按物品编号查询全国服或指定服务器列表的最低挂牌价及来源（每次只请求一次 Universalis）</td>
 </tr>
 <tr>
 <td><code>quest_search</code></td>
