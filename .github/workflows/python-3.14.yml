@@ -6,10 +6,14 @@ on:
   pull_request:
     branches: [v2]
 
+permissions:
+  contents: read
+
 jobs:
   build:
-
     runs-on: ubuntu-24.04
+    outputs:
+      docs_revision: ${{ steps.docs.outputs.revision }}
     services:
       postgres:
         image: postgres:18-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
@@ -96,3 +100,62 @@ jobs:
         hatch run python manage.py makemigrations ffxivbot --noinput
         hatch run python manage.py migrate --noinput
         hatch run python manage.py test
+    - name: Compare documentation inputs with the last publication
+      if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
+      id: docs
+      run: |
+        git fetch --no-tags --depth=1 origin refs/heads/gh-pages
+        revision=$(git ls-tree HEAD -- docs properdocs.yml docs_redirects.py pylock.docs.toml | git hash-object --stdin)
+        if [[ "$(git log -1 --format=%s FETCH_HEAD)" != "Publish documentation $revision" ]]; then
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+        fi
+    - uses: actions/upload-artifact@v4
+      if: steps.docs.outputs.revision != ''
+      with:
+        name: documentation
+        path: site/
+        if-no-files-found: error
+        retention-days: 1
+
+  publish-docs:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/v2' && needs.build.outputs.docs_revision != ''
+    runs-on: ubuntu-24.04
+    concurrency: publish-v2-docs
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: published
+      - uses: actions/download-artifact@v5
+        with:
+          name: documentation
+          path: site
+      - name: Publish the tested site and request a Pages build
+        working-directory: published
+        env:
+          REVISION: ${{ needs.build.outputs.docs_revision }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --no-tags --depth=1 origin refs/heads/v2
+          current=$(git ls-tree FETCH_HEAD -- docs properdocs.yml docs_redirects.py pylock.docs.toml | git hash-object --stdin)
+          if [[ "$current" != "$REVISION" ]]; then
+            echo "Newer documentation changes exist; skipping this build."
+            exit 0
+          fi
+          if [[ "$(git log -1 --format=%s)" == "Publish documentation $REVISION" ]]; then
+            exit 0
+          fi
+          test -s ../site/index.html
+          rsync -a --delete --exclude='/.git' --exclude='/CNAME' ../site/ ./
+          touch .nojekyll
+          git add --all
+          # Record the input revision even when the generated HTML is identical.
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --allow-empty -m "Publish documentation $REVISION" -m "Source: $GITHUB_SHA"
+          git push origin HEAD:refs/heads/gh-pages
+          # GITHUB_TOKEN pushes do not trigger branch-based Pages builds.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent

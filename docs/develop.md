@@ -36,4 +36,6 @@ uv tool install --python 3.14 hatch==1.18.2
 
 [文档站](https://bluefissure.github.io/OtterBot/) 用 ProperDocs 生成，源文件在 `docs/`，导航在 `properdocs.yml`。只改源文件，不提交 `site/` 构建产物。GitHub Wiki 不再是维护入口。
 
+推送到 `v2` 后，Python 3.14 CI 全部通过才会发布。工作流对比上次发布的 `docs/`、`properdocs.yml`、`docs_redirects.py` 和 `pylock.docs.toml`，仅在有变化时将本次构建的站点同步到 `gh-pages`，并请求 GitHub Pages 构建。PR 只验证，不发布。仓库 Pages 来源保留为 `gh-pages` 的根目录。
+
 默认页面说明 v2；旧教程放入 [legacy/](legacy/index.md)。站内搜索只收录归档索引，不把历史操作步骤混入新版结果。移走整页时保留原文件名，构建时会为原网址生成跳转。若新版沿用同名页面，则优先展示新版，并从正文链接旧版。发布前检查旧书签和章节链接。
