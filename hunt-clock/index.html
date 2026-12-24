@@ -9,16 +9,14 @@
         <meta name="description" content="Final Fantasy XIV 的 QQ 机器人">
       
       
-        <meta name="author" content="[Reshirem](https://github.com/Reshirem)">
-      
       
         <link rel="canonical" href="https://bluefissure.github.io/OtterBot/hunt-clock/">
       
       
-        <link rel="prev" href="../act/">
+        <link rel="prev" href="../use/">
       
       
-        <link rel="next" href="../novelai/">
+        <link rel="next" href="../develop/">
       
       
         
@@ -36,7 +34,7 @@
     
     
       
-        <title>狩猎时钟 - OtterBot</title>
+        <title>狩猎时钟与提醒 - OtterBot v2</title>
       
     
     
@@ -82,7 +80,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#起源" class="md-skip">
+        <a href="#狩猎时钟" class="md-skip">
           跳转至
         </a>
       
@@ -98,7 +96,7 @@
 
 <header class="md-header md-header--shadow" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="页眉">
-    <a href=".." title="OtterBot" class="md-header__button md-logo" aria-label="OtterBot" data-md-component="logo">
+    <a href=".." title="OtterBot v2" class="md-header__button md-logo" aria-label="OtterBot v2" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -112,13 +110,13 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic">
           <span class="md-ellipsis">
-            OtterBot
+            OtterBot v2
           </span>
         </div>
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              狩猎时钟
+              狩猎时钟与提醒
             
           </span>
         </div>
@@ -208,13 +206,13 @@
 
 <nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href=".." title="OtterBot" class="md-nav__button md-logo" aria-label="OtterBot" data-md-component="logo">
+    <a href=".." title="OtterBot v2" class="md-nav__button md-logo" aria-label="OtterBot v2" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
 
     </a>
-    OtterBot
+    OtterBot v2
   </label>
   
     <div class="md-nav__source">
@@ -285,7 +283,7 @@
   <span class="md-ellipsis">
     
   
-    使用
+    使用指南
   
 
     
@@ -301,7 +299,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    使用
+    使用指南
   
 
           </label>
@@ -321,91 +319,7 @@
   <span class="md-ellipsis">
     
   
-    使用文档
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../commands/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    基本命令
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../group-commands/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    群聊命令
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../act/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    ACT 联动
+    网站与机器人
   
 
     
@@ -432,6 +346,8 @@
       <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
       
       
+        
+      
       
         <label class="md-nav__link md-nav__link--active" for="__toc">
           
@@ -440,7 +356,7 @@
   <span class="md-ellipsis">
     
   
-    狩猎时钟
+    狩猎时钟与提醒
   
 
     
@@ -458,7 +374,7 @@
   <span class="md-ellipsis">
     
   
-    狩猎时钟
+    狩猎时钟与提醒
   
 
     
@@ -474,45 +390,14 @@
   
   
   
+    
+  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
       目录
     </label>
     <ul class="md-nav__list" data-md-component="toc">
-      
-        <li class="md-nav__item">
-  <a href="#起源" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        起源
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#简述" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        简述
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#命令" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        命令
-      
-    </span>
-  </a>
-  
-</li>
       
         <li class="md-nav__item">
   <a href="#网页" class="md-nav__link">
@@ -526,10 +411,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#触发器" class="md-nav__link">
+  <a href="#在本机接收通知" class="md-nav__link">
     <span class="md-ellipsis">
       
-        触发器
+        在本机接收通知
       
     </span>
   </a>
@@ -537,10 +422,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#后记" class="md-nav__link">
+  <a href="#让-qq-群接收推送" class="md-nav__link">
     <span class="md-ellipsis">
       
-        后记
+        让 QQ 群接收推送
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#旧版资料" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        旧版资料
       
     </span>
   </a>
@@ -556,6 +452,60 @@
 
               
             
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发与接入
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    开发与接入
+  
+
+          </label>
+          <ul class="md-nav__list">
+            
               
                 
   
@@ -563,14 +513,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../novelai/" class="md-nav__link">
+      <a href="../develop/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    NovelAI
+    开发指南
   
 
     
@@ -591,14 +541,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../ifttt/" class="md-nav__link">
+      <a href="../webapi/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    IFTTT
+    API 与 MCP
   
 
     
@@ -619,14 +569,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../webhook/" class="md-nav__link">
+      <a href="../setup/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Webhook
+    环境与数据
   
 
     
@@ -653,6 +603,81 @@
   
   
   
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    部署与运维
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    部署与运维
+  
+
+          </label>
+          <ul class="md-nav__list">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Docker 与生产部署
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
     <li class="md-nav__item">
       <a href="../hunt-relay/" class="md-nav__link">
         
@@ -673,9 +698,10 @@
     </li>
   
 
-    
-      
-      
+              
+            
+              
+                
   
   
   
@@ -688,7 +714,7 @@
   <span class="md-ellipsis">
     
   
-    官方 QQ 群
+    官方 QQ 机器人
   
 
     
@@ -697,6 +723,14 @@
   
 
       </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -726,7 +760,7 @@
   <span class="md-ellipsis">
     
   
-    领养
+    v1 历史文档
   
 
     
@@ -742,7 +776,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    领养
+    v1 历史文档
   
 
           </label>
@@ -755,7 +789,361 @@
   
   
     <li class="md-nav__item">
-      <a href="../adopt/" class="md-nav__link">
+      <a href="../legacy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    归档说明
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_2" id="__nav_5_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    使用与联动
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    使用与联动
+  
+
+          </label>
+          <ul class="md-nav__list">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    使用文档
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    基本命令
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/group-commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    群聊命令
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/act/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ACT 联动
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/hunt-clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    狩猎时钟
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/novelai/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    NovelAI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/ifttt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IFTTT
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/webhook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Webhook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_3" id="__nav_5_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    机器人接入
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    机器人接入
+  
+
+          </label>
+          <ul class="md-nav__list">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/adopt/" class="md-nav__link">
         
   
   
@@ -783,7 +1171,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../mirai/" class="md-nav__link">
+      <a href="../legacy/mirai/" class="md-nav__link">
         
   
   
@@ -811,7 +1199,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../oicq/" class="md-nav__link">
+      <a href="../legacy/oicq/" class="md-nav__link">
         
   
   
@@ -839,7 +1227,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../go-cqhttp/" class="md-nav__link">
+      <a href="../legacy/go-cqhttp/" class="md-nav__link">
         
   
   
@@ -867,7 +1255,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../xianqu/" class="md-nav__link">
+      <a href="../legacy/xianqu/" class="md-nav__link">
         
   
   
@@ -895,14 +1283,70 @@
   
   
     <li class="md-nav__item">
-      <a href="../official-hook/" class="md-nav__link">
+      <a href="../legacy/official-hook/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    官方 Hook（历史）
+    官方 Hook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/official-qq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    官方 QQ 群
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../legacy/hunt-relay/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    狩猎转发
   
 
     
@@ -922,9 +1366,10 @@
     </li>
   
 
-    
-      
-      
+              
+            
+              
+                
   
   
   
@@ -938,17 +1383,17 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_4" >
         
           
-          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_5_4" id="__nav_5_4_label" tabindex="0">
             
   
   
   <span class="md-ellipsis">
     
   
-    开发
+    开发与部署
   
 
     
@@ -959,12 +1404,12 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_6">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_4">
             <span class="md-nav__icon md-icon"></span>
             
   
-    开发
+    开发与部署
   
 
           </label>
@@ -977,35 +1422,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../develop/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    开发文档
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../setup/" class="md-nav__link">
+      <a href="../legacy/setup/" class="md-nav__link">
         
   
   
@@ -1033,14 +1450,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../setup-windows/" class="md-nav__link">
+      <a href="../legacy/setup-windows/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Windows（历史）
+    Windows
   
 
     
@@ -1061,7 +1478,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../deploy/" class="md-nav__link">
+      <a href="../legacy/deploy/" class="md-nav__link">
         
   
   
@@ -1089,7 +1506,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../logic/" class="md-nav__link">
+      <a href="../legacy/logic/" class="md-nav__link">
         
   
   
@@ -1117,7 +1534,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../webapi/" class="md-nav__link">
+      <a href="../legacy/webapi/" class="md-nav__link">
         
   
   
@@ -1145,7 +1562,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../docker/" class="md-nav__link">
+      <a href="../legacy/docker/" class="md-nav__link">
         
   
   
@@ -1161,6 +1578,14 @@
   
 
       </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -1190,45 +1615,14 @@
   
   
   
+    
+  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
       目录
     </label>
     <ul class="md-nav__list" data-md-component="toc">
-      
-        <li class="md-nav__item">
-  <a href="#起源" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        起源
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#简述" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        简述
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#命令" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        命令
-      
-    </span>
-  </a>
-  
-</li>
       
         <li class="md-nav__item">
   <a href="#网页" class="md-nav__link">
@@ -1242,10 +1636,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#触发器" class="md-nav__link">
+  <a href="#在本机接收通知" class="md-nav__link">
     <span class="md-ellipsis">
       
-        触发器
+        在本机接收通知
       
     </span>
   </a>
@@ -1253,10 +1647,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#后记" class="md-nav__link">
+  <a href="#让-qq-群接收推送" class="md-nav__link">
     <span class="md-ellipsis">
       
-        后记
+        让 QQ 群接收推送
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#旧版资料" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        旧版资料
       
     </span>
   </a>
@@ -1283,106 +1688,30 @@
   
 
 
-  <h1>狩猎时钟</h1>
-
-<p>modified by: Bluefissure</p>
-<ul>
-<li><a href="#起源">起源</a></li>
-<li><a href="#简述">简述</a></li>
-<li><a href="#命令">命令</a></li>
-<li><a href="#网页">网页</a></li>
-<li><a href="#触发器">触发器</a></li>
-<li><a href="#后记">后记</a></li>
-</ul>
-<h2 id="起源">起源<a class="headerlink" href="#起源" title="Permanent link">&para;</a></h2>
-<p>最近回坑了FFXIV，然后发现小牛的狩猎平台居然崩了！让我这个喜欢挖苍白的摸鱼小能手非常苦恼。加上最近开放了跨服，以至于萌发了这个想法。先看了一下素素站，公告上是说国服5.0后再重新开放新的狩猎平台，所以打算先以该项目暂时顶替（用我的粪代码）</p>
-<h2 id="简述">简述<a class="headerlink" href="#简述" title="Permanent link">&para;</a></h2>
-<p>目前，獭獭の狩猎时钟，支持对怪物的击杀时间/触发时间单独查询，并支持天气/月相的辅助运算，并且能够快速查询特定服务器上可触发的狩猎怪（目前只支持s怪查询）</p>
-<p>游戏服务器维护完后只需要一个命令，就可以把触发时长修改为维护后的触发时长（由群内大佬参考wiki后总结提供）</p>
-<p>目前此功能需要通过"/hunt register 服务器"将QQ群注册为狩猎群组，非狩猎群组无法使用</p>
-<p>~~除跨服群外，建议申请狩猎群组须为该服的触发组のQQ群组，避免承包瓜田。~~</p>
-<p>单独查询时附带的触发条件从狩猎平台上获取（如不便小牛大佬可联系我们修改or删除</p>
-<p>獭爹说已经可以用 <a href="#触发器">ACT触发器</a> 来标记击杀了</p>
-<p>目前獭獭の狩猎时钟算法并不完善，但獭獭还在努力的进步当中（doge）</p>
-<p>暂时服务器和怪物名称的输入只支持全称，但以后会支持昵称的（doge）</p>
-<h2 id="命令">命令<a class="headerlink" href="#命令" title="Permanent link">&para;</a></h2>
-<pre><code>/hunt (help)
-列出功能の帮助
-/hunt register [服务器]
-将本群注册为狩猎群组
-/huntc &lt;怪物名称&gt; [服务器] 或 /hunt check &lt;怪物名称&gt; [服务器]
-单独查询怪物的击杀时间、开始触发时间、高几率触发时间、触发条件、[下次可触发时间]
-/huntl [服务器] 或 /hunt list cd [服务器]
-列出可以触发的狩猎怪
-/hunt edit &lt;怪物名称&gt; &lt;1970-01-01 00:00:00&gt; [服务器]
-修改怪物的击杀时间
-/hunt kill &lt;怪物名称&gt; [服务器]
-修改怪物的击杀时间为现在
-/hunt maintain
-设置群组绑定的服务器为维护后状态（适合维护时间和其他服不一致的服使用）
-/hunt maintain global
-设置所有服务器为维护后的状态（该命令虽然开发，但为了统一不发生重复的问题，尽量由我来使用）
-/hunt public
-设置群组记录的击杀日志为公开模式，即所有用户均可见
-</code></pre>
+<h1 id="狩猎时钟">狩猎时钟<a class="headerlink" href="#狩猎时钟" title="Permanent link">&para;</a></h1>
+<p><a id="简述"></a></p>
+<p><strong>自己看提醒</strong>用网页通知，<strong>让 QQ 群收到消息</strong>用群订阅。两者分别设置，互不影响。</p>
 <h2 id="网页">网页<a class="headerlink" href="#网页" title="Permanent link">&para;</a></h2>
-<p>尽管提供了诸如/huntl一类的命令列出狩猎怪的CD情况，过长的命令会导致群内刷屏&amp;机器人屏蔽，比较建议的方式是通过网页进行查看：</p>
 <ol>
-<li>网页地址为：http://xn--v9x.net/hunt</li>
-<li>如果要求登录，则需要登录獭&amp;网站的账户：</li>
-<li>访问 http://xn--v9x.net/register 进行注册</li>
-<li>注册账户时需要的獭獭认证需要通过私聊獭獭"/bot register"获取</li>
-<li>注册完毕后可以通过右上角的用户中心绑定QQ第三方登录</li>
+<li>在<a href="https://v2.xn--v9x.net/account/">个人中心</a>用 QQ 登录，再打开<a href="https://v2.xn--v9x.net/hunt/">狩猎时钟</a>（<code>/hunt/</code>）。新版需要登录，不用发注册命令，也没有匿名公开模式。</li>
+<li>选择服务器。可以按版本、数据来源（银山雀、Sonar、手动上报）和「触发期 / 冷却中」筛选，也可以搜索怪名或地区。点星标后可用「只看收藏」。</li>
+<li>查看连接状态。加载失败时点「重试」或「恢复默认服」，也可临时<a href="https://xn--v9x.net/hunt/sonar/">访问旧站时钟</a>。</li>
 </ol>
-<p>几点需要说明的：</p>
-<ul>
-<li>如果存在公开数据与所在群内的记录日志相冲突，则会以群内记录的日志为主</li>
-<li>在左侧可以看到所计算的CD来源是那些群，鼠标移动到进度条上也可以看到本条CD的计算的具体来源</li>
-</ul>
-<h2 id="触发器">触发器<a class="headerlink" href="#触发器" title="Permanent link">&para;</a></h2>
-<p>可以使用 <a href="https://github.com/paissaheavyindustries/Triggernometry/wiki">Triggernometry</a> 导入如下触发器，并修改对应的机器人QQ&amp;自己的QQ&amp;群号&amp;Token，即可实现狩猎怪自动上报。</p>
-<pre><code class="language-xml">&lt;?xml version=&quot;1.0&quot;?&gt;
-&lt;TriggernometryExport Version=&quot;1&quot;&gt;
-  &lt;ExportedFolder Id=&quot;b79b0e84-ee56-4cb9-8192-eed2bdf6470c&quot; Name=&quot;S怪击杀上传-20191227&quot; Enabled=&quot;true&quot;&gt;
-    &lt;Folders /&gt;
-    &lt;Triggers&gt;
-      &lt;Trigger Enabled=&quot;true&quot; Name=&quot;【需要设置机器人QQ自己QQ群号和token】击杀狩猎怪【strict_zone区域检测，verbos错误提示】&quot; Id=&quot;ed50080a-470e-4784-a24f-c16531a468ea&quot; RegularExpression=&quot;Death 19:........:(?&amp;lt;monster&amp;gt;护土精灵|咕尔呱洛斯|伽洛克|火愤牛|南迪|牛头黑神|雷德罗巨蛇|乌尔伽鲁|夺心魔|千竿口花希达|虚无探索者|布隆特斯|巴拉乌尔|努纽努维|蚓螈巨虫|萨法特|阿格里帕|凯撒贝希摩斯|极乐鸟|神穆尔鸟|刚德瑞瓦|苍白骑士|卢克洛塔|优昙婆罗花|爬骨怪龙|盐和光|巨大鳐|伽马|兀鲁忽乃朝鲁|伊休妲|顾尼图|阿格拉俄珀|多智兽|得到宽恕的炫学|戾虫|得到宽恕的叛乱|得到宽恕的流言|沉思之物|阿姆斯特朗|俄菲翁尼厄斯|狭缝):&quot;&gt;
-        &lt;Actions&gt;
-          &lt;Action OrderNumber=&quot;1&quot; UseTTSTextExpression=&quot;${monster}击杀&quot; UseTTSRateExpression=&quot;5&quot; TextAuraFontSize=&quot;9&quot; TextAuraFontName=&quot;SimSun&quot; ActionType=&quot;UseTTS&quot;&gt;
-            &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
-            &lt;Conditions /&gt;
-          &lt;/Action&gt;
-          &lt;Action OrderNumber=&quot;2&quot; JsonEndpointExpression=&quot;https://xn--v9x.net/api/?tracker=hunt&amp;amp;bot_qq=机器人QQ号&amp;amp;qq=你的QQ号&amp;amp;group=群号&amp;amp;token=你的token号&amp;amp;at=false&amp;amp;strict_zone=true&amp;amp;verbose=true&quot; JsonPayloadExpression=&quot;{&amp;quot;monster&amp;quot;:&amp;quot;${monster}&amp;quot;, &amp;quot;zone&amp;quot;:&amp;quot;${_zone}${var:zone}&amp;quot;, &amp;quot;time&amp;quot;: &amp;quot;${_timestamp}&amp;quot;, &amp;quot;worldid&amp;quot;: &amp;quot;${_ffxivparty[1].currentworldid}&amp;quot;}&quot; TextAuraFontSize=&quot;9&quot; TextAuraFontName=&quot;SimSun&quot; ActionType=&quot;GenericJson&quot;&gt;
-            &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
-            &lt;Conditions /&gt;
-          &lt;/Action&gt;
-        &lt;/Actions&gt;
-        &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
-      &lt;/Trigger&gt;
-      &lt;Trigger Enabled=&quot;true&quot; Name=&quot;区域/分线&quot; Id=&quot;c7a35798-45d1-4d39-a91b-082b3fed3085&quot; RegularExpression=&quot;ChatLog 00:0039::当前所在副本区为“.*(?&amp;lt;zone&amp;gt;||)”。&quot;&gt;
-        &lt;Actions&gt;
-          &lt;Action OrderNumber=&quot;1&quot; VariableOp=&quot;SetString&quot; VariableName=&quot;zone&quot; VariableExpression=&quot;${zone}&quot; TextAuraFontSize=&quot;9&quot; TextAuraFontName=&quot;SimSun&quot; ActionType=&quot;Variable&quot;&gt;
-            &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
-          &lt;/Action&gt;
-          &lt;Action OrderNumber=&quot;2&quot; UseTTSTextExpression=&quot;分线地图&quot; UseTTSRateExpression=&quot;5&quot; TextAuraFontSize=&quot;9&quot; TextAuraFontName=&quot;SimSun&quot; Enabled=&quot;False&quot; ActionType=&quot;UseTTS&quot;&gt;
-            &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
-          &lt;/Action&gt;
-        &lt;/Actions&gt;
-        &lt;Condition Enabled=&quot;false&quot; Grouping=&quot;Or&quot; /&gt;
-      &lt;/Trigger&gt;
-    &lt;/Triggers&gt;
-  &lt;/ExportedFolder&gt;
-&lt;/TriggernometryExport&gt;
-</code></pre>
-<p>请注意，本触发器的分线通过匹配日志实现，需要通过游戏内的“/instance”命令或手动经历一次分线才能获取所在分线区域。错误的分线会导致自动上报错误的分线，还望谨慎操作，及时在群内复核。</p>
-<p>另外需要注意的是，陆行鸟的死亡会导致错误的击杀被上报，虽然后台已经屏蔽了上报的狩猎怪与所在地图不符的虚假信息，也可能存在部分误报的情况，还望谨慎操作，及时在群内复核。</p>
-<h2 id="后记">后记<a class="headerlink" href="#后记" title="Permanent link">&para;</a></h2>
-<p>目前獭獭の狩猎时钟可选做为群内私有模式或公开模式，请通过"/hunt public"来进行更改：</p>
-<ul>
-<li>私有模式：非QQ群成员无法查看记录的CD</li>
-<li>公开模式：任何人均可通过网页查看记录的CD</li>
-</ul>
-<p>如有发现恶意上传数据/攻击服务器的群组（包括并不限于通过API和命令进行编辑），我们有权取消狩猎群组。</p>
+<h2 id="在本机接收通知">在本机接收通知<a class="headerlink" href="#在本机接收通知" title="Permanent link">&para;</a></h2>
+<p>点时钟上的「通知」，允许浏览器发送系统通知。保持本站标签页打开；切到本站其他页面仍可监听，关闭标签页后不能靠它离线收消息。再点一次可关闭提醒。</p>
+<p>当前列表中已有的目标被上报为「已触发」时，只有距上报时间不超过 60 秒才会提醒。同一目标一分钟内的重复上报只提醒一次。首次加载不补发历史提醒，冷却结束也不会触发通知。</p>
+<p>看不到按钮？请用支持系统通知的浏览器通过 HTTPS 打开。收不到提醒时，检查网站通知权限、系统通知设置和页面是否显示「实时监听中」。</p>
+<h2 id="让-qq-群接收推送">让 QQ 群接收推送<a class="headerlink" href="#让-qq-群接收推送" title="Permanent link">&para;</a></h2>
+<ol>
+<li>邀请<a href="../use/">官方獭獭</a>进群。请<strong>群主本人</strong>用对应 QQ 登录，进入「个人中心 → <a href="https://v2.xn--v9x.net/account/groups/">群管理</a>」（<code>/account/groups/</code>）。普通管理员和群成员不能代办。</li>
+<li>在「我的群聊」选择群，再选一个或多个服务器，选择「全部 S 级」或某一版本的 S 级，点「开启订阅」。不需要保持网页打开。</li>
+<li>停收时，在对应服务器和等级旁点「关闭订阅」。同一条消息同时匹配全部和指定版本只发一次；要完全停收，记得关闭所有匹配项。</li>
+</ol>
+<p><strong>找不到群？</strong> 登录不会自动登记。网站只列出已登记且经 QQ 核验你仍是群主的群。站点开启自动登记后，可在群内 @ 官方獭獭，再回网页刷新。仍看不到群，请联系站点管理员检查群登记和群主核验。</p>
+<p><strong>订阅已保存却没有推送？</strong> 请检查对应机器人在群内主动发送消息的权限。</p>
+<p><a id="起源"></a><a id="命令"></a><a id="触发器"></a><a id="后记"></a></p>
+<h2 id="旧版资料">旧版资料<a class="headerlink" href="#旧版资料" title="Permanent link">&para;</a></h2>
+<p><a href="../legacy/hunt-clock/">旧版时钟说明</a>保留了项目起源、旧命令和 ACT 触发器，仅供旧站用户参考。</p>
 
 
 
