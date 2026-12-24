@@ -1,6 +1,7 @@
 """QQ group settings. Local owner metadata is only a candidate index."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import UUID
 
@@ -9,13 +10,15 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from backend.catalog import Monster, World
 from backend.config import group_union_issuer, qq_connect_app_id, qq_group_settings
 from backend.database import session_scope
 from backend.hunt_catalog import VERSIONS, delivery_worlds
 from backend.identity import HuntSubscription, OfficialGroup, QQIdentity, group_owner_binding
-from backend.qq_group_info import GroupUnavailable, group_client, group_info
+from backend.qq_group_info import GroupUnavailable, WebGroupClient, qq_http_client
+from backend.web_metrics import qq_wait
 from backend.web_account import HEADERS, require_origin, require_user
 from utils.hunt_relay.official import accepts_rank
 
@@ -36,32 +39,73 @@ _VERIFY_SECONDS = 5
 _VERIFY_WORKERS = 4
 
 
-async def _lookup(app, secret, candidates):
+class _Pool:
+    def __init__(self, client: httpx.AsyncClient):
+        self.client = client
+        self.active = asyncio.Semaphore(16)
+        self.current: WebGroupClient | None = None
+
+    def bind(self, config):
+        secret = config.app_secret.get_secret_value()
+        if not self.current or self.current.app != config.app_id or self.current.secret != secret:
+            self.current = WebGroupClient(self.client, config.app_id, secret)
+        return self.current
+
+
+@asynccontextmanager
+async def qq_lifespan(app):
+    async with qq_http_client() as client:
+        app.state.qq_groups = _Pool(client)
+        try:
+            yield
+        finally:
+            del app.state.qq_groups
+
+
+@asynccontextmanager
+async def _pool(app):
+    pool = getattr(app.state, 'qq_groups', None)
+    if pool is not None:
+        yield pool
+    else:
+        # Standalone router without the website lifespan: never share across loops.
+        async with qq_http_client() as client:
+            yield _Pool(client)
+
+
+async def _lookup(pool: _Pool, config, candidates):
+    if pool.active.locked():
+        return {}
+    client = pool.bind(config)
     pending = iter(candidates)
     results = {}
 
-    async def worker(client):
+    async def worker():
         for row in pending:
             try:
-                info = await group_info(client, row.group_openid)
+                info = await client.info(row.group_openid)
             except (httpx.HTTPError, ValueError, GroupUnavailable):
                 continue
             if info.union_owner:
                 results[row] = info
 
     try:
-        async with asyncio.timeout(_VERIFY_SECONDS):
-            async with group_client(app, secret) as client:
-                async with asyncio.TaskGroup() as tasks:
-                    for _ in range(min(len(candidates), _VERIFY_WORKERS)):
-                        tasks.create_task(worker(client))
-    except (TimeoutError, httpx.HTTPError, ValueError, GroupUnavailable):
+        async with pool.active, asyncio.timeout(_VERIFY_SECONDS), asyncio.TaskGroup() as tasks:
+            for _ in range(min(len(candidates), _VERIFY_WORKERS)):
+                tasks.create_task(worker())
+    except TimeoutError:
         # Preserve only completed replies, never a cached owner or profile.
         pass
     return results
 
 
-def _verify(rows):
+def _rows(engine, query):
+    with Session(engine) as db:
+        return db.execute(query).all()
+
+
+async def _verify(app, query):
+    rows = await run_in_threadpool(_rows, app.state.engine, query)
     if not rows:
         return {}, False
     config = qq_group_settings()
@@ -71,7 +115,9 @@ def _verify(rows):
     candidates = [r for r in rows if r.app_id == config.app_id and r.union_issuer == config.union_issuer]
     if not candidates:
         raise error
-    results = asyncio.run(_lookup(config.app_id, config.app_secret.get_secret_value(), candidates))
+    async with _pool(app) as pool:
+        with qq_wait():
+            results = await _lookup(pool, config, candidates)
     verified = {row: results[row] for row in candidates
                 if row in results and results[row].union_owner == row.owner_union_openid}
     partial = len(results) != len(rows)
@@ -81,16 +127,18 @@ def _verify(rows):
 
 
 @router.get('')
-def groups(request: Request, response: Response, user_id: UUID = Depends(require_user)):
+async def groups(request: Request, response: Response, user_id: UUID = Depends(require_user)):
     response.headers.update(HEADERS)
     query = _candidates(user_id).order_by(OfficialGroup.id)
-    with Session(request.app.state.engine) as db:
-        candidates = db.execute(query).all()
-    verified, partial = _verify(candidates)
+    verified, partial = await _verify(request.app, query)
+    return await run_in_threadpool(_settings, request.app.state.engine, query, verified, partial)
+
+
+def _settings(engine, query, verified, partial):
     empty = {'groups': [], 'worlds': [], 'ranks': []}
     if not verified:
         return empty
-    with session_scope(request.app.state.engine) as db:
+    with session_scope(engine) as db:
         # Recheck the binding after network I/O, without holding a connection during QQ calls.
         current = set(db.execute(query.with_for_update(read=True)))
         owned: dict[int, list[dict]] = {r.id: [] for r in verified if r in current}
@@ -124,13 +172,15 @@ class Subscription(BaseModel):
 
 
 @router.put('/{group_id}/subscriptions', dependencies=[Depends(require_origin)])
-def configure(request: Request, group_id: Annotated[int, Path(gt=0, le=2**63 - 1)],
-              body: Subscription, user_id: UUID = Depends(require_user)):
+async def configure(request: Request, group_id: Annotated[int, Path(gt=0, le=2**63 - 1)],
+                    body: Subscription, user_id: UUID = Depends(require_user)):
     query = _candidates(user_id).where(OfficialGroup.id == group_id)
-    with Session(request.app.state.engine) as db:
-        candidates = db.execute(query).all()
-    verified, _ = _verify(candidates)
-    with session_scope(request.app.state.engine) as db:
+    verified, _ = await _verify(request.app, query)
+    return await run_in_threadpool(_write, request.app.state.engine, query, verified, group_id, body)
+
+
+def _write(engine, query, verified, group_id, body):
+    with session_scope(engine) as db:
         if not verified or db.execute(query.with_for_update()).one_or_none() not in verified:
             raise HTTPException(404, '无法管理此群', headers=HEADERS)
         world = select(World.id).where(World.id == body.world_id)

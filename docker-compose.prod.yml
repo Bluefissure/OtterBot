@@ -31,6 +31,27 @@ x-push-egress: &push-egress
 x-db-client: &db-client
   POSTGRES_HOST: db
 
+x-web-api: &web-api
+  <<: *api
+  env_file: /etc/otterbot/secrets/api.env
+  environment: &web-env
+    <<: *db-client
+    FORWARDED_ALLOW_IPS: ${WEB_NET:-10.217.62}.1
+  command: [python, -m, uvicorn, backend.main:app, --workers, "1", --port, "8001", --no-access-log, --timeout-graceful-shutdown, "25"]
+  stop_grace_period: 35s
+  depends_on:
+    db: {condition: service_healthy}
+    group-graph: {condition: service_started}
+    group-bot: {condition: service_started}
+  extra_hosts:
+    - "graph.qq.com:${GROUP_NET:-10.217.63}.4"
+    - "api.bot.qq.com:${GROUP_NET:-10.217.63}.5"
+  healthcheck:
+    test: [CMD, python, -c, "import http.client as h, os; c=h.HTTPConnection(os.environ['UVICORN_HOST'],8001,timeout=8); c.request('GET','/health/ready'); exit(c.getresponse().status != 200)"]
+    interval: 10s
+    timeout: 9s
+    retries: 6
+
 x-relay: &relay
   <<: *api
   image: ${OTTERBOT_RELAY_IMAGE:-otterbot-relay:prod}
@@ -86,31 +107,29 @@ services:
       retries: 12
 
   api:
-    <<: *api
+    <<: *web-api
     build:
       context: .
       dockerfile: Dockerfile.api
-    env_file: /etc/otterbot/secrets/api.env
     environment:
-      <<: *db-client
-      FORWARDED_ALLOW_IPS: ${WEB_NET:-10.217.62}.1
-    command: [python, -m, uvicorn, backend.main:app, --host, "${WEB_NET:-10.217.62}.5", --port, "8001", --no-access-log]
-    depends_on:
-      db: {condition: service_healthy}
-      group-graph: {condition: service_started}
-      group-bot: {condition: service_started}
+      <<: *web-env
+      UVICORN_HOST: ${WEB_NET:-10.217.62}.5
     networks:
       data: {}
       web: {ipv4_address: "${WEB_NET:-10.217.62}.5"}
       group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.2"}
-    extra_hosts:
-      - "graph.qq.com:${GROUP_NET:-10.217.63}.4"
-      - "api.bot.qq.com:${GROUP_NET:-10.217.63}.5"
-    healthcheck:
-      test: [CMD, python, -c, "import http.client as h; c=h.HTTPConnection('${WEB_NET:-10.217.62}.5',8001,timeout=8); c.request('GET','/health/ready'); exit(c.getresponse().status != 200)"]
-      interval: 10s
-      timeout: 9s
-      retries: 6
+
+  api-green:
+    <<: *web-api
+    profiles: [green]
+    image: ${OTTERBOT_API_GREEN_IMAGE:-otterbot-api:green}
+    environment:
+      <<: *web-env
+      UVICORN_HOST: ${WEB_NET:-10.217.62}.6
+    networks:
+      data: {}
+      web: {ipv4_address: "${WEB_NET:-10.217.62}.6"}
+      group-link: {ipv4_address: "${GROUP_NET:-10.217.63}.6"}
 
   group-worker:
     <<: *api

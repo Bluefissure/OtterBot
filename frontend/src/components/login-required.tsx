@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { Camera, CodeXml, LogIn, Shell, Telescope, Users } from 'lucide-react'
+import { Camera, CodeXml, LogIn, Telescope, Users } from 'lucide-react'
 import './login-required.css'
 
 const pages = {
@@ -8,7 +8,6 @@ const pages = {
   '/hunt/': { icon: Telescope, title: '登录后查看狩猎时钟' },
   '/developer/': { icon: CodeXml, title: '登录后管理开发者应用' },
   '/account/groups/': { icon: Users, title: '登录后管理我的群聊' },
-  '/tata/?view=manage': { icon: Shell, title: '登录后管理獭獭领养' },
 }
 
 export function LoginRequired({ returnTo }: { returnTo: keyof typeof pages }) {
@@ -40,5 +39,5 @@ export function LoginRequired({ returnTo }: { returnTo: keyof typeof pages }) {
     {status === 'disabled' && <p>本站暂未开放登录。</p>}
     {status === 'error' && <p>无法检查登录方式。<button onClick={() => setStatus('loading')}>重试</button></p>}
   </div>
-  return returnTo === '/tata/?view=manage' ? prompt : <section className="wrap panel">{prompt}</section>
+  return <section className="wrap panel">{prompt}</section>
 }

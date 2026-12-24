@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import os
@@ -7,7 +8,92 @@ from unittest.mock import patch
 
 import httpx
 
-from backend.qq_group_info import main
+from backend.qq_group_info import GroupUnavailable, WebGroupClient, main
+
+
+class WebTokenTests(unittest.IsolatedAsyncioTestCase):
+    group = 'a' * 32
+
+    async def asyncSetUp(self):
+        self.posts = self.gets = 0
+        self.lifetime = '100'
+        self.status = 200
+        self.http = await self.enterAsyncContext(httpx.AsyncClient(
+            base_url='https://api.bot.qq.com', transport=httpx.MockTransport(self.respond)))
+        self.client = WebGroupClient(self.http, 'app', 'secret')
+        self.enterContext(patch('backend.qq_group_info._pace', new=asyncio_sleep_zero))
+        self.clock = self.enterContext(patch('backend.qq_group_info.monotonic', return_value=0))
+
+    async def respond(self, request):
+        if request.method == 'POST':
+            self.posts += 1
+            self.assertNotIn('authorization', request.headers)
+            await asyncio.sleep(0)
+            return httpx.Response(200, json={'access_token': str(self.posts), 'expires_in': self.lifetime})
+        self.gets += 1
+        if self.status == 401 and request.headers['authorization'] == 'QQBot 1':
+            await asyncio.sleep(0)
+            return httpx.Response(401)
+        return httpx.Response(200 if self.status == 401 else self.status,
+                              json={'group_openid': self.group, 'owner_union_openid': str(self.gets)})
+
+    async def test_concurrent_refresh_expiry_and_delayed_401(self):
+        async def burst():
+            return await asyncio.gather(*(self.client.info(self.group) for _ in range(8)))
+
+        results = await burst()
+        self.assertEqual({r.union_owner for r in results}, {str(i) for i in range(1, 9)})
+        self.assertEqual((self.posts, self.gets), (1, 8))
+        self.status = 401
+        await burst()
+        self.assertEqual((self.posts, self.gets), (2, 24))
+        self.clock.return_value = 89
+        await self.client.info(self.group)
+        self.assertEqual(self.posts, 2)
+        self.clock.return_value = 90
+        await burst()
+        self.assertEqual((self.posts, self.gets), (3, 33))
+
+    async def test_failed_refresh_is_shared_and_recoverable(self):
+        self.lifetime = 'invalid'
+        replies = await asyncio.gather(*(self.client.info(self.group) for _ in range(8)), return_exceptions=True)
+        self.assertTrue(all(isinstance(reply, GroupUnavailable) for reply in replies))
+        self.assertEqual((self.posts, self.gets), (1, 0))
+        self.lifetime = '100'
+        self.assertEqual((await self.client.info(self.group)).union_owner, '1')
+        self.assertEqual((self.posts, self.gets), (2, 1))
+
+    async def test_invalid_expiry_and_non_auth_errors(self):
+        for value in (None, 0, -1, 'nan', True, 1.5):
+            self.lifetime = value
+            with self.assertRaises(GroupUnavailable):
+                await self.client.info(self.group)
+        self.assertEqual(self.gets, 0)
+        self.lifetime = 60
+        for status in (403, 429, 500):
+            self.status = status
+            with self.assertRaises(GroupUnavailable):
+                await self.client.info(self.group)
+        self.assertEqual((self.posts, self.gets), (7, 3))
+
+    async def test_repeated_401_retries_once_then_discards_token(self):
+        def reject(request):
+            if request.method == 'GET':
+                return httpx.Response(401)
+            return self.respond(request)
+
+        async with httpx.AsyncClient(base_url='https://api.bot.qq.com', transport=httpx.MockTransport(reject)) as http:
+            client = WebGroupClient(http, 'app', 'secret')
+            with self.assertRaises(GroupUnavailable):
+                await client.info(self.group)
+            self.assertEqual(self.posts, 2)
+            with self.assertRaises(GroupUnavailable):
+                await client.info(self.group)
+            self.assertEqual(self.posts, 4)
+
+
+async def asyncio_sleep_zero():
+    await asyncio.sleep(0)
 
 
 class GroupProbeTests(unittest.TestCase):

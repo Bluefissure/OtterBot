@@ -2,20 +2,16 @@
   --accent: #096e9c;
   --sea: #eaf7ff;
   --foam: #e7f9f8;
-  --sand: #fff6e6;
-  --coral: #a04b18;
   --tint: #f5f9fb;
 }
 [data-theme=dark] .tata {
   --accent: #81d7ff;
   --sea: #1b3a55;
   --foam: #183e46;
-  --sand: #3e3331;
-  --coral: #ffc58b;
   --tint: #172536;
 }
 .tata .filters button[aria-pressed=true]::after { background: var(--accent); }
-.tata :is(h2, p, ol) { padding: 0; margin: 0; text-align: left; }
+.tata :is(h2, p) { padding: 0; margin: 0; text-align: left; }
 .tata :is(h2, .tata-badge, .tata-row, .tata-actions, .tata-profile, .tata-id, .tata-flags, .tata-command, .tata-status) {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
 }
@@ -26,14 +22,11 @@
 .tata-content :is(a, button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; font-size: 14px; }
 .tata-content :is(a, button):hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
 .tata-content button:disabled { opacity: .55; cursor: wait; }
-.tata-featured, .tata-guide { display: grid; grid-template-columns: 1.45fr 1fr; gap: 18px; }
-.tata-featured:has(> :only-child) { grid-template-columns: 1fr; }
-.tata-featured article, .tata-guide > :first-child {
+.tata-official, .tata-guide > :first-child {
   border-radius: 20px; padding: clamp(20px, 2vw, 32px);
   display: flex; flex-direction: column; gap: 24px; align-items: flex-start;
 }
 .tata-official, .tata-guide > :first-child { background: linear-gradient(110deg, var(--sea), var(--foam)); }
-.tata-adopt { --accent: var(--coral); background: var(--sand); }
 .tata .tata-profile { gap: 16px; flex-wrap: nowrap; }
 .tata-profile img, .tata .tata-icon { width: 68px; height: 68px; border-radius: 50%; flex: none; }
 .tata-profile img { background: #fff9; object-fit: cover; }
@@ -43,7 +36,6 @@
 .tata .tata-row { justify-content: space-between; width: 100%; margin-top: auto; }
 .tata-primary, .tata-secondary { padding: 10px 16px; border-radius: 12px; }
 .tata-primary { background: #086f9b; color: white; }
-.tata-adopt .tata-primary { background: #a34e1d; }
 .tata-secondary { color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent); }
 .tata-text, .tata-copy { color: var(--accent); min-height: 36px; }
 .tata .tata-heading { margin: 26px 0 14px; }
@@ -63,50 +55,22 @@
 .tata-flags { grid-column: 1 / -1; }
 .tata-flags span { background: var(--tint); font-size: 13px; padding: 3px 8px; border-radius: 8px; }
 .tata .tata-status { justify-content: center; background: var(--tint); border-radius: 16px; padding: 24px 16px; }
-.tata-guide { grid-template-columns: 1fr 1.35fr; align-items: start; gap: clamp(24px, 4vw, 64px); }
+.tata-guide { display: grid; grid-template-columns: 1fr 1.35fr; align-items: start; gap: clamp(24px, 4vw, 64px); }
 .tata-guide > :first-child { gap: 16px; }
-.tata-guide ol { padding-left: 24px; }
-.tata-guide li + li { margin-top: 18px; }
-.tata-guide li::marker { color: var(--accent); font-weight: 700; }
 .tata-command { border-bottom: 1px solid var(--line); padding: 10px 0; font-size: 14px; }
 .tata-command code { color: var(--accent); overflow-wrap: anywhere; }
 .tata-command button { margin-left: auto; }
-.tata-manage {
-  margin-top: 16px; display: grid; grid-template-columns: 1fr 1.15fr; gap: 20px;
-  align-items: start; overflow-wrap: anywhere;
-}
-.tata-manage > :only-child { grid-column: 1 / -1; }
-.tata-record, .tata-editor {
-  padding: clamp(16px, 2vw, 24px); border-radius: 18px; min-width: 0;
-  display: grid; gap: 14px; font-size: 15px;
-}
-.tata-record { border: 1px solid var(--line); margin-bottom: 16px; gap: 8px; }
-.tata-record p, .tata-editor p { font-size: 14px; margin-top: 0; }
-.tata-record code { user-select: all; font-size: 13px; }
-.tata-record > a { justify-self: start; }
-.tata-editor { background: var(--tint); }
-.tata-editor input:not([type=checkbox]), .tata-editor [data-slot=select-trigger] {
-  display: flex; align-items: center; justify-content: space-between;
-  width: 100%; padding: 9px 12px; margin-top: 5px; border: 1px solid var(--field-line);
-  border-radius: 12px; font-size: 16px; font-weight: 400;
-}
-.tata-editor input:read-only:not([type=checkbox]) { color: var(--muted); }
-.tata-editor [data-slot=select-trigger] { margin-bottom: 6px; }
-.tata-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-.tata-toggle input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
-.tata [role=alert] { color: var(--coral); }
 @media (max-width: 1000px) {
-  .tata-featured, .tata-guide, .tata-manage { grid-template-columns: 1fr; }
-  .tata-featured article { gap: 16px; }
+  .tata-guide { grid-template-columns: 1fr; }
+  .tata-official { gap: 16px; }
 }
 @media (max-width: 560px) {
   .tata .filters { font-size: clamp(12px, 3.6vw, 14px); flex-wrap: wrap; }
   .tata h2 { font-size: 17px; }
   .tata p { font-size: 14px; }
-  .tata-featured { gap: 12px; }
-  .tata-featured article, .tata-guide > :first-child { padding: 16px; border-radius: 16px; }
+  .tata-official, .tata-guide > :first-child { padding: 16px; border-radius: 16px; }
   .tata .tata-profile { align-items: flex-start; gap: 10px; }
-  .tata-profile img, .tata-profile .tata-icon { width: 46px; height: 46px; }
+  .tata-profile img { width: 46px; height: 46px; }
   .tata .tata-row, .tata .tata-actions { gap: 6px; }
   .tata-primary, .tata-secondary { padding: 10px; }
   .tata-content :is(a, button) { font-size: 13px; gap: 4px; }

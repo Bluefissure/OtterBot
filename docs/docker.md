@@ -25,7 +25,7 @@ POSTGRES_PASSWORD=dev docker compose up --build
 联调前设置 `OTTERBOT_WEB_READ_ONLY=1` 后重建容器，只接受 GET/HEAD；仅放行
 任务搜索、数字任务详情和路径、`/api/tata`、`/api/image`、`/api/account/status`
 和 `/api/account/me`，不转交 Cookie、Authorization、方法覆盖头，不下发 Cookie。
-只读入口直接拒绝 `/api/hunt` 的 GET 和 POST，不能用于登录后的狩猎时钟联调。
+只读入口直接拒绝 `/api/hunt` 的 GET 和 POST，也不放行 `/api/hunt/events`，不能用于登录后的狩猎时钟联调。
 这只是入口限制；不要另行开放 API、启用登录或连接生产库。
 
 ### 同实例 HTTPS（可选）
@@ -151,6 +151,7 @@ WEB_NET=10.217.62
 GROUP_NET=10.217.63
 PUSH_NET=10.217.64
 OTTERBOT_API_IMAGE=otterbot-api:release-1
+OTTERBOT_API_GREEN_IMAGE=otterbot-api:release-2
 OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
 ```
 
@@ -161,10 +162,12 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
 - `GROUP_UID`、`GROUP_GID` 必须与宿主原有 `/run/ob-group-registry` 的属主、属组相符；
   宿主启动时先重建专用目录（0700），仅 `group-worker` 同路径读写，创建 `events.sock`（0600）。
   保持旧端唯一事件发送路径；停机期间数据报可能丢失，不要另启消费者。
-- 网段参数是互不重叠、未占用的私网 IPv4 前三段，各用 `.0/28`。API 只监听 `WEB_NET.5:8001`，
+- 网段参数是互不重叠、未占用的私网 IPv4 前三段，各用 `.0/28`。API 只监听 `WEB_NET.5:8001`（蓝）
+  或 `WEB_NET.6:8001`（可选绿，各自独占地址），
   仅信任 `WEB_NET.1`。宿主必须隔离非受信进程，确认 Caddy 来源确为该网关，覆盖来访转发头；
   按原站点保留旧回调和受保护路由，核对登录门禁、图库 GET 与写操作的分流，禁止匿名回退。
-- `GROUP_NET.2`（API）经 `.4` 到 `graph.qq.com`，与 `.3`（登记）仅经 `.5` 到 `api.bot.qq.com`。
+- `GROUP_NET.2`（蓝）和专留的 `.6`（绿）经 `.4` 到 `graph.qq.com`，与 `.3`（登记）经 `.5` 到 `api.bot.qq.com`。
+  `.3` 不可访问 `.4`；两个网络的 `.6` 不得分给其他服务。
   `PUSH_NET.2`（worker）经 `.3` 至 `.7` 依次到 `bots.qq.com`、`api.sgroup.qq.com`、
   `api.ffxivsonar.com`、`bluefissure.cn`、`nest.garlandtools.cn`。每个代理仅接受指定源，固定目标 TCP 443，
   不解密 TLS，不按路径过滤。不得为 SMTP、图床上传或代理故障增设直连。Bird MQTT 和 Sonar WSS
@@ -173,7 +176,8 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
 ### 服务变量
 
 在 `/etc/otterbot/secrets/` 按下表创建相互独立的 `<服务名>.env`（仅部署管理员可读，按 Compose
-env_file 语法写入，字面值用单引号）。不要复用整份文件、从运行容器导出或把 `compose config` 展开结果写入日志。
+env_file 语法写入，字面值用单引号）。仅同一网站角色的 `api`、`api-green` 共用 `api.env`。
+不要跨角色复用整份文件、从运行容器导出或把 `compose config` 展开结果写入日志。
 **PG 客户端**各给 `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`，非默认端口另给 `POSTGRES_PORT`；
 `POSTGRES_HOST=db` 由编排设置。各自使用既有最小权限角色，不使用库主或迁移角色。
 Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_history`，用于
@@ -206,8 +210,9 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
    ```
 2. 关闭发送和写入口，停旧单例与原卷使用者，保留回退材料。`prod up -d --no-build db redis rabbit`，
    确认三者健康、数据及队列正确。用单独获批的迁移身份核对 Alembic head，不由业务容器自动升级。
-3. `prod up -d --no-build api group-worker hunt-retention`。核对两个群代理、登记套接字、保留任务与
-   `http://WEB_NET.5:8001/health/ready`（替换为实际 IP）。用宿主 Caddy 验证 HTTPS、登录、回调及访问控制后再切流。
+3. 冷启动默认蓝槽：`prod up -d --no-build api group-worker hunt-retention`。若上次切至绿槽，则改用
+   `prod --profile green up -d --no-build api-green group-worker hunt-retention`，不要同时启动蓝槽。
+   核对两个群代理、登记套接字、保留任务与当前槽的 `/health/ready`。用宿主 Caddy 验证 HTTPS、登录、回调及访问控制后再切流。
 4. 推送须单独批准。核查旧接收器、发布及消费者均已停，确认水位、积压年龄、在途、死信、未确认投递与出口，
    再 `prod --profile push up -d --no-build worker`，确认唯一消费者和五个代理就绪后，
    `prod --profile push up -d --no-build publisher bird sonar`。逐源核验订阅、入队、确认和去重，不以进程存活代替业务验收。
@@ -215,6 +220,96 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
    两个接收器自行退避，退出后查明原因再人工启动。发布与消费仅异常退出时最多自动重试三次，手动停机或宿主重启后
    重新执行推送审批检查。结果未知不重发。回退先停推送与写入，切回兼容入口，确认无双写再恢复原单例；
    不删卷、不降级数据库、不批量重放。
+
+### 0014 与版本门禁
+
+`/health/ready` 要求库内唯一 revision 与镜像 head **完全相等**。先按各自镜像的 `alembic heads`
+和获准的只读 `alembic current` 核对；禁止改版本标记、放宽检查或用 `/health/live` 代替。
+
+- **0013 → 0014 不是同 head 蓝绿**。0014 仅增加触发器及函数，表、列不变，旧 SQL 可用不等于旧 API 就绪。
+  即使新旧容器都在运行，升级后 0013 的 readiness 也会返回 503。先在隔离恢复副本验收，
+  备妥可在 0014 就绪的修复镜像和兼容的旧静态；安排维护窗，暂关入口、排空在途并协调所有写方。
+  迁移由独立流程单独审批执行，发布命令不操作库。核对实际 head，在原槽启动匹配的新 API，
+  验收 readiness、历史和目录通知、登录与旧客户端后再恢复入口和原单例。失败时按实际 head 选已验收版本；
+  已到 0014 而没有兼容镜像就保持维护、修复前进，不切回 0013，不自动降级、恢复卷或重放写入。
+- `hunt_history`、`worlds`、`territories`、`monsters` 的写入和 TRUNCATE 在提交后通知。
+  迁移身份需表所有权或 TRIGGER 权限、schema CREATE 和 plpgsql USAGE；确认写入角色可执行
+  `pg_catalog.pg_notify`，不为通知扩大读权。触发通知的事务不能做两阶段 PREPARE。
+  每个 API 进程另需一个会话级直连用于 `LISTEN otterbot_hunt`，不能走事务级连接池。
+
+### 宿主入口与流式通知
+
+不要用开发 `frontend/Caddyfile` 替换宿主配置。保留既有站点、TLS、登录桥（仍指向 v1）、回调、
+只读回环、原始路径防歧义、鉴权和其他分流。只在原生产站点 `/api/hunt(?:/.*)?` 分支内，
+**经过原有安全检查之后、内层精确 `/api/hunt`（可带查询串）及其兜底拒绝之前**，在有序 `route` 中加入：
+
+```caddyfile
+@huntEvents expression `{http.request.method} == "GET" && {http.request.orig_uri}.matches("^/api/hunt/events[?]world_id=[1-9][0-9]*$")`
+route @huntEvents {
+    request_header -Forwarded
+    request_header -X-Forwarded-*
+    reverse_proxy {
+        import api-upstream.caddy
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+        header_down Cache-Control "private, no-store"
+    }
+}
+```
+
+示例为宿主直接接入 HTTPS；如有可信前置，沿用原已验证的真实来源提取，不能信任来访者自填的头。
+`api-upstream.caddy` 是与宿主 `Caddyfile` 同目录的独立文件，示例内容仅一行 `to 10.217.62.5:8001`
+（按真实 WEB_NET 及当前槽填写，以换行结束）。不使用蓝绿也可直接填现有 v2 地址。
+保留 Cookie，凭会话鉴权，禁止参数令牌、额外参数、其他方法或子路径，不把拒绝请求转给旧站。
+Caddy 原生对 `text/event-stream` 逐次刷新；该路径全链路关闭缓存、压缩和响应缓冲，空闲超时须大于心跳间隔，
+不记录请求细节。验收登录后先收到 `ready`，无需等到 `update` 或连接结束；匿名、过期会话不得收到数据。
+只读回环一律拒绝该流。
+
+### 同 head 单机 API 蓝绿（可选）
+
+正常只运行一槽，切换时短时两槽，不是主机或数据库高可用。不要使用 `--scale`、全栈 `up`、`down`
+或开启 `push`。不重启登记、清理、接收器、发布或消费服务。仅在以下条件都满足时使用：
+
+1. 两槽均是预置的不可变版本，蓝用 `OTTERBOT_API_IMAGE`，绿用 `OTTERBOT_API_GREEN_IMAGE`。
+   **先**在单独维护窗使 `group-graph`、`group-bot` 使用支持 `.6` 的版本并核对防火墙；旧代理不接受绿槽，
+   必要时只重建这两个代理，不得绕过出口。每槽一个进程，按默认值两槽为数据库预留至少
+   `2 × (5 + 5 + 1) = 22` 个连接，另留其他服务和管理余量；QQ 限额跨槽合计，不能翻倍。
+2. 宿主由本地受限管理员管理，使用同一 Caddy 二进制、环境和本机受限管理端点，可手动 validate/reload。
+   在宿主 `Caddyfile` 的每个 **v2 API** `reverse_proxy` 块内只将原上游地址换成独占一行的
+   `import api-upstream.caddy`，包括上面的通知流。保留所有其他指令，不使用通配导入。
+   先按原槽验收此配置。脚本要求这两个文件为普通文件，目录可信、可写、支持硬链接与原子改名；
+   禁止配置自动监听、并发发布和 `--resume`，启动时使用该磁盘配置。先核对实际流向和磁盘一致。
+3. 核对两版与库同 head，冻结迁移和会话密钥变更，验证新旧客户端、权限、写入及回退兼容。
+   用上文的 `prod` 函数，以下示例蓝转绿，`NET` 与 `DIR` 必须替换为已核准的网段前三段和绝对目录：
+
+```sh
+NET=10.217.62
+DIR=/etc/caddy
+prod --profile green config --quiet
+prod --profile green up -d --no-deps --no-build --wait api-green
+```
+
+用宿主直连 `http://$NET.6:8001/health/ready` 验证 200，并在受控入口验收会话、群出口、公开读和流式通知；
+任一步失败均不切，确认仍指蓝后只停候选。确认通过才单独执行：
+
+```sh
+bash deploy/switch-api.sh switch-same-head green "$NET" "$DIR"
+```
+
+脚本只改这一行上游，要求目标就绪、配置验证通过、切前两槽仍就绪才 reload。
+失败时恢复磁盘片段；若管理请求超时、进程中断或磁盘异常，实际流向可能不明，保留两槽，
+核对磁盘、运行配置与实测流量后再处理。禁止盲重试或重放在途操作。
+
+- 切后从站点验收新请求、登录桥和旧标签页，观察错误、延迟、连接和额度；验证通过才发布新 HTML
+  （`no-store`），保留两版哈希资源直至旧标签页与回退窗口结束。回退时先恢复兼容 HTML，不删新资源。
+- 绿故障且蓝仍兼容时，重新核实双方镜像 head 与当前库一致、蓝槽健康，才执行
+  `bash deploy/switch-api.sh recover-same-head blue "$NET" "$DIR"`；此模式只免除故障源的就绪检查，
+  不绕过目标检查。没有就绪兼容槽则保持维护并修复。核实回切后才停绿。
+- 成功保留绿时，等蓝的普通请求排空、回退观察结束再 `prod stop api`；绿槽停用用
+  `prod --profile green stop api-green`。旧流可能跨 reload 存活，停止时 API 最多等待 25 秒处理请求，
+  Compose 给 35 秒；断开的 SSE 由客户端重连并在 `ready` 后补查，不重放写入。
+  记录服务名、镜像、head、静态版本和当前地址。下次反向发布只更新空闲蓝镜像，
+  `prod up -d --no-deps --no-build --wait api`，按相同步骤切 `blue`，不要按默认服务名猜活动槽。
 
 ## 本地检查
 

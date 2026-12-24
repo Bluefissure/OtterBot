@@ -1,15 +1,25 @@
+import asyncio
 import os
 import unittest
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 from unittest.mock import patch
 from uuid import uuid4
 
+import httpx
+import psycopg
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import MetaData, UniqueConstraint, create_engine, delete, insert, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
+from starlette.requests import ClientDisconnect, Request
 
-from backend.catalog import HuntHistory, Monster, Territory, World
+from backend import web_hunt
+from backend.catalog import HISTORY_WINDOW_SECONDS, HuntHistory, Monster, Territory, World
 from backend.config import Settings
 from backend.database import Base, make_engine
 from backend.email_auth import digest
@@ -19,6 +29,35 @@ from backend.web_hunt import router
 from backend.web_session import WebSession
 
 NOW = 1_800_000_000
+
+
+@asynccontextmanager
+async def stream(app, world_id=1044):
+    """Drive actual ASGI disconnects without buffering a never-ending HTTP response."""
+    output = asyncio.Queue()
+    disconnected = asyncio.Event()
+
+    async def receive():
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    scope = {
+        "type": "http", "method": "GET", "scheme": "https", "path": "/api/hunt/events",
+        "query_string": f"world_id={world_id}".encode(), "headers": [(b"cookie", f"{SESSION}=valid".encode())],
+    }
+    async with asyncio.timeout(6):
+        task = asyncio.create_task(app(scope, receive, output.put))
+        try:
+            start = await output.get()
+            assert start["status"] == 200
+            headers = dict(start["headers"])
+            assert headers[b"cache-control"] == b"private, no-store"
+            assert headers[b"content-type"].startswith(b"text/event-stream")
+            assert (await output.get())["body"] == b"event: ready\ndata: 1\n\n"
+            yield output
+        finally:
+            disconnected.set()
+            await task
 
 
 class WebHuntTests(unittest.TestCase):
@@ -36,7 +75,7 @@ class WebHuntTests(unittest.TestCase):
                     constraint.deferrable = None  # SQLite only defers foreign keys.
         tables.create_all(engine)
         self.engine = engine
-        app = FastAPI()
+        self.app = app = FastAPI()
         app.state.engine = engine
         app.include_router(router, prefix="/api")
         self.client = self.enterContext(TestClient(app, base_url="https://test.invalid"))
@@ -185,6 +224,130 @@ class WebHuntTests(unittest.TestCase):
             self.assertEqual(self.client.post("/api/hunt", json=filters).status_code, 422)
         self.assertEqual(self.client.post("/api/hunt", json={"world_id": 7}).status_code, 404)
 
+    def test_public_cache_keeps_filters_and_auth_private_and_recomputes_clocks(self):
+        self.history((7, 1, 0, "bird", 59), (7, 1, 0, "manual", 120), (7, 2, 0, "sonar", 20))
+        service = self.app.state.hunt = web_hunt._Hunt()
+        service.events.ready.set()
+        with patch("backend.web_hunt._load", wraps=web_hunt._load) as load:
+            def fetch(**filters):
+                return self.client.post("/api/hunt", json=filters).json()
+
+            self.assertEqual(fetch(favorites=[])["targets"], [])
+            with self.engine.begin() as db:
+                other = uuid4()
+                db.execute(insert(User).values(id=other))
+                db.execute(insert(WebSession).values(
+                    token_hash=digest("second"), user_id=other, expires_at=datetime.now(UTC) + timedelta(days=1),
+                ))
+            self.client.cookies.set(SESSION, "second")
+            first = fetch(source="bird", stage="active")
+            self.assertEqual((first["counts"], first["next_transition"]), ([1, 0, 1], NOW + 1))
+            self.assertEqual(fetch(source="manual")["counts"], [1, 1, 0])
+            with patch("backend.web_hunt.time", return_value=NOW + 1.125):
+                data = fetch(source="bird", stage="active")
+                self.assertEqual((data["now"], data["now_ms"]), (NOW + 1, NOW * 1000 + 1125))
+                self.assertEqual(data["counts"], [1, 1, 0])
+                self.assertEqual(set(data["targets"][0]["reports"]), {"manual", "bird"})
+            self.assertEqual(len(fetch()["targets"]), 2)
+            self.assertEqual(load.call_count, 1)
+            self.assertEqual(fetch(world_id=1042)["targets"], [])
+            self.assertEqual(load.call_count, 2)
+            with self.engine.begin() as db:
+                db.execute(delete(WebSession))
+            self.assertEqual(self.client.get("/api/hunt").status_code, 401)
+
+    def test_expiry_includes_hidden_targets_maintenance_and_future_writes(self):
+        self.history((7, 1, 0, "bird", HISTORY_WINDOW_SECONDS - 1),
+                     (7, None, None, "maintain", HISTORY_WINDOW_SECONDS - 2),
+                     (7, 1, 0, "sonar", -3))
+        self.app.state.hunt = service = web_hunt._Hunt()
+        service.events.ready.set()
+        for offset, total, deadline in ((0, 1, 1), (1, 0, 2), (2, 0, 3), (3, 1, HISTORY_WINDOW_SECONDS + 3)):
+            with patch("backend.web_hunt.time", return_value=NOW + offset):
+                data = self.client.post("/api/hunt", json={"favorites": []}).json()
+                self.assertEqual((data["total"], data["next_expiry"]), (total, NOW + deadline))
+                self.assertEqual(data["maintenance"] is None, offset >= 2)
+
+    def test_late_writes_and_catalog_remap_invalidate_even_a_warm_world(self):
+        self.app.state.hunt = service = web_hunt._Hunt()
+        service.events.ready.set()
+        self.assertEqual(self.client.get("/api/hunt").json()["total"], 0)
+        self.history((7, 1, 0, "bird", 80))
+        service.events.notify("7")
+        self.assertEqual(self.client.get("/api/hunt").json()["total"], 1)
+        with self.engine.begin() as db:
+            db.execute(update(Monster).where(Monster.id == 1).values(cn_name="新名称"))
+        service.events.notify("*")
+        self.assertEqual(self.client.get("/api/hunt").json()["targets"][0]["name"], "新名称")
+        with patch("backend.web_hunt._worlds", side_effect=SQLAlchemyError):
+            self.assertEqual(self.client.get("/api/hunt").status_code, 503)
+        service.events.ready.clear()
+        with self.engine.begin() as db:
+            db.execute(delete(HuntHistory))
+        self.assertEqual(self.client.get("/api/hunt").json()["total"], 0)
+
+    def test_events_require_login_and_positive_game_world(self):
+        operation = self.app.openapi()["paths"]["/api/hunt/events"]["get"]
+        self.assertEqual(set(operation["responses"]["200"]["content"]), {"text/event-stream"})
+        for query in ("", "world_id=0", "world_id=-1", "world_id=1044.0", "world_id=1044&world_id=1042"):
+            self.assertEqual(self.client.get("/api/hunt/events?" + query).status_code, 422)
+        self.assertEqual(self.client.get("/api/hunt/events?world_id=7").status_code, 404)
+        self.assertEqual(self.client.get("/api/hunt/events?world_id=1044").status_code, 503)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/api/hunt/events?world_id=1044").status_code, 401)
+
+    def test_stalled_send_releases_subscription(self):
+        async def exercise():
+            hub = web_hunt._Hunt().events
+            hub.ready.set()
+            scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
+            response = hub.subscribe(Request(scope), 7, hub.generation)
+
+            async def send(message):
+                if message["type"] == "http.response.body":
+                    await asyncio.Event().wait()
+
+            async def receive():
+                return {"type": "http.disconnect"}
+
+            async with asyncio.timeout(1):
+                with patch("backend.hunt_events._SEND_TIMEOUT", 0.01), self.assertRaises(ClientDisconnect):
+                    await response(scope, receive, send)
+            self.assertFalse(hub.clients)
+
+        asyncio.run(exercise())
+
+    def test_events_coalesce_by_world_limit_clients_and_recheck_sessions(self):
+        async def exercise():
+            async with web_hunt.hunt_lifespan(self.app):
+                hub = self.app.state.hunt.events
+                hub.ready.set()
+                async with stream(self.app) as output, stream(self.app, 1042) as other:
+                    with patch("backend.hunt_events._MAX_CLIENTS", 2):
+                        self.assertEqual(self.client.get("/api/hunt/events?world_id=1044").status_code, 503)
+                    for _ in range(100):
+                        hub.notify("7")
+                    self.assertEqual((await output.get())["body"], b"event: update\ndata: 1\n\n")
+                    self.assertTrue(other.empty())
+                    hub.notify("*")
+                    self.assertEqual((await output.get())["body"], b"event: update\ndata: 1\n\n")
+                    self.assertEqual((await other.get())["body"], b"event: update\ndata: 1\n\n")
+                    self.assertFalse((await output.get())["more_body"])
+                self.assertFalse(hub.clients)
+                async with stream(self.app):
+                    pass
+                self.assertFalse(hub.clients)
+                with patch("backend.hunt_events._HEARTBEAT", 0.05):
+                    async with stream(self.app) as output:
+                        self.assertEqual((await output.get())["body"], b": keep-alive\n\n")
+                        with self.engine.begin() as db:
+                            db.execute(delete(WebSession))
+                        self.assertEqual((await output.get())["body"], b"event: unauthorized\ndata: 1\n\n")
+                        self.assertFalse((await output.get())["more_body"])
+                self.assertFalse(hub.clients)
+
+        asyncio.run(exercise())
+
     def test_missing_catalog_is_not_an_empty_clock(self):
         with self.engine.begin() as db:
             db.execute(delete(World))
@@ -196,7 +359,7 @@ class WebHuntPostgresTests(WebHuntTests):
     def database(self):
         engine = make_engine(Settings())
         self.addCleanup(engine.dispose)
-        schema = "hunt_" + uuid4().hex
+        self.schema = schema = "hunt_" + uuid4().hex
         with engine.begin() as db:
             db.exec_driver_sql(f"CREATE SCHEMA {schema}")
 
@@ -206,3 +369,76 @@ class WebHuntPostgresTests(WebHuntTests):
                 db.exec_driver_sql(f"DROP SCHEMA {schema} CASCADE")
 
         return engine.execution_options(schema_translate_map={None: schema})
+
+    def test_committed_events_concurrent_readers_and_listener_recovery(self):
+        migration = import_module("backend.migrations.versions.0014_hunt_events")
+
+        def migrate(operation):
+            with self.engine.begin() as db:
+                db.exec_driver_sql(f"SET LOCAL search_path TO {self.schema}")
+                with Operations.context(MigrationContext.configure(db)):
+                    operation()
+
+        async def exercise():
+            connections = asyncio.Queue()
+            connect = psycopg.AsyncConnection.connect
+
+            async def capture(**kwargs):
+                connection = await connect(**kwargs)
+                connections.put_nowait(connection)
+                return connection
+
+            self.enterContext(patch.object(psycopg.AsyncConnection, "connect", capture))
+            async with asyncio.timeout(10), web_hunt.hunt_lifespan(self.app), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=self.app), base_url="https://test.invalid", cookies={SESSION: "valid"},
+            ) as client:
+                hub = self.app.state.hunt.events
+                listener = await connections.get()
+                await hub.ready.wait()
+                async with asyncio.timeout(6):
+                    async with stream(self.app) as output, stream(self.app, 1042) as barrier:
+                        with patch("backend.web_hunt._load", wraps=web_hunt._load) as load:
+                            responses = await asyncio.gather(*[
+                                client.post("/api/hunt", json={"query": str(i)}) for i in range(16)
+                            ])
+                            self.assertTrue(all(r.json()["total"] == 0 for r in responses))
+                            self.assertEqual(load.call_count, 1)
+                        with self.engine.connect() as db:
+                            db.execute(insert(HuntHistory).values(
+                                id=20, world_id=7, monster_id=1, source="bird", time=NOW,
+                            ))
+                            db.rollback()
+                            db.exec_driver_sql("SELECT pg_notify('otterbot_hunt', '1044')")
+                            db.commit()
+                        self.assertEqual((await barrier.get())["body"], b"event: update\ndata: 1\n\n")
+                        self.assertTrue(output.empty())
+                        self.history((7, 1, 0, "manual", 30), (7, None, None, "maintain", 15))
+                        self.assertEqual((await output.get())["body"], b"event: update\ndata: 1\n\n")
+                        data = (await client.get("/api/hunt")).json()
+                        self.assertEqual(data["maintenance"], NOW - 15)
+                        self.assertEqual(set(data["targets"][0]["reports"]), {"manual"})
+                        with self.engine.begin() as db:
+                            db.execute(update(HuntHistory).where(HuntHistory.id == 1).values(world_id=1044))
+                        for changed in (output, barrier):
+                            self.assertEqual((await changed.get())["body"], b"event: update\ndata: 1\n\n")
+                        self.assertEqual((await client.get("/api/hunt")).json()["total"], 0)
+                        self.assertEqual((await client.get("/api/hunt?world_id=1042")).json()["total"], 1)
+                        with self.engine.begin() as db:
+                            db.exec_driver_sql(f"SELECT pg_terminate_backend({listener.info.backend_pid})")
+                        self.assertFalse((await output.get())["more_body"])
+                        self.assertFalse(self.app.state.hunt.cache)
+                    with self.engine.begin() as db:
+                        db.execute(delete(HuntHistory))
+                    self.assertEqual((await client.get("/api/hunt")).json()["total"], 0)
+                    await connections.get()
+                    await hub.ready.wait()
+                    async with stream(self.app) as output:
+                        with self.engine.begin() as db:
+                            db.execute(update(Territory).values(name="新区域"))
+                        self.assertEqual((await output.get())["body"], b"event: update\ndata: 1\n\n")
+
+        migrate(migration.upgrade)
+        try:
+            asyncio.run(exercise())
+        finally:
+            migrate(migration.downgrade)

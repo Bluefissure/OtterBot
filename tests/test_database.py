@@ -8,7 +8,9 @@ from alembic import command
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from psycopg.errors import LockNotAvailable
 from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
+from sqlalchemy.exc import OperationalError
 
 from backend.config import Settings
 from backend.database import Base, make_engine, session_scope
@@ -44,6 +46,17 @@ class PostgresTests(unittest.TestCase):
         with self.engine.connect() as connection:
             self.assertEqual(MigrationContext.configure(connection).get_current_revision(), head)
             self.assertEqual(set(inspect(connection).get_table_names()), {"alembic_version", *Base.metadata.tables})
+
+    def test_web_lock_budget_does_not_poison_next_checkout(self):
+        engine = make_engine(Settings(), web=True)
+        self.addCleanup(engine.dispose)
+        with self.engine.begin() as holder:
+            holder.exec_driver_sql("SELECT pg_advisory_xact_lock(423, 719)")
+            with self.assertRaises(OperationalError) as caught, engine.begin() as waiter:
+                waiter.exec_driver_sql("SELECT pg_advisory_xact_lock(423, 719)")
+            self.assertIsInstance(caught.exception.orig, LockNotAvailable)
+        with engine.begin() as recovered:
+            self.assertTrue(recovered.exec_driver_sql("SELECT pg_try_advisory_xact_lock(423, 719)").scalar_one())
 
     def test_session_commits_success_and_rolls_back_exception(self):
         records = Table(

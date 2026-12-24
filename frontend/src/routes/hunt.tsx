@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, RefreshCw, Search, Star, Telescope, X } from 'lucide-react'
 import { LoginRequired } from '../components/login-required'
 import { Choice } from '../components/ui/select'
@@ -11,7 +11,6 @@ const sourceOptions = [
 ]
 const areas: Record<number, string> = { 1: '陆行鸟', 6: '莫古力', 7: '猫小胖', 8: '豆豆柴' }
 const stages = ['全部', '触发期', '冷却中'] as const
-const refreshSeconds = 30
 type Source = keyof typeof sources
 type Report = { killed: number; base: number; spawn: number; pop: number }
 type Target = {
@@ -19,7 +18,8 @@ type Target = {
   rank: string; info: string; reports: Partial<Record<Source, Report>>
 }
 type Snapshot = {
-  now: number; world_id: number; maintenance: number | null; targets: Target[]
+  now: number; now_ms: number; next_expiry: number | null
+  world_id: number; maintenance: number | null; targets: Target[]
   worlds: { id: number; name: string; area: number }[]
   versions: string[]; counts: [number, number, number]; total: number; next_transition: number | null
 }
@@ -47,41 +47,49 @@ function savedStars(): Set<string> {
   return new Set()
 }
 
-function useSnapshot(world: number, body: string, term: string, resolveWorld: (id: number) => void,
+function useSnapshot(world: number, current: number, body: string, term: string, resolveWorld: (id: number) => void,
   requireLogin: () => void) {
-  const [snapshot, setSnapshot] = useState<{ body: string; data: Snapshot }>()
+  const [snapshot, setSnapshot] = useState<{ body: string; data: Snapshot; offset: number }>()
   const lastTerm = useRef('')
   const onResolveWorld = useEffectEvent(resolveWorld)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
-  const [tick, setTick] = useState(Date.now)
-  const [received, setReceived] = useState(0)
-  const [next, setNext] = useState(0)
-  const [revision, setRevision] = useState(0)
-  function refresh() { setRevision(n => n + 1) }
+  const [visible, setVisible] = useState(!document.hidden)
+  const [connected, setConnected] = useState(false)
+  const request = useRef<(() => void) | null>(null)
+  function refresh() { request.current?.() }
+
   useEffect(() => {
-    const interval = window.setInterval(() => setTick(Date.now()), 1000)
-    return () => window.clearInterval(interval)
+    const change = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', change)
+    return () => document.removeEventListener('visibilitychange', change)
   }, [])
+
   useEffect(() => {
-    const controller = new AbortController()
-    let cancelled = false
+    if (!visible) return
+    let stopped = false
+    let loading = false
+    let pending = false
     let timer: number
-    let deadline: number
+    let controller: AbortController
     setBusy(true)
     setError('')
     async function load() {
+      if (stopped || document.hidden) return
+      loading = true
       lastTerm.current = term
-      deadline = window.setTimeout(() => controller.abort(), 12000)
-      let delay = refreshSeconds
+      setBusy(true)
+      controller = new AbortController()
+      const deadline = window.setTimeout(() => controller.abort(), 12000)
+      let delay: number | undefined = 30000 // Retry failed snapshots even on a healthy stream.
       try {
         const response = await fetch('/api/hunt', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
           signal: controller.signal, cache: 'no-store', credentials: 'same-origin',
         })
-        if (controller.signal.aborted) return
+        if (stopped) return
         if (response.status === 401) {
-          cancelled = true
+          stopped = true
           requireLogin()
           return
         }
@@ -91,54 +99,105 @@ function useSnapshot(world: number, body: string, term: string, resolveWorld: (i
           return
         }
         const data: Snapshot = await response.json()
-        if (controller.signal.aborted) return
+        if (stopped) return
         if (!world) onResolveWorld(data.world_id)
-        setSnapshot({ body, data })
-        setReceived(Date.now())
-        if (data.next_transition !== null && data.next_transition > data.now) {
-          delay = Math.min(delay, data.next_transition - data.now)
-        }
+        setSnapshot({ body, data, offset: data.now_ms - performance.now() })
+        setError('')
+        const boundary = Math.min(data.next_transition ?? Infinity, data.next_expiry ?? Infinity)
+        delay = Number.isFinite(boundary) ? Math.max(1, boundary * 1000 - data.now_ms) : undefined
       } catch {
-        if (!controller.signal.aborted) setError('无法连接狩猎时钟，请检查网络后重试。')
+        if (!stopped) setError(controller.signal.aborted ? '狩猎时钟请求超时，请稍后重试。' : '无法连接狩猎时钟，请检查网络后重试。')
       } finally {
         window.clearTimeout(deadline)
-        if (!cancelled) {
-          if (controller.signal.aborted) setError('狩猎时钟请求超时，请稍后重试。')
-          const finished = Date.now()
+        loading = false
+        if (!stopped) {
           setBusy(false)
-          setTick(finished)
-          setNext(finished + delay * 1000)
-          timer = window.setTimeout(refresh, delay * 1000)
+          if (pending) delay = 0
+          pending = false
+          if (delay !== undefined) timer = window.setTimeout(load, delay)
         }
+      }
+    }
+    // Never overlap requests. A ready/update received in flight needs one newer snapshot.
+    request.current = () => {
+      if (loading) pending = true
+      else {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(load, 0)
       }
     }
     timer = window.setTimeout(load, term && term !== lastTerm.current ? 250 : 0)
     return () => {
-      cancelled = true
-      window.clearTimeout(deadline)
+      stopped = true
+      request.current = null
       window.clearTimeout(timer)
-      controller.abort()
+      controller?.abort()
     }
-  }, [world, body, term, revision, requireLogin])
-  const data = snapshot?.body === body ? snapshot.data : undefined
+  }, [world, body, term, visible, requireLogin])
+
+  useEffect(() => {
+    setConnected(false)
+    if (!visible || !current) return
+    let stream: EventSource | undefined
+    let retry: number
+    let update: number | undefined
+    let failures = 0
+    function connect() {
+      if (document.hidden || !window.EventSource) return
+      const events = new EventSource(`/api/hunt/events?world_id=${current}`)
+      stream = events
+      events.addEventListener('ready', () => {
+        failures = 0
+        setConnected(true)
+        refresh()
+      })
+      events.addEventListener('update', () => {
+        if (update === undefined) update = window.setTimeout(() => {
+          update = undefined
+          refresh()
+        }, 150)
+      })
+      events.addEventListener('unauthorized', () => {
+        events.close()
+        requireLogin()
+      })
+      events.onerror = () => {
+        events.close()
+        setConnected(false)
+        if (!failures) refresh() // EventSource hides HTTP 401.
+        retry = window.setTimeout(connect, Math.min(60000, 2000 * 2 ** failures++))
+      }
+    }
+    connect()
+    return () => {
+      stream?.close()
+      window.clearTimeout(retry)
+      window.clearTimeout(update)
+    }
+  }, [current, visible, requireLogin])
+  useEffect(() => {
+    if (!visible || !current || connected) return
+    const fallback = window.setInterval(refresh, 60000)
+    return () => window.clearInterval(fallback)
+  }, [visible, current, connected])
+
+  const match = snapshot?.body === body ? snapshot : undefined
   const catalog = !world || snapshot?.data.world_id === world ? snapshot?.data : undefined
   return {
-    data, catalog, worlds: snapshot?.data.worlds ?? [], error, busy, refresh,
-    now: (data?.now ?? 0) + Math.max(0, Math.floor((tick - received) / 1000)),
-    remaining: Math.max(0, Math.ceil((next - tick) / 1000)),
+    data: match?.data, offset: match?.offset, visible, connected,
+    catalog, worlds: snapshot?.data.worlds ?? [], error, busy, refresh,
   }
 }
 
 const calendar = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' })
 const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' })
 const precise = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' })
-function timestamp(time: number) {
+const Timestamp = memo(function Timestamp({ time }: { time: number }) {
   return <time dateTime={new Date(time * 1000).toISOString()} title={precise.format(time * 1000)}>
     <span>{calendar.format(time * 1000)}</span> {clock.format(time * 1000)}
   </time>
-}
-function duration(seconds: number) {
-  const minutes = Math.ceil(seconds / 60)
+})
+function duration(minutes: number) {
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
 }
 
@@ -195,7 +254,7 @@ function Clock({ requireLogin }: { requireLogin: () => void }) {
     query: term || undefined,
     favorites: favorites ? [...favorites].filter(key => key.startsWith(`${current}:`)).slice(0, 2048) : undefined,
   }), [world, current, version, source, stage, term, favorites])
-  const { data, catalog, worlds, error, busy, refresh, now, remaining } = useSnapshot(world, body, term, resolveWorld, requireLogin)
+  const { data, catalog, worlds, error, busy, refresh, offset, visible, connected } = useSnapshot(world, current, body, term, resolveWorld, requireLogin)
   function chooseVersion(value: string) {
     if (!current) return
     versions.current.set(current, value)
@@ -212,11 +271,18 @@ function Clock({ requireLogin }: { requireLogin: () => void }) {
   function clearFilters() {
     setSource(''); setOnlyStars(false); setQuery(''); chooseVersion(''); setStage('全部')
   }
-  const targets = useMemo(() => data?.targets.map(target => ({
-    target,
-    key: `${data.world_id}:${target.zone}:${target.name}:${target.instance}`,
-    history: (Object.entries(target.reports) as [Source, Report][]).sort((a, b) => b[1].killed - a[1].killed),
-  })) ?? [], [data])
+  const targets = useMemo(() => {
+    const rows: HuntTarget[] = []
+    if (!data) return rows
+    for (const target of data.targets) {
+      const history = (Object.entries(target.reports) as [Source, Report][]).sort((a, b) => b[1].killed - a[1].killed)
+      const latest = source ? history.find(([s]) => s === source) : history[0]
+      if (!latest) continue
+      const id = `${data.world_id}:${target.zone}:${target.name}:${target.instance}`
+      rows.push({ target, id, history, origin: latest[0], report: latest[1] })
+    }
+    return rows
+  }, [data, source])
   const worldOptions = useMemo(() => worlds.map(w => ({
     value: String(w.id), label: areas[w.area] ? `${areas[w.area]} / ${w.name}` : w.name,
   })), [worlds])
@@ -228,19 +294,7 @@ function Clock({ requireLogin }: { requireLogin: () => void }) {
       ...[...available].sort().reverse().map(value => ({ value, label: value })),
     ]
   }, [catalog, version])
-  const visible = []
-  for (const { target, key, history } of targets) {
-    const latest = source ? history.find(([s]) => s === source) : history[0]
-    if (!latest) continue
-    const [origin, report] = latest
-    const { base, spawn, pop } = report
-    const cooling = now < spawn
-    const progress = cooling ? (now - base) / (spawn - base) : (now - spawn) / (pop - spawn)
-    visible.push({ target, key, history, origin, report, cooling, progress })
-  }
   const counts = data?.counts ?? [0, 0, 0]
-  visible.sort((a, b) => (descending ? 1 : -1) * (Number(a.cooling) - Number(b.cooling) ||
-    b.progress - a.progress || a.report.pop - b.report.pop))
 
   return <section className="wrap panel hunt" aria-label="狩猎时钟">
     <div className="hunt-controls">
@@ -248,11 +302,11 @@ function Clock({ requireLogin }: { requireLogin: () => void }) {
         value={worlds.length ? String(current) : ''} onChange={value => chooseWorld(Number(value))}
         options={worlds.length ? worldOptions : [{ value: '', label: busy ? '读取服务器…' : '服务器不可用' }]} />
       <Choice label="数据来源" value={source} onChange={value => setSource(value as Source | '')} options={sourceOptions} />
-      {data?.maintenance != null && <span className="hunt-maintenance">最近维护 {timestamp(data.maintenance)}</span>}
+      {data?.maintenance != null && <span className="hunt-maintenance">最近维护 <Timestamp time={data.maintenance}/></span>}
       <div className="hunt-sync">
         {data && <span className={error ? 'hunt-stale' : ''}>{precise.format(data.now * 1000)} {error ? '旧记录' : '更新'}</span>}
         <button type="button" disabled={busy} onClick={refresh} title="立即刷新" aria-label="立即刷新">
-          <RefreshCw size={15}/>{busy ? '刷新中…' : `${remaining} 秒后刷新`}
+          <RefreshCw size={15}/>{busy ? '刷新中…' : connected ? '立即刷新' : '定时同步'}
         </button>
       </div>
     </div>
@@ -282,38 +336,72 @@ function Clock({ requireLogin }: { requireLogin: () => void }) {
         刷新进度 {descending ? <ArrowDown size={16}/> : <ArrowUp size={16}/>}
       </button><span>触发开始</span><span>必定触发</span>
     </div>
-    {!visible.length && (data || !error) && <div className="hunt-empty" role="status"><Telescope size={34}/>
+    {!targets.length && (data || !error) && <div className="hunt-empty" role="status"><Telescope size={34}/>
       {!data ? '正在读取狩猎记录…' : !data.total && !version && !term && !source && !onlyStars && stage === '全部' ? '该服近 7 天没有可计算的狩猎记录，请切换服务器或稍后刷新。'
         : <>{onlyStars && !stars.size ? '点击狩猎怪旁的星标，在此设备收藏分线。' : '没有符合条件的狩猎怪。'}<button onClick={clearFilters}>清除筛选</button></>}
     </div>}
-    {visible.map(({ target, key, history, origin, report, cooling, progress }) => {
-      const { name, instance, rank, zone, info } = target
-      const { spawn, pop, base, killed } = report
-      const line = instance === null ? '分线未知' : `${instance} 线`
-      const open = expanded === key
-      const starred = stars.has(key)
-      return <article className="hunt-item" key={key}>
-        <button className="hunt-star" aria-pressed={starred} aria-label={`${starred ? '取消收藏' : '收藏'}${name} ${line}`} onClick={() => toggleStar(key)}>
-          <Star size={21} fill={starred ? 'currentColor' : 'none'}/>
-        </button>
-        <button className="hunt-row hunt-columns" aria-expanded={open} onClick={() => setExpanded(open ? '' : key)}>
-          <span className="hunt-name"><b>{rank}</b><span><strong>{name}</strong><small>{zone} · {line}</small></span></span>
-          <span className="hunt-version" data-version={target.version}>{target.version ?? '—'}</span>
-          <span className={`hunt-progress${cooling ? ' is-cooling' : ''}`}>
-            <span><b>{cooling ? '冷却中' : '触发期'}</b>{now >= pop ? '已达必定时间' : `${cooling ? '距开始' : '距必定'} ${duration((cooling ? spawn : pop) - now)}`}</span>
-            <span className="hunt-track"><i style={{ width: `${Math.max(0, Math.min(progress, 1)) * 100}%` }}/></span>
-          </span>
-          <span className="hunt-time"><span>开始 </span>{timestamp(spawn)}</span>
-          <span className="hunt-time"><span>必定 </span>{timestamp(pop)}</span>
-          <ChevronDown size={18}/>
-        </button>
-        {open && <div className="hunt-detail">
-          <div><b>触发条件</b>{info || '暂无公开条件'}</div>
-          <div><b>计时依据</b>{base > killed ? '维护后首次刷新' : `${sources[origin]} 击杀记录`} · {timestamp(base)}</div>
-          <div><b>最近上报</b>{history.map(([id, event]) => <span key={id} className={origin === id ? 'hunt-current' : ''}>{sources[id]} {timestamp(event.killed)}</span>)}</div>
-        </div>}
-      </article>
-    })}
+    {!!targets.length && offset !== undefined && <Rows targets={targets} offset={offset} visible={visible}
+      descending={descending} expanded={expanded} setExpanded={setExpanded} stars={stars} toggleStar={toggleStar}/>}
     <div className="hunt-note">北京时间 · 倒计时为小时:分钟 · 触发期不代表已出现<span>近 7 天狩猎记录 · 同分线取所选来源最新上报</span></div>
   </section>
 }
+
+type HuntTarget = {
+  target: Target; id: string; history: [Source, Report][]; origin: Source; report: Report
+}
+type Actions = { setExpanded: (id: string) => void; toggleStar: (id: string) => void }
+
+function Rows({ targets, offset, visible, descending, expanded, setExpanded, stars, toggleStar }: Actions & {
+  targets: HuntTarget[]; offset: number; visible: boolean; descending: boolean; expanded: string; stars: Set<string>
+}) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!visible) return
+    const interval = window.setInterval(() => tick(n => n + 1), 1000)
+    return () => window.clearInterval(interval)
+  }, [visible])
+  const now = Math.floor((performance.now() + offset) / 1000)
+  const rows = targets.map(row => {
+    const { base, spawn, pop } = row.report
+    const cooling = now < spawn
+    const progress = cooling ? (now - base) / (spawn - base) : (now - spawn) / (pop - spawn)
+    return { row, cooling, progress }
+  })
+  rows.sort((a, b) => (descending ? 1 : -1) * (Number(a.cooling) - Number(b.cooling) ||
+    b.progress - a.progress || a.row.report.pop - b.row.report.pop))
+  return rows.map(({ row, cooling, progress }) =>
+    <Row key={row.id} row={row} open={expanded === row.id} starred={stars.has(row.id)}
+      toggleStar={toggleStar} setExpanded={setExpanded} cooling={cooling}
+      minutes={Math.max(0, Math.ceil(((cooling ? row.report.spawn : row.report.pop) - now) / 60))}
+      percent={Math.round(Math.max(0, Math.min(progress, 1)) * 1000) / 10}/>)
+}
+
+const Row = memo(function Row({ row, open, starred, toggleStar, setExpanded, cooling, minutes, percent }: Actions & {
+  row: HuntTarget; open: boolean; starred: boolean; cooling: boolean; minutes: number; percent: number
+}) {
+  const { target, id: key, history, origin, report } = row
+  const { name, instance, rank, zone, info } = target
+  const { spawn, pop, base, killed } = report
+  const line = instance === null ? '分线未知' : `${instance} 线`
+  return <article className="hunt-item">
+    <button className="hunt-star" aria-pressed={starred} aria-label={`${starred ? '取消收藏' : '收藏'}${name} ${line}`} onClick={() => toggleStar(key)}>
+      <Star size={21} fill={starred ? 'currentColor' : 'none'}/>
+    </button>
+    <button className="hunt-row hunt-columns" aria-expanded={open} onClick={() => setExpanded(open ? '' : key)}>
+      <span className="hunt-name"><b>{rank}</b><span><strong>{name}</strong><small>{zone} · {line}</small></span></span>
+      <span className="hunt-version" data-version={target.version}>{target.version ?? '—'}</span>
+      <span className={`hunt-progress${cooling ? ' is-cooling' : ''}`}>
+        <span><b>{cooling ? '冷却中' : '触发期'}</b>{!minutes ? '已达必定时间' : `${cooling ? '距开始' : '距必定'} ${duration(minutes)}`}</span>
+        <span className="hunt-track"><i style={{ width: `${percent}%` }}/></span>
+      </span>
+      <span className="hunt-time"><span>开始 </span><Timestamp time={spawn}/></span>
+      <span className="hunt-time"><span>必定 </span><Timestamp time={pop}/></span>
+      <ChevronDown size={18}/>
+    </button>
+    {open && <div className="hunt-detail">
+      <div><b>触发条件</b>{info || '暂无公开条件'}</div>
+      <div><b>计时依据</b>{base > killed ? '维护后首次刷新' : `${sources[origin]} 击杀记录`} · <Timestamp time={base}/></div>
+      <div><b>最近上报</b>{history.map(([id, event]) => <span key={id} className={origin === id ? 'hunt-current' : ''}>{sources[id]} <Timestamp time={event.killed}/></span>)}</div>
+    </div>}
+  </article>
+})

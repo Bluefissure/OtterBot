@@ -2,6 +2,7 @@ from collections import deque
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import lru_cache, partial
 from graphlib import CycleError, TopologicalSorter
 from threading import Lock
 from typing import Annotated, Literal
@@ -42,7 +43,24 @@ class _Quest:
 
 
 _Catalog = dict[int, _Quest]
-_catalogs: WeakKeyDictionary[Engine, tuple[int, _Catalog]] = WeakKeyDictionary()
+
+
+class _Generation:
+    def __init__(self, revision: int, quests: _Catalog):
+        self.revision = revision
+        self.quests = quests
+        self.search = lru_cache(128)(partial(_search, quests))
+        self.path = lru_cache(32)(partial(_path_columns, quests))
+        self.progress = lru_cache(128)(partial(_progress, quests))
+
+
+@dataclass(slots=True)
+class _State:
+    building: Lock = field(default_factory=Lock)
+    current: _Generation | None = None
+
+
+_catalogs: WeakKeyDictionary[Engine, _State] = WeakKeyDictionary()
 _catalog_lock = Lock()
 
 
@@ -72,26 +90,43 @@ def _load(db: Connection) -> _Catalog:
 
 
 @contextmanager
-def _snapshot(request: Request) -> Generator[tuple[Connection, _Catalog]]:
+def _snapshot(request: Request) -> Generator[tuple[Connection, _Generation]]:
     engine: Engine = request.app.state.engine
+    with _catalog_lock:
+        state = _catalogs.get(engine)
+        if state is None:
+            state = _catalogs[engine] = _State()
     try:
-        with engine.connect() as db:
-            # A publication may commit between reading the revision and fetching the final page.
-            if db.dialect.name == 'postgresql':
-                db.execution_options(isolation_level='REPEATABLE READ', postgresql_readonly=True)
-            elif db.dialect.name == 'sqlite':
-                db.exec_driver_sql('BEGIN')
-            revision = db.scalar(select(GameVersion.revision).where(GameVersion.id == 1))
-            if revision is None:
-                raise HTTPException(503, '任务资料暂不可用')
-            with _catalog_lock:
-                cached = _catalogs.get(engine)
-                if cached is None or cached[0] != revision:
-                    quests = _load(db)
-                    _catalogs[engine] = revision, quests
-                else:
-                    quests = cached[1]
-            yield db, quests
+        retried = False
+        while True:
+            # Queue outside the pool. A builder can still start during checkout.
+            with state.building:
+                current = state.current
+            with engine.connect() as db:
+                if db.dialect.name == 'postgresql':
+                    db.execution_options(isolation_level='REPEATABLE READ', postgresql_readonly=True)
+                elif db.dialect.name == 'sqlite':
+                    db.exec_driver_sql('BEGIN')
+                revision = db.scalar(select(GameVersion.revision).where(GameVersion.id == 1))
+                if revision is None:
+                    raise HTTPException(503, '任务资料暂不可用')
+                if current is None or current.revision != revision:
+                    if not state.building.acquire(blocking=False):
+                        continue
+                    try:
+                        current = state.current
+                        if current is not None and current.revision > revision:
+                            # Late snapshot, or a database that stopped advancing monotonically.
+                            if retried:
+                                raise HTTPException(503, '任务资料暂不可用')
+                            retried = True
+                            continue
+                        if current is None or current.revision != revision:
+                            current = state.current = _Generation(revision, _load(db))
+                    finally:
+                        state.building.release()
+                yield db, current
+                return
     except SQLAlchemyError:
         raise HTTPException(503, '任务资料暂不可用') from None
 
@@ -104,10 +139,13 @@ def search(
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> dict:
     term = q.strip().removeprefix('#')
-    with _snapshot(request) as (_, quests):
+    with _snapshot(request) as (_, generation):
         if not term and kind == 'all':
             return {'items': [], 'total': 0}
-    # The index is immutable after publication. Release the connection before filtering.
+    return generation.search(term, kind, min(page, len(generation.quests) + 1))
+
+
+def _search(quests: _Catalog, term: str, kind: Kind, page: int) -> dict:
     start = (page - 1) * _PAGE_SIZE
     items = []
     total = 0
@@ -122,7 +160,8 @@ def search(
     return {'items': items, 'total': total}
 
 
-def _progress(quests: _Catalog, root: _Quest) -> dict | None:
+def _progress(quests: _Catalog, quest_id: int) -> dict | None:
+    root = quests[quest_id]
     if not root.main:
         return None
 
@@ -175,10 +214,11 @@ def _result(db: Connection, quests: _Catalog, root: _Quest, columns: dict[int, i
 
 @router.get('/{quest_id}/path/{end_id}')
 def path(request: Request, quest_id: int, end_id: int, kind: Kind = 'all') -> dict:
-    with _snapshot(request) as (db, quests):
+    with _snapshot(request) as (db, generation):
+        quests = generation.quests
         if quest_id not in quests or end_id not in quests:
             raise HTTPException(404, '未找到起点或终点任务')
-        columns = _path_columns(quests, quest_id, end_id, kind)
+        columns = generation.path(quest_id, end_id, kind)
         return _result(db, quests, quests[quest_id], columns, kind)
 
 
@@ -227,13 +267,14 @@ def graph(
     direction: Literal['both', 'pre', 'next'] = 'both',
     kind: Kind = 'all',
 ) -> dict:
-    with _snapshot(request) as (db, quests):
+    with _snapshot(request) as (db, generation):
+        quests = generation.quests
         root = quests.get(quest_id)
         if root is None:
             raise HTTPException(404, '未找到任务')
         columns = _graph_columns(quests, root, depth, direction, kind)
         result = _result(db, quests, root, columns, kind)
-    result['progress'] = _progress(quests, root)
+    result['progress'] = generation.progress(quest_id)
     return result
 
 

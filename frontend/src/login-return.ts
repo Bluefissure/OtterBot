@@ -1,4 +1,4 @@
-const destinations = ['/hunt/', '/image/', '/developer/', '/account/groups/', '/tata/?view=manage']
+const destinations = ['/hunt/', '/image/', '/developer/', '/account/groups/']
 const pendingKey = 'otter-qq-login-return'
 const lifetime = 5 * 60_000 // Matches the QQ authorization state cookie.
 

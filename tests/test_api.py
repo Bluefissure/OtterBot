@@ -76,6 +76,19 @@ class HealthTests(unittest.TestCase):
             with self.assertNoLogs(level="INFO"):
                 client.get("https://example.invalid/groups/private-group?key=private-key")
 
+    def test_timings_aggregate_by_route_without_identifiers_or_query(self):
+        with self.assertLogs("backend.web_metrics", level="INFO") as logs, TestClient(app) as client:
+            ids = [str(uuid4()), str(uuid4())]
+            for client_id in ids:
+                response = client.post(f"/api/developer/{client_id}/keys?secret=private-value")
+                self.assertEqual(response.status_code, 403)
+            self.assertEqual(client.get("/api/not-a-route/private-value").status_code, 404)
+        summary = "\n".join(logs.output)
+        self.assertIn("status=403 count=2", summary)
+        self.assertIn("route=unmatched status=404", summary)
+        for value in (*ids, "private-value"):
+            self.assertNotIn(value, summary)
+
     def test_validation_omits_sensitive_values(self):
         overrides = {require_origin: lambda: None, require_user: uuid4}
         with patch.dict(app.dependency_overrides, overrides), TestClient(app) as client:

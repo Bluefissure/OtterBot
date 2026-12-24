@@ -7,8 +7,8 @@ from ipaddress import IPv4Address
 
 # Listener, permitted client(s) on the internal /28, upstream. TLS stays end to end.
 _ROUTES = {
-    "group-graph": (4, (2,), "graph.qq.com"),
-    "group-bot": (5, (2, 3), "api.bot.qq.com"),
+    "group-graph": (4, (2, 6), "graph.qq.com"),
+    "group-bot": (5, (2, 3, 6), "api.bot.qq.com"),
     "push-route3": (3, (2,), "bots.qq.com"),
     "push-route4": (4, (2,), "api.sgroup.qq.com"),
     "push-route5": (5, (2,), "api.ffxivsonar.com"),

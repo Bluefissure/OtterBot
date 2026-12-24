@@ -1,9 +1,12 @@
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier, Event
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, delete, insert, update
+from sqlalchemy import Engine, create_engine, delete, event, insert, update
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -186,6 +189,8 @@ class QuestPublicationTests(unittest.TestCase):
             db.execute(insert(GameQuest), [dict(id=1, name='原名'), dict(id=2, name='后续')])
             db.execute(insert(GameQuestEdge).values(quest_id=2, prerequisite_id=1))
         self.assertEqual(self.client.get('1').json()['nodes'][0]['next'], [2])
+        self.assertEqual(self.client.get('search?q=原名').json()['total'], 1)
+        self.assertEqual(len(self.client.get('1/path/2').json()['nodes']), 2)
         other = _database()
         self.addCleanup(other.dispose)
         with other.begin() as db:
@@ -206,6 +211,65 @@ class QuestPublicationTests(unittest.TestCase):
         node = self.client.get('1').json()['nodes'][0]
         self.assertEqual(node['tooltip'], ['修正名 72级', '补充说明'])
         self.assertEqual(node['next'], [])
+
+    def test_late_revision_and_concurrent_publication(self):
+        directory = self.enterContext(TemporaryDirectory())
+        engine = create_engine(f'sqlite:///{directory}/quests.db')
+        self.addCleanup(engine.dispose)
+        with engine.begin() as db:
+            db.exec_driver_sql('PRAGMA journal_mode=WAL')
+            for model in (GameVersion, GameQuest, GameQuestEdge):
+                Base.metadata.tables[model.__tablename__].create(db)
+            db.execute(insert(GameVersion), _VERSION)
+            db.execute(insert(GameQuest).values(id=1, name='v1', level=1))
+
+        client = self.enterContext(_client(engine))
+        worker = self.enterContext(ThreadPoolExecutor(max_workers=4))
+        readers = Barrier(3, timeout=5)
+        paused, resume = Event(), Event()
+        builds = []
+
+        @event.listens_for(engine, 'after_cursor_execute')
+        def synchronize(conn, cursor, statement, parameters, context, many):
+            if 'name_override' in statement and statement.startswith('SELECT'):
+                builds.append(statement)
+            if not statement.startswith('SELECT') or 'revision' not in statement:
+                return
+            if not paused.is_set():
+                paused.set()
+                if not resume.wait(5):
+                    raise TimeoutError
+            elif not builds:
+                readers.wait()
+
+        old = worker.submit(client.get, '1')
+        self.assertTrue(paused.wait(5))
+        with engine.begin() as db:
+            db.execute(update(GameVersion).values(revision=2))
+            db.execute(update(GameQuest).values(name='v2', level=2))
+        responses = [worker.submit(client.get, '1') for _ in range(3)]
+        try:
+            for future in responses:
+                self.assertEqual(future.result(timeout=10).json()['nodes'][0]['tooltip'], ['v2 2级'])
+        finally:
+            resume.set()
+        self.assertEqual(old.result(timeout=10).json()['nodes'][0]['tooltip'], ['v2 2级'])
+        self.assertEqual(len(builds), 1)
+
+        # A warm reader may finish using its original snapshot, including details.
+        paused.clear()
+        resume.clear()
+        warm = worker.submit(client.get, '1')
+        self.assertTrue(paused.wait(5))
+        try:
+            with engine.begin() as db:
+                db.execute(update(GameVersion).values(revision=3))
+                db.execute(update(GameQuest).values(name='v3', level=3))
+            self.assertEqual(client.get('1').json()['nodes'][0]['tooltip'], ['v3 3级'])
+        finally:
+            resume.set()
+        self.assertEqual(warm.result(timeout=10).json()['nodes'][0]['tooltip'], ['v2 2级'])
+        self.assertEqual(len(builds), 2)
 
     def test_graph_and_path_limits(self):
         with self.engine.begin() as db:

@@ -1,4 +1,4 @@
-"""One-shot QQ group information check using operator-injected environment only."""
+"""QQ group verification for the website, registry and one-shot probe."""
 
 import asyncio
 import json
@@ -47,7 +47,7 @@ def _decode(response: httpx.Response) -> tuple[dict, int | None]:
     return body, code
 
 
-# Sync API handlers run separate event loops. Pace starts across all of them.
+# Pace token and group requests together across all clients in this process.
 _rate_lock = Lock()
 _next_start = 0.0
 
@@ -64,23 +64,95 @@ async def _pace():
         await asyncio.sleep(delay)
 
 
+def qq_http_client():
+    return httpx.AsyncClient(base_url='https://api.bot.qq.com', timeout=4, trust_env=False)
+
+
+async def _issue(client: httpx.AsyncClient, app: str, secret: str):
+    await _pace()
+    start = monotonic()
+    data, code = _decode(await client.post('/app/getAppAccessToken', json={'appId': app, 'clientSecret': secret}))
+    token = data.get('access_token')
+    if not isinstance(token, str) or not token.strip() or not token.isascii() or not token.isprintable():
+        raise GroupUnavailable(GroupInfo(200, code))
+    return token, start, data.get('expires_in')
+
+
 @asynccontextmanager
 async def group_client(app: str, secret: str):
-    async with httpx.AsyncClient(base_url='https://api.bot.qq.com', timeout=4, trust_env=False) as client:
-        await _pace()
-        data, code = _decode(await client.post('/app/getAppAccessToken', json={'appId': app, 'clientSecret': secret}))
-        token = data.get('access_token')
-        if not isinstance(token, str) or not token.strip() or not token.isascii() or not token.isprintable():
-            raise GroupUnavailable(GroupInfo(200, code))
+    async with qq_http_client() as client:
+        token, _, _ = await _issue(client, app, secret)
         client.headers.update({'Authorization': f'QQBot {token}', 'Cache-Control': 'no-cache'})
         yield client
 
 
-async def group_info(client: httpx.AsyncClient, group: str) -> GroupInfo:
+def _path(group: str):
     if not re.fullmatch(r'[a-fA-F0-9]{32}', group):
         raise ValueError('Invalid group reference')
+    return f'/v2/groups/{group}/info'
+
+
+class WebGroupClient:
+    """One credential generation on the website's event loop."""
+
+    def __init__(self, client: httpx.AsyncClient, app: str, secret: str):
+        self.client = client
+        self.app = app
+        self.secret = secret
+        self._refresh = asyncio.Lock()
+        self._failures = 0
+        self._token: tuple[str, float] | None = None
+
+    async def _access(self):
+        failures = self._failures
+        async with self._refresh:
+            if self._token and monotonic() < self._token[1]:
+                return self._token
+            # Waiters share failures too. A later request may retry immediately.
+            if failures != self._failures:
+                raise GroupUnavailable(GroupInfo(503, None))
+            try:
+                token, start, lifetime = await _issue(self.client, self.app, self.secret)
+                if not re.fullmatch(r'[0-9]{1,10}', str(lifetime)):
+                    raise GroupUnavailable(GroupInfo(200, None))
+                seconds = int(lifetime)
+                deadline = start + seconds - min(60, seconds / 10)
+                if deadline <= monotonic():
+                    raise GroupUnavailable(GroupInfo(200, None))
+            except (httpx.HTTPError, ValueError, GroupUnavailable):
+                self._failures += 1
+                raise
+            self._token = token, deadline
+            return self._token
+
+    async def info(self, group: str) -> GroupInfo:
+        path = _path(group)
+        for attempt in range(2):
+            token = await self._access()
+            await _pace()
+            if monotonic() >= token[1] or token is not self._token:
+                continue
+            response = await self.client.get(path, headers={
+                'Authorization': f'QQBot {token[0]}', 'Cache-Control': 'no-cache',
+            })
+            if response.status_code != 401:
+                return _parse(response, group)
+            # A delayed rejection must not invalidate a concurrent refresh.
+            if self._token is token:
+                self._token = None
+            if attempt:
+                raise GroupUnavailable(GroupInfo(401, None))
+        raise GroupUnavailable(GroupInfo(200, None))
+
+
+async def group_info(client: httpx.AsyncClient, group: str) -> GroupInfo:
+    path = _path(group)
     await _pace()
-    data, code = _decode(await client.get(f'/v2/groups/{group}/info'))
+    return _parse(await client.get(path), group)
+
+
+def _parse(response: httpx.Response, group: str) -> GroupInfo:
+    data, code = _decode(response)
     if data.get('group_openid') != group:
         raise GroupUnavailable(GroupInfo(200, code))
     owner = data.get('owner_openid')

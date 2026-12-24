@@ -48,23 +48,24 @@ class GroupTests(unittest.TestCase):
             db.execute(insert(OfficialGroup).values(id=1, app_id='bot', group_openid=GROUP,
                        union_issuer='scope', owner_union_openid='owner'))
             db.execute(insert(World).values(id=2, name='测试', area_id=1, group_id=1, alter_names='[]', world_id=22))
-        self.app = FastAPI()
+        self.app = FastAPI(lifespan=web_groups.qq_lifespan)
         self.app.state.engine = engine
         self.app.include_router(web_groups.router, prefix='/api')
-        self.client = self.enterContext(TestClient(self.app, headers={'origin': 'https://test.invalid'}))
         self.enterContext(patch.dict(os.environ, QQ_APP_ID='bot', QQ_APP_SECRET='test',
                                       OTTERBOT_GROUP_UNION_ISSUER='scope', OTTERBOT_QQ_CONNECT_APP_ID='website',
                                       OTTERBOT_WEB_ORIGIN='https://test.invalid'))
         self.app.dependency_overrides[require_user] = lambda: self.user
         self.result: dict[str, object] = {'group_openid': GROUP, 'owner_union_openid': 'owner'}
         self.calls = 0
-        client = httpx.AsyncClient
-        self.enterContext(patch('backend.qq_group_info.httpx.AsyncClient', lambda **kwargs: client(
-            transport=httpx.MockTransport(self.qq), **kwargs)))
+        self.tokens = 0
+        self.enterContext(patch.object(web_groups, 'qq_http_client', return_value=httpx.AsyncClient(
+            base_url='https://api.bot.qq.com', transport=httpx.MockTransport(lambda req: self.qq(req)))))
+        self.client = self.enterContext(TestClient(self.app, headers={'origin': 'https://test.invalid'}))
 
     def qq(self, req):
         if req.url.path == '/app/getAppAccessToken':
-            return httpx.Response(200, json={'access_token': 'test'})
+            self.tokens += 1
+            return httpx.Response(200, json={'access_token': 'test', 'expires_in': '7200'})
         self.assertEqual(req.url.path, f'/v2/groups/{GROUP}/info')
         self.assertEqual(req.headers['authorization'], 'QQBot test')
         self.calls += 1
@@ -97,7 +98,7 @@ class GroupTests(unittest.TestCase):
 
         async def respond(req):
             if req.method == 'POST':
-                return httpx.Response(200, json={'access_token': 'test'})
+                return httpx.Response(200, json={'access_token': 'test', 'expires_in': 7200})
             group = req.url.path.split('/')[3]
             calls.append(group)
             if group == GROUP:
@@ -138,8 +139,24 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 404)
         self.assertEqual(self.client.get(URL).json()['groups'], [])
         self.assertEqual(self.calls, 6)
+        self.assertEqual(self.tokens, 1)
         with self.engine.connect() as db:
             self.assertIs(db.scalar(select(HuntSubscription.enabled)), False)
+
+    def test_standalone_router_and_secret_rotation(self):
+        self.assertEqual(self.client.get(URL).status_code, 200)
+        with patch.dict(os.environ, QQ_APP_SECRET='rotated'):
+            self.assertEqual(self.client.get(URL).status_code, 200)
+        standalone = FastAPI()
+        standalone.state.engine = self.engine
+        standalone.include_router(web_groups.router, prefix='/api')
+        standalone.dependency_overrides[require_user] = lambda: self.user
+        with patch.object(web_groups, 'qq_http_client', return_value=httpx.AsyncClient(
+                base_url='https://api.bot.qq.com', transport=httpx.MockTransport(self.qq))) as factory:
+            with TestClient(standalone) as client:
+                self.assertEqual(client.get(URL).status_code, 200)
+            self.assertTrue(factory.return_value.is_closed)
+        self.assertEqual((self.tokens, self.calls), (3, 3))
 
     def use_connect(self):
         os.environ['OTTERBOT_QQ_CONNECT_APP_ID'] = 'scope'
