@@ -1,0 +1,56 @@
+.hunt-world, .hunt-picker {
+  --hunt-pad: clamp(16px, 2vw, 28px);
+  --hunt-line: var(--line);
+  --hunt-accent: #a64c18;
+  --hunt-ink: #76553b;
+  --hunt-tint: #fff8ec;
+}
+[data-theme=dark] :is(.hunt-world, .hunt-picker) {
+  --hunt-accent: #ffbe78;
+  --hunt-ink: #edd0af;
+  --hunt-tint: #302f35;
+}
+.hunt-controls .hunt-world {
+  display: inline-flex; justify-content: center; align-items: center; gap: 7px;
+  min-height: 44px; padding: 0 12px; border-radius: 12px; white-space: nowrap;
+  font-size: 14px; font-weight: 600; color: var(--hunt-accent); background: var(--hunt-tint);
+}
+.hunt-controls .hunt-world span { padding-left: 9px; border-left: 1px solid color-mix(in srgb, currentColor 32%, transparent); }
+.hunt-controls .hunt-world:enabled:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.hunt-picker button { display: inline-flex; align-items: center; justify-content: center; }
+.hunt-picker {
+  width: min(600px, 94vw); max-width: none; max-height: 90dvh; overflow: hidden; padding: 0; border: 1px solid var(--hunt-line);
+  border-radius: 18px; background: white; color: inherit; font-size: 15px;
+}
+[data-theme=dark] .hunt-picker { background: #1c2b3c; }
+.hunt-picker::backdrop { background: #0a1d3270; }
+.hunt-picker[open] { display: flex; flex-direction: column; }
+.hunt-picker :is(header, footer), .hunt-area-title { display: flex; align-items: center; gap: 12px; }
+.hunt-picker :is(header, footer) { flex: none; padding: 10px var(--hunt-pad); }
+.hunt-picker header { border-bottom: 1px solid var(--hunt-line); font-size: 17px; }
+.hunt-picker header strong, .hunt-picker footer span, .hunt-area-title span { margin-right: auto; }
+.hunt-picker button { min-height: 40px; padding: 0 5px; color: var(--hunt-accent); font-size: 15px; border-radius: 9px; }
+.hunt-picker button:enabled:hover { background: var(--hunt-tint); }
+.hunt-picker button:disabled { opacity: .55; cursor: not-allowed; }
+.hunt-picker button:focus-visible { outline-offset: -3px; }
+.hunt-areas { overflow: auto; overscroll-behavior: contain; padding: 4px var(--hunt-pad) 18px; }
+.hunt-areas section + section { margin-top: 8px; }
+.hunt-area-title span { color: var(--muted); font-size: 13px; }
+.hunt-world-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.hunt-world-grid button { color: inherit; border: 1px solid var(--hunt-line); }
+.hunt-world-grid button[aria-pressed=true] { color: var(--hunt-accent); border-color: currentColor; background: var(--hunt-tint); font-weight: 600; }
+.hunt-picker footer { border-top: 1px solid var(--hunt-line); }
+.hunt-picker footer button { padding: 0 16px; }
+.hunt-picker .hunt-apply { background: var(--hunt-accent); color: var(--hunt-tint); font-weight: 600; }
+.hunt-picker .hunt-apply:enabled:hover { background: var(--hunt-ink); }
+.hunt-picker .hunt-apply:focus-visible { outline-color: var(--hunt-tint); outline-offset: -5px; }
+@media (max-width: 540px) {
+  .hunt-controls .hunt-world { font-size: 13px; padding-inline: 8px; }
+  .hunt-picker { --hunt-pad: 12px; }
+  .hunt-world-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .hunt-picker :is(header, footer) { gap: 6px; padding-block: 6px; }
+  .hunt-world-grid button { font-size: 14px; padding: 0 2px; }
+}
+@media (max-width: 390px) {
+  .hunt-world-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

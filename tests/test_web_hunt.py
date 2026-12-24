@@ -121,7 +121,8 @@ class WebHuntTests(unittest.TestCase):
             elif token:
                 self.client.cookies.set(SESSION, token)
             for result in (self.client.get("/api/hunt"), self.client.get("/api/hunt?world_id=1044"),
-                           self.client.post("/api/hunt", json={"world_id": 1044, "source": "bird"})):
+                           self.client.post("/api/hunt", json={"world_id": 1044, "source": "bird"}),
+                           self.client.post("/api/hunt", json={"world_ids": [1042, 1044]})):
                 with self.subTest(token=token, method=result.request.method):
                     self.assertEqual(result.headers["cache-control"], "private, no-store")
                     if token == "valid":
@@ -139,6 +140,45 @@ class WebHuntTests(unittest.TestCase):
             ))
         self.assertEqual(self.client.get("/api/hunt").json()["world_id"], 1060)
         self.assertEqual(self.client.get("/api/hunt?world_id=1044").json()["world_id"], 1044)
+        self.assertEqual(self.client.post("/api/hunt", json={}).json()["world_ids"], [1060])
+        self.history((7, 1, 1, "bird", 10))
+        data = self.client.post("/api/hunt", json={"world_ids": [1044]}).json()
+        self.assertEqual(data["world_ids"], [1044])
+        self.assertEqual(data["targets"][0]["world_id"], 1044)
+        self.assertEqual(data, self.client.get("/api/hunt?world_id=1044").json())
+        self.assertEqual(data, self.client.post("/api/hunt", json={"world_id": 1044}).json())
+
+    def test_multiple_worlds_preserve_identity_and_share_filters_and_deadlines(self):
+        with self.engine.begin() as db:
+            db.execute(update(Monster).where(Monster.id == 3).values(rank="100S", pop_cooldown=120))
+        self.history((7, 1, 1, "bird", 30), (7, 1, 1, "manual", -2),
+                     (1044, 1, 1, "bird", 90), (1044, None, None, "maintain", 5),
+                     (1044, 3, 1, "manual", 120))
+        self.app.state.hunt = service = web_hunt._Hunt()
+        service.events.ready.set()
+
+        def fetch(**filters):
+            return self.client.post("/api/hunt", json={"world_ids": [1042, 1044], **filters}).json()
+
+        data = fetch()
+        self.assertEqual((data["world_id"], data["world_ids"]), (1042, [1042, 1044]))
+        self.assertEqual([w["id"] for w in data["worlds"]], [1044, 1042])
+        self.assertEqual([t["world_id"] for t in data["targets"]], [1042, 1042, 1044])
+        self.assertEqual((data["total"], data["counts"]), (3, [3, 0, 3]))
+        self.assertIsNone(data["maintenance"])
+        self.assertEqual((data["next_expiry"], data["next_transition"]), (NOW + 2, NOW + 5))
+        self.assertEqual(data["targets"][0]["reports"]["bird"]["base"], NOW - 5)
+        self.assertEqual(data["targets"][-1]["reports"]["bird"]["base"], NOW - 30)
+        data = fetch(version="6.0", stage="active")
+        self.assertEqual((data["versions"], data["total"]), (["7.0", "6.0"], 3))
+        self.assertEqual((data["targets"], data["counts"], data["next_transition"]), ([], [2, 0, 2], NOW + 5))
+        data = fetch(favorites=["1044:叹息海:沉思之物:1"])
+        self.assertEqual([t["world_id"] for t in data["targets"]], [1044])
+        self.assertEqual(data["next_transition"], NOW + 30)
+        with patch("backend.web_hunt.time", return_value=NOW + 5.125):
+            data = fetch(version="6.0", source="bird")
+            self.assertEqual((data["now_ms"], data["counts"]), (NOW * 1000 + 5125, [2, 1, 1]))
+        self.assertEqual(fetch()["counts"], [3, 0, 3])
 
     def test_world_and_latest_per_public_source_and_instance(self):
         self.history(
@@ -223,6 +263,14 @@ class WebHuntTests(unittest.TestCase):
                         dict(query="a" * 257), dict(favorites=["x" * 129]), dict(favorites=["x"] * 2049)):
             self.assertEqual(self.client.post("/api/hunt", json=filters).status_code, 422)
         self.assertEqual(self.client.post("/api/hunt", json={"world_id": 7}).status_code, 404)
+        for ids in (None, [], 1044, [True], [0], [-1], [1044.0], ["1044"], [1044, 1044], list(range(1, 66))):
+            with self.subTest(ids=ids):
+                self.assertEqual(self.client.post("/api/hunt", json={"world_ids": ids}).status_code, 422)
+        for world_id in (None, 1044):
+            params = {"world_id": world_id, "world_ids": [1044]}
+            self.assertEqual(self.client.post("/api/hunt", json=params).status_code, 422)
+        for ids in ([1044, 7], list(range(1, 65))):
+            self.assertEqual(self.client.post("/api/hunt", json={"world_ids": ids}).status_code, 404)
 
     def test_public_cache_keeps_filters_and_auth_private_and_recomputes_clocks(self):
         self.history((7, 1, 0, "bird", 59), (7, 1, 0, "manual", 120), (7, 2, 0, "sonar", 20))
@@ -292,6 +340,11 @@ class WebHuntTests(unittest.TestCase):
         for query in ("", "world_id=0", "world_id=-1", "world_id=1044.0", "world_id=1044&world_id=1042"):
             self.assertEqual(self.client.get("/api/hunt/events?" + query).status_code, 422)
         self.assertEqual(self.client.get("/api/hunt/events?world_id=7").status_code, 404)
+        for value in ("1044,", ",1044", "1044,,1042", "1044,+1042", "1044,0", "1044,1044", "1044,01044",
+                      "1044,1042&x=1", ",".join(map(str, range(1, 66)))):
+            with self.subTest(value=value):
+                self.assertEqual(self.client.get("/api/hunt/events?world_id=" + value).status_code, 422)
+        self.assertEqual(self.client.get("/api/hunt/events?world_id=1044,7").status_code, 404)
         self.assertEqual(self.client.get("/api/hunt/events?world_id=1044").status_code, 503)
         self.client.cookies.clear()
         self.assertEqual(self.client.get("/api/hunt/events?world_id=1044").status_code, 401)
@@ -301,7 +354,7 @@ class WebHuntTests(unittest.TestCase):
             hub = web_hunt._Hunt().events
             hub.ready.set()
             scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
-            response = hub.subscribe(Request(scope), 7, hub.generation)
+            response = hub.subscribe(Request(scope), frozenset({7}), hub.generation)
 
             async def send(message):
                 if message["type"] == "http.response.body":
@@ -314,6 +367,24 @@ class WebHuntTests(unittest.TestCase):
                 with patch("backend.hunt_events._SEND_TIMEOUT", 0.01), self.assertRaises(ClientDisconnect):
                     await response(scope, receive, send)
             self.assertFalse(hub.clients)
+
+        asyncio.run(exercise())
+
+    def test_single_stream_tracks_multiple_catalog_keys(self):
+        async def exercise():
+            async with web_hunt.hunt_lifespan(self.app):
+                hub = self.app.state.hunt.events
+                hub.ready.set()
+                async with stream(self.app, "1044,1042") as output:
+                    self.assertEqual(len(hub.clients), 1)
+                    for key in ("7", "1044"):
+                        hub.notify(key)
+                        self.assertEqual((await output.get())["body"], b"event: update\ndata: 1\n\n")
+                    hub.notify("1042")
+                    hub.notify("*")
+                    self.assertEqual((await output.get())["body"], b"event: update\ndata: 1\n\n")
+                    self.assertFalse((await output.get())["more_body"])
+                self.assertFalse(hub.clients)
 
         asyncio.run(exercise())
 

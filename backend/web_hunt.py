@@ -8,7 +8,7 @@ from time import time
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator, model_validator
 from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
@@ -19,16 +19,35 @@ from .hunt_events import HuntEvents, HuntStream
 from .web_account import HEADERS, require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
+_MAX_WORLDS = 64
 
 
 class HuntFilters(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    world_id: int | None = Field(None, gt=0)
+    # Omission selects the catalog default; an explicit empty list is invalid.
+    world_ids: list[PositiveInt] = Field(default_factory=list, min_length=1, max_length=_MAX_WORLDS)
     version: str = ""
     source: Literal["", "bird", "sonar", "manual"] = ""
     stage: Literal["", "active", "cooling"] = ""
     query: str = Field("", max_length=256, pattern=r"^[^\x00]*$")
     favorites: list[Annotated[str, Field(max_length=128, pattern=r"^[^\x00]*$")]] | None = Field(None, max_length=2048)
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_world(cls, value: object) -> object:
+        if isinstance(value, dict) and "world_id" in value and "world_ids" not in value:
+            value = value.copy()
+            world_id = value.pop("world_id")
+            if world_id is not None:
+                value["world_ids"] = [world_id]
+        return value
+
+    @field_validator("world_ids")
+    @classmethod
+    def unique_worlds(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError("服务器编号重复")
+        return value
 
     @field_validator("version")
     @classmethod
@@ -43,7 +62,7 @@ class _WorldData:
     since: int
     maintenance: int | None
     next_expiry: int | None
-    versions: list[str]
+    versions: set[str]
     targets: list[dict]
 
 
@@ -112,43 +131,50 @@ def _load(engine: Engine, world: int, now: int) -> _WorldData:
             deadline = row.killed + HISTORY_WINDOW_SECONDS
             if expiry is None or deadline < expiry:
                 expiry = deadline
-    return _WorldData(now, maintenance, expiry, sorted(versions, reverse=True), list(targets.values()))
+    return _WorldData(now, maintenance, expiry, versions, list(targets.values()))
 
 
-def _filter(data: _WorldData, world_id: int, now: int, filters: HuntFilters) -> dict:
+def _filter(snapshots: dict[int, _WorldData], now: int, filters: HuntFilters) -> dict:
     term = filters.query.strip().lower()
     favorites = set(filters.favorites) if filters.favorites is not None else None
     targets = []
-    active = cooling = 0
-    next_transition = None
-    for target in data.targets:
-        if filters.version and target["version"] != filters.version:
-            continue
-        if term and term not in f"{target['name']} {target['zone']}".lower():
-            continue
-        if favorites is not None:
-            line = target["instance"] if target["instance"] is not None else "null"
-            if f"{world_id}:{target['zone']}:{target['name']}:{line}" not in favorites:
+    versions = set()
+    total = active = cooling = 0
+    next_transition = next_expiry = None
+    for world_id, data in snapshots.items():
+        total += len(data.targets)
+        versions.update(data.versions)
+        if data.next_expiry is not None and (next_expiry is None or data.next_expiry < next_expiry):
+            next_expiry = data.next_expiry
+        for target in data.targets:
+            if filters.version and target["version"] != filters.version:
                 continue
-        reports = target["reports"]
-        clock = reports.get(filters.source) if filters.source else next(iter(reports.values()))
-        if clock is None:
-            continue
-        transition = clock["spawn"]
-        if transition > now:
-            cooling += 1
-            if next_transition is None or transition < next_transition:
-                next_transition = transition
-            if filters.stage == "active":
+            if term and term not in f"{target['name']} {target['zone']}".lower():
                 continue
-        else:
-            active += 1
-            if filters.stage == "cooling":
+            if favorites is not None:
+                line = target["instance"] if target["instance"] is not None else "null"
+                if f"{world_id}:{target['zone']}:{target['name']}:{line}" not in favorites:
+                    continue
+            reports = target["reports"]
+            clock = reports.get(filters.source) if filters.source else next(iter(reports.values()))
+            if clock is None:
                 continue
-        targets.append(target)
-    return {"targets": targets, "versions": data.versions, "total": len(data.targets),
+            transition = clock["spawn"]
+            if transition > now:
+                cooling += 1
+                if next_transition is None or transition < next_transition:
+                    next_transition = transition
+                if filters.stage == "active":
+                    continue
+            else:
+                active += 1
+                if filters.stage == "cooling":
+                    continue
+            targets.append({**target, "world_id": world_id})
+    maintenance = next(iter(snapshots.values())).maintenance if len(snapshots) == 1 else None
+    return {"targets": targets, "versions": sorted(versions, reverse=True), "total": total,
             "counts": [active + cooling, active, cooling], "next_transition": next_transition,
-            "next_expiry": data.next_expiry, "maintenance": data.maintenance}
+            "next_expiry": next_expiry, "maintenance": maintenance}
 
 
 @dataclass(slots=True)
@@ -169,7 +195,7 @@ class _Hunt:
         else:
             self.cache.pop(world, None)
 
-    async def snapshot(self, engine: Engine, world: int) -> tuple[int, _WorldData]:
+    async def snapshot(self, engine: Engine, world: int, now: int) -> _WorldData:
         # No DB connection or worker is held while waiting for another request.
         while self.events.ready.is_set():
             slot = self.cache.get(world)
@@ -182,20 +208,16 @@ class _Hunt:
             async with slot.lock:
                 if self.cache.get(world) is not slot:
                     continue
-                ms = int(time() * 1000)
-                now = ms // 1000
                 data = slot.data
-                if (data is None or not data.since <= now < data.since + 5
+                # An earlier multi-world request must not overwrite a newer snapshot.
+                if data is not None and now < data.since:
+                    break
+                if (data is None or now >= data.since + 5
                         or (data.next_expiry is not None and now >= data.next_expiry)):
                     data = await run_in_threadpool(_load, engine, world, now)
                     slot.data = data if len(data.targets) <= 2048 else None
-                return ms, data
-        return await _uncached(engine, world)
-
-
-async def _uncached(engine: Engine, world: int) -> tuple[int, _WorldData]:
-    ms = int(time() * 1000)
-    return ms, await run_in_threadpool(_load, engine, world, ms // 1000)
+                return data
+        return await run_in_threadpool(_load, engine, world, now)
 
 
 @asynccontextmanager
@@ -205,24 +227,26 @@ async def hunt_lifespan(app: FastAPI):
         yield
 
 
-def _worlds(engine: Engine, world_id: int | None) -> tuple[int, int, list[dict]]:
+def _worlds(engine: Engine, world_ids: list[int]) -> tuple[dict[int, int], list[dict]]:
     with engine.connect() as db:
         catalog = select(World.id, World.world_id, World.name, World.area_id).where(
             World.id.in_(delivery_worlds())).order_by(World.area_id, World.id)
         worlds = {row.world_id: row for row in db.execute(catalog)}
-    if world_id is not None and world_id not in worlds:
+    if any(world_id not in worlds for world_id in world_ids):
         raise HTTPException(404, "未找到该服务器", headers=HEADERS)
     if not worlds:
         raise HTTPException(503, "服务器目录尚未就绪", headers=HEADERS)
-    selected = world_id if world_id is not None else (1060 if 1060 in worlds else next(iter(worlds)))
-    return selected, worlds[selected].id, [
+    if not world_ids:
+        world_ids = [1060 if 1060 in worlds else next(iter(worlds))]
+    return {world_id: worlds[world_id].id for world_id in world_ids}, [
         {"id": w.world_id, "name": w.name, "area": w.area_id} for w in worlds.values()
     ]
 
 
 @router.get("/hunt")
 async def hunt(request: Request, response: Response, world_id: int | None = Query(None, gt=0)) -> dict:
-    return await _snapshot(request, response, HuntFilters(world_id=world_id))
+    filters = HuntFilters(world_ids=[world_id]) if world_id is not None else HuntFilters()
+    return await _snapshot(request, response, filters)
 
 
 @router.post("/hunt")
@@ -234,26 +258,35 @@ async def _snapshot(request: Request, response: Response, filters: HuntFilters) 
     response.headers.update(HEADERS)
     engine = request.app.state.engine
     service: _Hunt | None = getattr(request.app.state, "hunt", None)
+    ms = int(time() * 1000)
+    now = ms // 1000
+    snapshots = {}
     try:
-        world_id, world, worlds = await run_in_threadpool(_worlds, engine, filters.world_id)
-        ms, data = await (service.snapshot(engine, world) if service else _uncached(engine, world))
+        selected, worlds = await run_in_threadpool(_worlds, engine, filters.world_ids)
+        # One cache lock and at most one database connection per request at a time.
+        for world_id, world in selected.items():
+            snapshots[world_id] = await (service.snapshot(engine, world, now) if service
+                                         else run_in_threadpool(_load, engine, world, now))
     except SQLAlchemyError:
         raise HTTPException(503, "公共狩猎记录暂时不可用", headers=HEADERS) from None
-    now = ms // 1000
-    return {"now": now, "now_ms": ms, "world_id": world_id, "worlds": worlds,
-            **_filter(data, world_id, now, filters)}
+    return {"now": now, "now_ms": ms, "world_id": next(iter(selected)), "world_ids": list(selected),
+            "worlds": worlds, **_filter(snapshots, now, filters)}
 
 
 @router.get("/hunt/events", response_class=HuntStream, status_code=200)
-async def events(request: Request, world_id: int = Query(gt=0)) -> HuntStream:
+async def events(request: Request, world_id: str = Query(pattern=r"^[0-9]+(,[0-9]+)*$")) -> HuntStream:
     service: _Hunt | None = getattr(request.app.state, "hunt", None)
-    if len(request.query_params.multi_items()) != 1 or not request.query_params["world_id"].isdecimal():
+    if len(request.query_params.multi_items()) != 1:
         raise HTTPException(422, "服务器编号无效", headers=HEADERS)
+    try:
+        filters = HuntFilters(world_ids=[int(part) for part in world_id.split(",", _MAX_WORLDS)])
+    except ValueError:
+        raise HTTPException(422, "服务器编号无效", headers=HEADERS) from None
     generation = service.events.generation if service else 0
     try:
-        _, world, _ = await run_in_threadpool(_worlds, request.app.state.engine, world_id)
+        selected, _ = await run_in_threadpool(_worlds, request.app.state.engine, filters.world_ids)
     except SQLAlchemyError:
         raise HTTPException(503, "服务器目录暂时不可用", headers=HEADERS) from None
     if not service:
         raise HTTPException(503, "狩猎通知暂时不可用", headers=HEADERS)
-    return service.events.subscribe(request, world, generation)
+    return service.events.subscribe(request, frozenset(selected.values()), generation)

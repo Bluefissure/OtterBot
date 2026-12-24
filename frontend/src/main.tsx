@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useSearchParams } from 'react-router'
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useMatch, useSearchParams } from 'react-router'
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react'
 import { ArrowUpRight, BookOpen, Coffee, Compass, Map, MessagesSquare, Moon, Search, Sparkles, Sun, X } from 'lucide-react'
 import './style.css'
@@ -7,7 +7,8 @@ import './routes/directory'
 
 function lazyPage(load: () => Promise<{ default: ComponentType }>) {
   return lazy(async () => {
-    const key = `otter-route-retry:${location.pathname}`
+    const path = location.pathname
+    const key = `otter-route-retry:${path}`
     try {
       const page = await load()
       try { sessionStorage.removeItem(key) } catch { /* Storage may be disabled. */ }
@@ -15,6 +16,7 @@ function lazyPage(load: () => Promise<{ default: ComponentType }>) {
     } catch {
       // Vite rejects the import on preload errors. Never refresh a live form or replay a write.
       function Upgrade() {
+        if (!useMatch(path)) return null
         let retried = true
         try { retried = sessionStorage.getItem(key) !== null } catch { /* Manual recovery only. */ }
         function retry() {
@@ -31,10 +33,11 @@ function lazyPage(load: () => Promise<{ default: ComponentType }>) {
   })
 }
 
+const Hunt = lazyPage(() => import('./routes/hunt'))
 const pages = [
   { id: 'tata', title: '獭獭列表', label: 'OTTER BOT', Page: lazyPage(() => import('./routes/tata')) },
   { id: 'quest', title: '任务流程', label: 'QUEST MAP', Page: lazyPage(() => import('./routes/quest')) },
-  { id: 'hunt', title: '狩猎时钟', label: 'HUNT CLOCK', Page: lazyPage(() => import('./routes/hunt')) },
+  { id: 'hunt', title: '狩猎时钟', label: 'HUNT CLOCK', Page: Hunt },
   { id: 'image', title: '獭之图库', label: 'GALLERY', Page: lazyPage(() => import('./routes/image')) },
   { id: 'links', title: '友情链接', label: 'FRIENDS', Page: Friends },
   { id: 'developer', title: '开发者中心', label: 'DEVELOPERS', Page: lazyPage(() => import('./routes/developer')) },
@@ -114,7 +117,7 @@ function PageLayout({ id, title, label, Page }: typeof pages[number]) {
     document.title = `${title} · OtterBot`
     window.scrollTo(0, 0)
   }, [title])
-  return <main>
+  return <>
     <section className="hero" style={{ backgroundImage: `var(--shade), url(${scene})` }}>
       <div className="wrap">
         <div className="kicker"><Compass size={18} /> {label}</div>
@@ -122,17 +125,25 @@ function PageLayout({ id, title, label, Page }: typeof pages[number]) {
         <img className="mascot" src={`${mascot}?v=20261224`} alt="" />
       </div>
     </section>
-    <Suspense fallback={<p role="status">加载中…</p>}><Page /></Suspense>
-  </main>
+    {id !== 'hunt' && <Suspense fallback={<p role="status">加载中…</p>}><Page /></Suspense>}
+  </>
+}
+
+function HuntSession() {
+  const active = !!useMatch('/hunt/')
+  const [visited, setVisited] = useState(false)
+  useEffect(() => { if (active) setVisited(true) }, [active])
+  if (!active && !visited) return null
+  return <Suspense fallback={active && <p role="status">加载中…</p>}><Hunt /></Suspense>
 }
 
 function App() {
-  return <BrowserRouter><Header /><Routes>
+  return <BrowserRouter><Header /><main><Routes>
     <Route path="/" element={<Navigate to="/tata/" replace />} />
     {pages.map(page => <Route key={page.id} path={`/${page.id}/`} element={<PageLayout {...page} />} />)}
     <Route path="/account/groups/" element={<PageLayout {...groups} />} />
     <Route path="*" element={<p>未找到页面。<Link to="/links/">返回友情链接</Link></p>} />
-  </Routes></BrowserRouter>
+  </Routes><HuntSession /></main></BrowserRouter>
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

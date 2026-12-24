@@ -7,8 +7,9 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, select
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import and_, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -150,7 +151,7 @@ def _settings(engine, query, verified, partial):
         for row in rows:
             if row.rank == 'S' or accepts_rank(row.rank):
                 owned[row.official_group_id].append({'world_id': row.world_id, 'rank': row.rank})
-        worlds = db.execute(select(World.id, World.name).where(
+        worlds = db.execute(select(World.id, World.name, World.area_id.label('area')).where(
             World.id.in_(delivery_worlds())).order_by(World.id))
         ranks = db.scalars(select(Monster.rank).distinct().order_by(Monster.rank))
         return {'groups': [{'id': str(row.id), 'role': 'owner', 'subscriptions': owned[row.id],
@@ -166,9 +167,24 @@ def _settings(engine, query, verified, partial):
 
 class Subscription(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid')
-    world_id: int = Field(gt=0, le=2**63 - 1)
+    world_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1)]] = Field(min_length=1, max_length=64)
     rank: str = Field(pattern=r'^[0-9]{0,15}S$')
     enabled: bool
+
+    @model_validator(mode='before')
+    @classmethod
+    def legacy_world(cls, value: object) -> object:
+        if isinstance(value, dict) and 'world_id' in value and 'world_ids' not in value:
+            value = value.copy()
+            value['world_ids'] = [value.pop('world_id')]
+        return value
+
+    @field_validator('world_ids')
+    @classmethod
+    def unique_worlds(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError('服务器编号重复')
+        return value
 
 
 @router.put('/{group_id}/subscriptions', dependencies=[Depends(require_origin)])
@@ -179,21 +195,30 @@ async def configure(request: Request, group_id: Annotated[int, Path(gt=0, le=2**
     return await run_in_threadpool(_write, request.app.state.engine, query, verified, group_id, body)
 
 
-def _write(engine, query, verified, group_id, body):
+def _write(engine, query, verified, group_id, body: Subscription):
     with session_scope(engine) as db:
         if not verified or db.execute(query.with_for_update()).one_or_none() not in verified:
             raise HTTPException(404, '无法管理此群', headers=HEADERS)
-        world = select(World.id).where(World.id == body.world_id)
+        worlds = select(func.count(World.id)).where(World.id.in_(body.world_ids))
         if body.enabled:
-            world = world.where(World.id.in_(delivery_worlds()))
-        if db.scalar(world) is None:
+            worlds = worlds.where(World.id.in_(delivery_worlds()))
+        if db.scalar(worlds) != len(body.world_ids):
             raise HTTPException(422, '服务器不可用', headers=HEADERS)
         if body.enabled and body.rank != 'S' and db.scalar(select(Monster.id).where(
                 Monster.rank == body.rank).limit(1)) is None:
             raise HTTPException(422, '狩猎等级不可用', headers=HEADERS)
-        row = db.get(HuntSubscription, (group_id, body.world_id, body.rank))
-        if row:
-            row.enabled = body.enabled
-        elif body.enabled:
-            db.add(HuntSubscription(official_group_id=group_id, **body.model_dump()))
+        if body.enabled:
+            subscriptions = insert(HuntSubscription).values([
+                dict(official_group_id=group_id, world_id=world_id, rank=body.rank, enabled=True)
+                for world_id in body.world_ids
+            ])
+            db.execute(subscriptions.on_conflict_do_update(
+                index_elements=[HuntSubscription.official_group_id, HuntSubscription.world_id, HuntSubscription.rank],
+                set_={'enabled': True}, where=~HuntSubscription.enabled,
+            ))
+        else:
+            db.execute(update(HuntSubscription).where(
+                HuntSubscription.official_group_id == group_id, HuntSubscription.world_id.in_(body.world_ids),
+                HuntSubscription.rank == body.rank, HuntSubscription.enabled,
+            ).values(enabled=False))
     return Response(status_code=204, headers=HEADERS)

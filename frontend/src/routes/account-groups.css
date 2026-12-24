@@ -6,8 +6,15 @@
 .group-bar, .group-sub { justify-content: space-between; }
 .group-bar { margin-bottom: 22px; }
 .group-settings { margin: 22px 0; padding: 20px; border-radius: 16px; background: color-mix(in srgb, var(--accent) 7%, transparent); align-items: end; }
-.group-settings label { display: grid; gap: 6px; flex: 1 1 160px; font-size: 14px; min-width: 0; }
-.group-settings [data-slot=select-trigger] { width: 100%; }
+.group-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; flex: 1 1 220px; font-size: 14px; min-width: 0; }
+.group-field > [data-slot=select-trigger], .group-field > .hunt-world { width: 100%; min-height: 44px; }
+.group-field > button:enabled:hover { border-color: var(--accent); }
+.group-settings .group-field .hunt-picker {
+  --hunt-accent: var(--accent);
+  --hunt-ink: color-mix(in srgb, var(--accent) 88%, black);
+  --hunt-tint: #eef8f7;
+}
+[data-theme=dark] .group-field .hunt-picker { --hunt-tint: #16363c; }
 .group-sub { border-top: 1px solid var(--line); padding: 14px 0; }
 .group-card { margin: 0 0 24px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 16px; overflow-wrap: anywhere; }
 .group-card .group-sub { padding: 0; border: 0; }
@@ -22,5 +29,5 @@
 .group-center button:disabled { opacity: .6; cursor: not-allowed; }
 @media (max-width: 600px) {
   .group-settings { padding: 14px; }
-  .group-settings label, .group-settings .group-action { flex-basis: 100%; }
+  .group-field, .group-settings .group-action { flex-basis: 100%; }
 }

@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { LoginRequired } from '../components/login-required'
 import { Choice } from '../components/ui/select'
+import { HuntWorlds, type World } from './huntWorlds'
 import './account-groups.css'
 
 type Subscription = { world_id: number; rank: string }
+type SubscriptionChange = { world_ids: number[]; rank: string; enabled: boolean }
 type Group = {
   id: string
   role: 'owner'
@@ -17,7 +19,7 @@ type Group = {
 }
 type Directory = {
   groups: Group[]
-  worlds: { id: number; name: string }[]
+  worlds: World[]
   ranks: string[]
   versions?: Record<string, string>
   partial?: boolean
@@ -47,7 +49,7 @@ function GroupCard({ group }: { group: Group }) {
 
 function Settings({ group, directory, busy, save }: {
   group: Group; directory: Directory; busy: boolean
-  save: (id: string, subscription: Subscription, enable: boolean) => Promise<string>
+  save: (id: string, change: SubscriptionChange) => Promise<string>
 }) {
   const { worlds, ranks } = directory
   function rankName(rank: string) {
@@ -55,36 +57,47 @@ function Settings({ group, directory, busy, save }: {
     const version = directory.versions?.[rank.slice(0, -1)]
     return version ? `${version} 版本 S 级` : rank
   }
-  const [world, setWorld] = useState(String(worlds[0]?.id ?? ''))
+  const [ids, setIds] = useState(() => worlds.length ? [worlds[0].id] : [])
   const [rank, setRank] = useState(ranks[0] ?? '')
   const [notice, setNotice] = useState('')
-  const enabled = group.subscriptions.some(s => String(s.world_id) === world && s.rank === rank)
+  const active = new Set<number>()
+  for (const s of group.subscriptions) if (s.rank === rank) active.add(s.world_id)
+  const pending = ids.filter(id => !active.has(id))
+  const multiple = ids.length > 1
+  const canSelect = worlds.length > 0 && ranks.length > 0
+  const summary = multiple
+    ? `所选 ${ids.length} 服中，${ids.length - pending.length} 服已开启此等级订阅。可在下方逐项关闭。`
+    : '可多选服务器，一次开启同一狩猎等级的订阅。'
 
-  async function change(subscription: Subscription, enable: boolean) {
+  async function change(request: SubscriptionChange) {
     setNotice('')
-    setNotice(await save(group.id, subscription, enable))
+    setNotice(await save(group.id, request))
   }
 
   return <>
     <h3>狩猎消息订阅</h3>
-    <p role="status">{notice || '不同服务器和狩猎等级的订阅可单独开关。'}</p>
-    {worlds.length && ranks.length ? <div className="group-settings">
-      <label>服务器<Choice label="服务器" value={world} onChange={setWorld} disabled={busy}
-        options={worlds.map(w => ({ value: String(w.id), label: w.name }))}/></label>
-      <label>狩猎等级<Choice label="狩猎等级" value={rank} onChange={setRank} disabled={busy}
+    <p role="status">{notice || (canSelect ? summary : '暂无可新增的订阅选项。')}</p>
+    {canSelect && <div className="group-settings">
+      <div className="group-field">服务器<HuntWorlds variant="field" worlds={worlds} ids={ids} busy={busy} disabled={busy}
+        onChange={next => { setIds(next); setNotice('') }}/></div>
+      <label className="group-field">狩猎等级<Choice label="狩猎等级" value={rank} disabled={busy}
+        onChange={next => { setRank(next); setNotice('') }}
         options={ranks.map(r => ({ value: r, label: rankName(r) }))}/></label>
-      <button className="group-action" disabled={busy} onClick={event => {
+      <button className="group-action" disabled={busy || (multiple && !pending.length)} onClick={event => {
         // A fast response can flip the action before the second click lands.
         if (event.detail > 1) return
-        change({ world_id: Number(world), rank }, !enabled)
+        if (pending.length) change({ world_ids: pending, rank, enabled: true })
+        else if (!multiple) change({ world_ids: ids, rank, enabled: false })
       }}>
-        {enabled ? '关闭所选订阅' : '开启订阅'}
+        {multiple ? (pending.length ? `开启 ${pending.length} 服订阅` : '所选均已开启')
+          : (pending.length ? '开启订阅' : '关闭所选订阅')}
       </button>
-    </div> : <p>暂无可新增的订阅选项。</p>}
+    </div>}
     {group.subscriptions.length ? group.subscriptions.map(s => {
       const label = `${worlds.find(w => w.id === s.world_id)?.name ?? `服务器 #${s.world_id}`} · ${rankName(s.rank)}`
       return <div key={`${s.world_id}:${s.rank}`} className="group-sub"><strong>{label}</strong>
-        <button className="group-action" aria-label={`关闭订阅：${label}`} disabled={busy} onClick={() => change(s, false)}>关闭订阅</button>
+        <button className="group-action" aria-label={`关闭订阅：${label}`} disabled={busy}
+          onClick={() => change({ world_ids: [s.world_id], rank: s.rank, enabled: false })}>关闭订阅</button>
       </div>
     }) : <p>这个群尚未开启狩猎订阅。</p>}
   </>
@@ -105,14 +118,14 @@ export default function GroupPage() {
     if (writing.current) recheck.current = true
     else setRevision(n => n + 1)
   }
-  async function save(id: string, subscription: Subscription, enable: boolean) {
+  async function save(id: string, request: SubscriptionChange) {
     if (writing.current) return ''
     writing.current = true
     setBusy(true)
     try {
       const response = await fetch(`${api}/${encodeURIComponent(id)}/subscriptions`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...subscription, enabled: enable }),
+        body: JSON.stringify(request),
       })
       if (response.status === 401 || denied[response.status]) {
         recheck.current = false
@@ -121,12 +134,14 @@ export default function GroupPage() {
         return ''
       }
       if (response.status !== 204) return '未能保存，请核对权限和订阅选项。'
-      const matches = (s: Subscription) => s.world_id === subscription.world_id && s.rank === subscription.rank
+      const { world_ids, rank, enabled } = request
       setDirectory(current => current && {
         ...current,
         groups: current.groups.map(group => {
-          if (group.id !== id || group.subscriptions.some(matches) === enable) return group
-          const subscriptions = enable ? [...group.subscriptions, subscription] : group.subscriptions.filter(s => !matches(s))
+          if (group.id !== id) return group
+          const subscriptions = enabled
+            ? group.subscriptions.concat(world_ids.map(world_id => ({ world_id, rank })))
+            : group.subscriptions.filter(s => s.rank !== rank || !world_ids.includes(s.world_id))
           return { ...group, subscriptions }
         }),
       })

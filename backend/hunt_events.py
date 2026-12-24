@@ -26,7 +26,7 @@ class HuntEvents:
         self.invalidate = invalidate
         self.ready = asyncio.Event()
         self.generation = 0
-        self.clients: dict[asyncio.Event, int] = {}
+        self.clients: dict[asyncio.Event, frozenset[int]] = {}
 
     @asynccontextmanager
     async def listen(self, engine: Engine):
@@ -80,14 +80,14 @@ class HuntEvents:
             return
         self.invalidate(world)
         for signal, subscribed in self.clients.items():
-            if world is None or world == subscribed:
+            if world is None or world in subscribed:
                 signal.set()
 
-    def subscribe(self, request: Request, world: int, generation: int) -> HuntStream:
+    def subscribe(self, request: Request, worlds: frozenset[int], generation: int) -> HuntStream:
         if not self.ready.is_set() or self.generation != generation or len(self.clients) >= _MAX_CLIENTS:
             raise HTTPException(503, "狩猎通知暂时不可用", headers=HEADERS)
         signal = asyncio.Event()
-        self.clients[signal] = world
+        self.clients[signal] = worlds
         return HuntStream(self, request, signal, generation)
 
 

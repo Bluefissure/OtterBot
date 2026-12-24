@@ -1,6 +1,7 @@
 import asyncio
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -19,6 +20,7 @@ from backend.web_account import require_user
 URL = '/api/account/groups'
 WRITE = URL + '/1/subscriptions'
 BODY = {'world_id': 2, 'rank': 'S', 'enabled': True}
+BATCH = {'world_ids': [2, 3], 'rank': 'S', 'enabled': True}
 GROUP = 'a' * 32
 
 
@@ -71,6 +73,81 @@ class GroupTests(unittest.TestCase):
         self.calls += 1
         return httpx.Response(200, json=self.result)
 
+    def add_worlds(self, *ids):
+        with self.engine.begin() as db:
+            db.execute(insert(World), [
+                dict(id=key, name=str(key), world_id=key + 100, area_id=2, group_id=1, alter_names='[]')
+                for key in ids
+            ])
+
+    def test_batch_input_rejected_before_qq(self):
+        for ids in ([], list(range(1, 66)), [2, 2], [0], [-1], [2**63], [True], [2.0], ['2'], [None], 2, None):
+            with self.subTest(ids=ids):
+                self.assertEqual(self.client.put(WRITE, json=BATCH | {'world_ids': ids}).status_code, 422)
+        for body in (BATCH | BODY, BODY | {'world_id': None}, {'rank': 'S', 'enabled': True},
+                     BATCH | {'rank': 'A'}, BATCH | {'enabled': 1}):
+            with self.subTest(body=body):
+                self.assertEqual(self.client.put(WRITE, json=body).status_code, 422)
+        self.assertEqual(self.calls, 0)
+
+    def test_full_batch_and_overlapping_retries_verify_once_per_request(self):
+        ids = list(range(2, 66))
+        self.add_worlds(*ids[1:])
+        for batch in (ids, ids, [3, 2]):
+            self.assertEqual(self.client.put(WRITE, json=BATCH | {'world_ids': batch}).status_code, 204)
+        self.assertEqual(self.calls, 3)
+        data = self.client.get(URL).json()
+        self.assertEqual(data['worlds'][1], {'id': 3, 'name': '3', 'area': 2})
+        self.assertEqual(data['groups'][0]['subscriptions'], [{'world_id': key, 'rank': 'S'} for key in ids])
+
+    def test_batch_validates_all_worlds_and_rank_before_changing_any(self):
+        self.add_worlds(3, 4)
+        with self.engine.begin() as db:
+            db.execute(update(World).where(World.id == 4).values(world_id=0))
+        self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 204)
+        for change in ({'world_ids': [3, 4]}, {'world_ids': [3, 999]}, {'rank': '90S'},
+                       {'world_ids': [2, 999], 'enabled': False}):
+            self.assertEqual(self.client.put(WRITE, json=BATCH | change).status_code, 422)
+        with self.engine.connect() as db:
+            self.assertEqual(db.execute(select(HuntSubscription.world_id, HuntSubscription.rank,
+                                               HuntSubscription.enabled)).all(), [(2, 'S', True)])
+
+    def test_batch_close_preserves_history_without_creating_disabled_rows(self):
+        self.add_worlds(3, 4)
+        self.assertEqual(self.client.put(WRITE, json=BATCH).status_code, 204)
+        with self.engine.begin() as db:
+            db.execute(insert(HuntSubscription).values(official_group_id=1, world_id=2, rank='90S', enabled=True))
+            db.execute(update(World).where(World.id == 3).values(world_id=0))
+        close = BATCH | {'world_ids': [2, 3, 4], 'enabled': False}
+        for _ in range(2):
+            self.assertEqual(self.client.put(WRITE, json=close).status_code, 204)
+        self.assertEqual(self.client.put(WRITE, json=BATCH | {'world_ids': [2]}).status_code, 204)
+        with self.engine.connect() as db:
+            self.assertCountEqual(db.execute(select(HuntSubscription.world_id, HuntSubscription.rank,
+                                                    HuntSubscription.enabled)).all(),
+                                  [(2, 'S', True), (2, '90S', True), (3, 'S', False)])
+
+    def test_concurrent_overlapping_batches_enable_each_world_once(self):
+        self.add_worlds(3, 4)
+        both_verified = asyncio.Event()
+        original = self.qq
+
+        async def verify(req):
+            response = original(req)
+            if req.method == 'GET':
+                if self.calls == 2:
+                    both_verified.set()
+                await asyncio.wait_for(both_verified.wait(), timeout=2)
+            return response
+
+        with patch.object(self, 'qq', verify), ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [pool.submit(self.client.put, WRITE, json=BATCH | {'world_ids': ids})
+                        for ids in ([2, 3], [3, 4])]
+            self.assertEqual([req.result(timeout=5).status_code for req in requests], [204, 204])
+        self.assertEqual(self.calls, 2)
+        self.assertEqual(self.client.get(URL).json()['groups'][0]['subscriptions'],
+                         [{'world_id': key, 'rank': 'S'} for key in (2, 3, 4)])
+
     def test_only_delivery_worlds_can_be_enabled_but_old_subscriptions_can_close(self):
         with self.engine.begin() as db:
             for key, game in [(3, 22), (4, 0), (5, -1)]:
@@ -79,7 +156,7 @@ class GroupTests(unittest.TestCase):
                 db.execute(insert(HuntSubscription).values(official_group_id=1, world_id=key,
                                                            rank='S', enabled=True))
         data = self.client.get(URL).json()
-        self.assertEqual(data['worlds'], [{'id': 2, 'name': '测试'}])
+        self.assertEqual(data['worlds'], [{'id': 2, 'name': '测试', 'area': 1}])
         self.assertEqual([data['versions'][r] for r in ('90', '100')], ['6.0', '7.0'])
         self.assertEqual([s['world_id'] for s in data['groups'][0]['subscriptions']], [3, 4, 5])
         for key in (3, 4, 5):
@@ -208,7 +285,8 @@ class GroupTests(unittest.TestCase):
             self.assertEqual(self.client.get(URL).json()['groups'], [])
             with self.engine.begin() as db:
                 db.execute(delete(QQIdentity).where(QQIdentity.kind == 'union'))
-            self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 404)
+            self.add_worlds(3)
+            self.assertEqual(self.client.put(WRITE, json=BATCH).status_code, 404)
         self.assertEqual(self.calls, 2)
         with self.engine.connect() as db:
             self.assertIsNone(db.scalar(select(HuntSubscription.enabled)))
