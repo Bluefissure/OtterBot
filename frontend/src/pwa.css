@@ -1,0 +1,21 @@
+.app-status:not(:empty) {
+  position: fixed;
+  z-index: 40;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90vw;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-radius: 16px;
+  background: #203f4e;
+  color: white;
+  box-shadow: 0 4px 16px #102f4226;
+  font-size: 14px;
+}
+.app-status button { color: #8af1dd; min-height: 36px; font-weight: 600; }
+.app-status button:last-child { color: inherit; }
+.app-status button:focus-visible { outline-color: white; }

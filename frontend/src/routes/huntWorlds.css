@@ -19,7 +19,8 @@
 .hunt-controls .hunt-world:enabled:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .hunt-picker button { display: inline-flex; align-items: center; justify-content: center; }
 .hunt-picker {
-  width: min(600px, 94vw); max-width: none; max-height: 90dvh; overflow: hidden; padding: 0; border: 1px solid var(--hunt-line);
+  width: min(600px, 94vw, var(--safe-width)); max-width: none; max-height: min(90dvh, var(--safe-height));
+  overflow: hidden; padding: 0; border: 1px solid var(--hunt-line);
   border-radius: 18px; background: white; color: inherit; font-size: 15px;
 }
 [data-theme=dark] .hunt-picker { background: #1c2b3c; }

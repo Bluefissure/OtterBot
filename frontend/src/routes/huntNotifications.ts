@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { notificationWorker } from '../pwa'
 
 export type HuntAlerts = {
   enabled: boolean
@@ -109,16 +110,7 @@ export function useHuntNotifications() {
     } catch {
       // Mobile browsers may only allow persistent notifications from a service worker.
       try {
-        const registration = await navigator.serviceWorker.register('/hunt-notify.js', { scope: '/hunt-notify/' })
-        const worker = registration.installing ?? registration.waiting
-        if (!registration.active && worker) {
-          await new Promise<void>((resolve, reject) => {
-            worker.addEventListener('statechange', () => {
-              if (worker.state === 'activated') resolve()
-              if (worker.state === 'redundant') reject()
-            })
-          })
-        }
+        const registration = await notificationWorker()
         if (allowed()) await registration.showNotification(title, options)
       } catch { failed() }
     }

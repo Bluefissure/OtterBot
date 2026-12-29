@@ -35,7 +35,10 @@
 .developer :is(input,textarea,[data-slot=select-trigger]) { color: inherit; background: var(--wash); padding: 10px; font: inherit; border: 1px solid var(--field-line); border-radius: 10px; }
 .developer [data-slot=select-trigger] { justify-content: space-between; }
 .developer form :is(input,textarea,[data-slot=select-trigger]) { width: 100%; margin-top: 6px; }
-.developer dialog { color: inherit; width: min(440px,92vw); padding: 26px; border: 0; border-radius: 22px; }
+.developer dialog {
+  color: inherit; width: min(440px, 92vw, var(--safe-width)); max-height: min(92dvh, var(--safe-height));
+  padding: 26px; border: 0; border-radius: 22px;
+}
 .developer dialog::backdrop { background: #101d38a8; }
 .developer dialog code { display: block; padding: 16px; border-radius: 10px; background: var(--wash); user-select: all; }
 @media (max-width: 720px) {

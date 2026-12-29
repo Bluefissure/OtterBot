@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useMatch, useSea
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react'
 import { ArrowUpRight, BookOpen, Coffee, Compass, Map, MessagesSquare, Moon, Search, Sparkles, Sun, X } from 'lucide-react'
 import './style.css'
+import { AppStatus, restorePage } from './pwa'
 
 function lazyPage(load: () => Promise<{ default: ComponentType }>) {
   return lazy(async () => {
@@ -57,13 +58,15 @@ function Header() {
   function toggleTheme() {
     const theme = dark ? 'light' : 'dark'
     document.documentElement.dataset.theme = theme
+    const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    if (bar) bar.content = theme === 'dark' ? '#1c2b3c' : '#ffffff'
     setDark(!dark)
     try {
       localStorage.setItem('otter-theme', theme)
     } catch { /* Keep the current theme even without storage. */ }
   }
   return <header><div className="wrap bar">
-    <Link className="brand" to="/"><img src="/tata.webp" alt="" />OtterBot<Sparkles size={16} /></Link>
+    <Link className="brand" to="/tata/"><img src="/tata.webp" alt="" />OtterBot<Sparkles size={16} /></Link>
     <nav className="primary" aria-label="主导航">
       {pages.slice(0, 5).map(({ id, title }) => <NavLink key={id} to={`/${id}/`}>{title}</NavLink>)}
     </nav>
@@ -137,8 +140,11 @@ function HuntSession() {
   return <Suspense fallback={active && <p role="status">加载中…</p>}><Hunt /></Suspense>
 }
 
+const resumeRoutes = [...pages.map(({ id }) => `/${id}/`), '/account/groups/', '/admin/']
+restorePage(resumeRoutes)
+
 function App() {
-  return <BrowserRouter><Header /><main><Routes>
+  return <BrowserRouter><Header /><AppStatus routes={resumeRoutes} /><main><Routes>
     <Route path="/" element={<Navigate to="/tata/" replace />} />
     {pages.map(page => <Route key={page.id} path={`/${page.id}/`} element={<PageLayout {...page} />} />)}
     <Route path="/account/groups/" element={<PageLayout {...groups} />} />
