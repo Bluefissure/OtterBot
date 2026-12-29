@@ -1,4 +1,4 @@
-"""Send only the fixed, short-lived administrator Web Push test."""
+"""Deliver encrypted hunt reports and administrator tests to browser push services."""
 
 import json
 import os
@@ -71,6 +71,22 @@ def validate_subscription(endpoint: str, p256dh: str, auth: str) -> bool:
 
 
 def send_test(endpoint: str, p256dh: str, auth: str) -> int:
+    return _send(endpoint, p256dh, auth, {'type': 'hunt-test'})
+
+
+def send_hunt(endpoint: str, p256dh: str, auth: str, *, key: str, killed: int, title: str, body: str) -> int:
+    return _send(endpoint, p256dh, auth, {
+        'type': 'hunt', 'key': key, 'killed': killed, 'title': title, 'body': body,
+    }, killed)
+
+
+def _send(endpoint: str, p256dh: str, auth: str, payload: dict, reported_at: int | None = None) -> int:
+    now = time.time()
+    # Queuing and slow deliveries spend the report's original 60-second budget.
+    if reported_at is not None and not 0 <= now - reported_at < _TTL:
+        return 0
+    expires = (reported_at if reported_at is not None else now) + _TTL
+    payload['expiresAt'] = int(expires * 1000)
     # Revalidate stored subscriptions at the network boundary, not just at intake.
     if not validate_subscription(endpoint, p256dh, auth):
         return 0
@@ -79,15 +95,18 @@ def send_test(endpoint: str, p256dh: str, auth: str) -> int:
         return 0
     key, subject = config
     host, _, token_path = endpoint.removeprefix('https://').partition('/')
-    now = time.time()
-    payload = {'type': 'hunt-test', 'expiresAt': int(now * 1000) + _TTL * 1000}
     try:
         headers = Vapid(key).sign({'aud': 'https://' + host, 'sub': subject, 'exp': int(now) + 3600})
-        headers.update({'Content-Type': 'application/octet-stream', 'Content-Encoding': 'aes128gcm', 'TTL': str(_TTL)})
+        headers.update({'Content-Type': 'application/octet-stream', 'Content-Encoding': 'aes128gcm'})
         pusher = WebPusher({'endpoint': endpoint, 'keys': {'p256dh': p256dh, 'auth': auth}})
-        body = pusher.encode(json.dumps(payload).encode(), 'aes128gcm')['body']
+        body = pusher.encode(json.dumps(payload, ensure_ascii=False).encode(), 'aes128gcm')['body']
         # Direct TLS: no ambient proxies, URL logging, redirects or response body reads.
         with closing(HTTPSConnection(host, timeout=5)) as connection:
+            connection.connect()
+            remaining = expires - time.time()
+            if remaining <= 0:
+                return 0
+            headers['TTL'] = str(min(_TTL, int(remaining)))
             connection.request('POST', '/' + token_path, body, headers)
             with connection.getresponse() as response:
                 return response.status

@@ -122,6 +122,24 @@ class PushSenderTests(unittest.TestCase):
         data = http_ece.decrypt(body, private_key=self.browser, auth_secret=bytes(range(16)))
         self.assertEqual(json.loads(data), {'type': 'hunt-test', 'expiresAt': 1_800_000_060_125})
 
+    def test_hunt_expires_from_report_time_not_dispatch_time(self):
+        now = 1_800_000_000
+        report = dict(key='1044:叹息海:沉思之物:1', title='幻影群岛 · 沉思之物 已触发', body='叹息海 · 1 线')
+        with patch('time.time', return_value=now + .5):
+            for timestamp in (now - 60, now + 1):
+                self.assertEqual(push_sender.send_hunt(APPLE + TOKEN, self.p256dh, self.auth,
+                                                       killed=timestamp, **report), 0)
+            self.connect.assert_not_called()
+            self.socket.makefile.return_value = io.BytesIO(b'HTTP/1.1 201 Created\r\n\r\n')
+            self.assertEqual(push_sender.send_hunt(APPLE + TOKEN, self.p256dh, self.auth,
+                                                   killed=now - 38, **report), 201)
+        head, body = b''.join(c.args[0] for c in self.socket.sendall.call_args_list).split(b'\r\n\r\n', 1)
+        self.assertIn(b'\r\nTTL: 21', head)
+        self.assertNotIn('沉思之物'.encode(), body)
+        data = http_ece.decrypt(body, private_key=self.browser, auth_secret=bytes(range(16)))
+        self.assertEqual(json.loads(data), {**report, 'type': 'hunt', 'killed': now - 38,
+                                            'expiresAt': (now + 22) * 1000})
+
     def test_no_redirects_retries_or_sensitive_output(self):
         output = io.StringIO()
         with redirect_stdout(output), redirect_stderr(output), self.assertNoLogs(level='DEBUG'):

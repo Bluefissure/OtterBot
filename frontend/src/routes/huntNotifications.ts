@@ -18,30 +18,50 @@ function claim(key: string, killed: number) {
   return true
 }
 
-export type NotificationAccess = NotificationPermission | 'unsupported'
+// Both delivery paths reserve the same target in the active worker, including across restarts.
+export function askWorker(worker: ServiceWorker, message: 'HUNT_PUSH_READY' | { type: 'hunt-claim'; key: string; killed: number }) {
+  return new Promise<boolean | undefined>(resolve => {
+    const { port1, port2 } = new MessageChannel()
+    function finish(value?: boolean) {
+      window.clearTimeout(timer)
+      port1.close()
+      resolve(value)
+    }
+    const timer = window.setTimeout(finish, 2000)
+    port1.onmessage = event => finish(event.data)
+    try { worker.postMessage(message, [port2]) } catch { finish() }
+  })
+}
+
+type NotificationAccess = NotificationPermission | 'unsupported'
 
 function permission(): NotificationAccess {
   return window.isSecureContext && 'Notification' in window ? Notification.permission : 'unsupported'
 }
 
-export function useHuntNotifications() {
+export function useHuntNotifications(checking: boolean, background: boolean, worker?: ServiceWorker) {
   const [access, setAccess] = useState(permission)
-  const [muted, setMuted] = useState(() => {
-    try { return localStorage.getItem('hunt-muted') === '1' } catch { return false }
+  const [preference, setPreference] = useState(() => {
+    try { return localStorage.getItem('hunt-muted') } catch { return null }
   })
   const [message, setMessage] = useState('')
   const [asking, setAsking] = useState(false)
-  const enabled = access === 'granted' && !muted
+  const enabled = access === 'granted' && !background &&
+    (preference === '0' || (!checking && preference === null))
+
+  function checkPermission(manual = false) {
+    const current = permission()
+    setAccess(current)
+    setMessage(manual && current === 'denied' ? '已重新检查，通知权限仍未开启。' : '')
+  }
 
   useEffect(() => {
-    if (access === 'unsupported') return
     let closed = false
     let status: PermissionStatus | undefined
-    function sync() { setAccess(permission()); setMessage('') }
+    function sync() { checkPermission() }
     function syncMute(event: StorageEvent) {
-      if (event.key === 'hunt-muted') setMuted(event.newValue === '1')
+      if (event.key === 'hunt-muted' || event.key === null) setPreference(event.newValue)
     }
-    window.addEventListener('focus', sync)
     window.addEventListener('storage', syncMute)
     navigator.permissions?.query({ name: 'notifications' }).then(result => {
       if (closed) return
@@ -50,7 +70,6 @@ export function useHuntNotifications() {
     }).catch(() => { /* Notification.permission remains available without Permissions API support. */ })
     return () => {
       closed = true
-      window.removeEventListener('focus', sync)
       window.removeEventListener('storage', syncMute)
       status?.removeEventListener('change', sync)
     }
@@ -63,20 +82,9 @@ export function useHuntNotifications() {
     return next
   }
 
-  async function toggle() {
-    setMessage('')
-    setAsking(true)
-    try {
-      const next = await requestAccess()
-      if (next !== 'granted') {
-        setMessage(next === 'denied' ? '请在浏览器的网站设置中允许通知。' : '尚未允许通知。')
-        return
-      }
-      setMuted(enabled)
-      try { localStorage.setItem('hunt-muted', enabled ? '1' : '0') } catch { /* Keep the tab setting. */ }
-    } catch {
-      setMessage('当前浏览器无法开启通知。')
-    } finally { setAsking(false) }
+  function setLocal(value: boolean) {
+    setPreference(value ? '0' : '1')
+    try { localStorage.setItem('hunt-muted', value ? '0' : '1') } catch { /* Keep the tab setting. */ }
   }
 
   const live = useRef(false)
@@ -88,28 +96,33 @@ export function useHuntNotifications() {
   const allowed = () => live.current && permission() === 'granted'
 
   async function notify(key: string, killed: number, title: string, options: NotificationOptions) {
-    const reserve = () => allowed() && claim(key, killed)
-    let claimed: boolean
-    try {
-      claimed = navigator.locks ? await navigator.locks.request(`hunt:${key}`, reserve) : reserve()
-    } catch { claimed = reserve() }
+    if (!allowed()) return
+    let claimed = worker && await askWorker(worker, { type: 'hunt-claim', key, killed })
+    if (claimed === undefined) {
+      // No compatible worker: local-only browsers still share claims between tabs.
+      const reserve = () => allowed() && claim(key, killed)
+      try {
+        claimed = navigator.locks ? await navigator.locks.request(`hunt:${key}`, reserve) : reserve()
+      } catch { claimed = reserve() }
+    }
     if (claimed && allowed()) await show(title, options)
   }
 
   async function test() {
-    if (!allowed()) {
-      setMessage(permission() === 'denied' ? '请在浏览器的网站设置中允许通知。' : '请先开启狩猎通知。')
-      return
-    }
     setAsking(true)
     setMessage('')
     try {
-      await show('狩猎时钟 · 测试通知', { body: '这是一条测试通知，不是狩猎报告。', tag: 'hunt:test' })
-    } finally { setAsking(false) }
+      // A one-off permission grant must not opt this device into ongoing alerts.
+      if (access === 'default' && preference === null) setLocal(false)
+      if (await requestAccess() !== 'granted') return setMessage('未获得系统通知权限，未发送测试通知。')
+      await show('狩猎时钟 · 前台测试', { body: '这是一条前台测试通知。', tag: 'hunt:test' })
+    } catch { setMessage('无法请求系统通知权限，请检查浏览器设置。') }
+    finally { setAsking(false) }
   }
 
   async function show(title: string, options: NotificationOptions) {
     function failed() { setMessage('系统通知发送失败，请检查浏览器和系统设置。') }
+    if (permission() !== 'granted') return checkPermission()
     try {
       const notice = new Notification(title, options)
       notice.onclick = () => { window.focus(); notice.close() }
@@ -118,9 +131,10 @@ export function useHuntNotifications() {
       // Mobile browsers may only allow persistent notifications from a service worker.
       try {
         const registration = await notificationWorker()
-        if (allowed()) await registration.showNotification(title, options)
+        if (allowed() || options.tag === 'hunt:test') await registration.showNotification(title, options)
       } catch { failed() }
     }
   }
-  return { access, requestAccess, supported: access !== 'unsupported', enabled, asking, message, toggle, notify, test }
+  return { access, requestAccess, supported: access !== 'unsupported', enabled, asking, message, setLocal, notify, test,
+    checkPermission, clearMessage: () => setMessage('') }
 }

@@ -3,7 +3,7 @@ import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useMatch, useSea
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react'
 import { ArrowUpRight, BookOpen, Coffee, Compass, Map, MessagesSquare, Moon, Search, Sparkles, Sun, X } from 'lucide-react'
 import './style.css'
-import { AppStatus, restorePage } from './pwa'
+import { AppStatus, restorePage, UpdateProvider } from './pwa'
 
 function lazyPage(load: () => Promise<{ default: ComponentType }>) {
   return lazy(async () => {
@@ -153,4 +153,4 @@ function App() {
   </Routes><HuntSession /></main></BrowserRouter>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<UpdateProvider><App /></UpdateProvider>)

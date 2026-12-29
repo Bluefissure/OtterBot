@@ -3,6 +3,7 @@
 import logging
 import smtplib
 import ssl
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from hashlib import sha256
@@ -12,10 +13,9 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from email_validator import EmailNotValidError, validate_email
 from fastapi import HTTPException, Request
-from sqlalchemy import delete
+from sqlalchemy import Connection, delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.orm import Session
 
 from backend.config import smtp_settings
 from backend.web_session import EmailCredential, RateLimit
@@ -62,16 +62,20 @@ def deliver(email: str, purpose: str, code: str) -> None:
         logging.getLogger(__name__).warning('Account email delivery failed')
 
 
-def throttle(request: Request, action: str, target: str) -> None:
-    # Commit separately: failed authentication must still spend its budget.
+def throttle(request: Request, action: str, target: str, *, connection: Connection | None = None) -> None:
     ip = request.client.host if request.client else 'unknown'
     now = datetime.now(UTC)
     limits = [('ip:' + ip, 30, 600), ('target:' + target, 8, 600)]
     if action == 'send':
         limits.extend([('minute:' + target, 1, 60), ('hour:' + target, 5, 3600), ('site', 200, 3600)])
-    with Session(request.app.state.engine) as db, db.begin():
+    elif action in ('push-subscribe', 'push-filters'):
+        # A shared campus IP may host many devices. Filter edits are more frequent than registration.
+        per_user = (30, 60) if action == 'push-filters' else (8, 600)
+        limits = [('ip:' + ip, 180, 60), ('target:' + target, *per_user)]
+    # Authentication commits separately even on failure; push edits spend only on actual changes.
+    with nullcontext(connection) if connection is not None else request.app.state.engine.begin() as db:
         db.execute(delete(RateLimit).where(RateLimit.expires_at <= now))
-        insert = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
+        insert = pg_insert if db.dialect.name == 'postgresql' else sqlite_insert
         for name, maximum, seconds in limits:
             statement = insert(RateLimit).values(key=digest(action + ':' + name), hits=1,
                                                   expires_at=now + timedelta(seconds=seconds))

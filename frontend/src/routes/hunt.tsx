@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router'
 import { ArrowDown, ArrowUp, Bell, BellRing, ChevronDown, RefreshCw, Search, Star, Telescope, X } from 'lucide-react'
-import { useHuntNotifications, type HuntAlerts } from './huntNotifications'
-import { HuntPush } from './huntPush'
+import type { HuntAlerts } from './huntNotifications'
+import { HuntPush, useHuntPush, type PushFilters } from './huntPush'
 import { HuntWorlds, type World } from './huntWorlds'
 import { LoginRequired } from '../components/login-required'
 import { Choice } from '../components/ui/select'
@@ -64,7 +64,7 @@ function targetKey(target: Target) {
 
 function useSnapshot(current: string, body: string, term: string, resolveWorlds: (ids: number[]) => void,
   requireLogin: () => void, alerts: HuntAlerts,
-  source: Source | '', activeOnly: boolean, active: boolean) {
+  source: Source | '', active: boolean) {
   const notify = useEffectEvent(alerts.notify)
   const updates = useRef(0)
   const generation = useRef(0)
@@ -127,38 +127,14 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
         const data: Snapshot = await response.json()
         if (stopped) return
         if (revision && alerts.enabled && previous && baseline === session && generation.current === session) {
-          let nowMs = data.now_ms
           const old = new Map(previous.targets.map(t => [targetKey(t), t]))
-          let changes = data.targets
-          // A kill moves a tracked row out of the active-only result.
-          if (activeOnly && old.size) {
-            const missing = new Set(old.keys())
-            for (const t of changes) missing.delete(targetKey(t))
-            if (missing.size) {
-              const check = await fetch('/api/hunt', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ world_ids: data.world_ids, source: source || undefined,
-                  favorites: missing.size <= 2048 ? [...missing] : undefined, stage: 'cooling' }),
-                signal: controller.signal, cache: 'no-store',
-              })
-              if (stopped) return
-              if (check.status === 401) { stopped = true; requireLogin(); return }
-              if (check.ok) {
-                const cooling: Snapshot = await check.json()
-                nowMs = cooling.now_ms
-                changes = changes.concat(cooling.targets)
-              }
-              if (stopped || generation.current !== session) return
-            }
-          }
           const latest = (item: Target) => source ? item.reports[source]?.killed ?? 0 :
             Math.max(...Object.values(item.reports).map(r => r.killed))
-          for (const t of changes) {
+          for (const t of data.targets) {
             const key = targetKey(t)
             const before = old.get(key)
-            if (!before) continue
             const killed = latest(t)
-            if (killed <= latest(before) || nowMs - killed * 1000 > 60000) continue
+            if (killed <= (before ? latest(before) : previous.now) || data.now_ms - killed * 1000 >= 60000) continue
             const line = t.instance === null ? '' : ` · ${t.instance} 线`
             const server = data.worlds.find(w => w.id === t.world_id)?.name
             void notify(key, killed, `${server ?? t.world_id} · ${t.name} 已触发`, {
@@ -203,7 +179,7 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
       window.clearTimeout(timer)
       controller?.abort()
     }
-  }, [current, body, term, watching, requireLogin, alerts.enabled, source, activeOnly])
+  }, [current, body, term, watching, requireLogin, alerts.enabled, source])
 
   useEffect(() => {
     setStreamState('connecting')
@@ -263,6 +239,7 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
   const catalog = snapshot?.data.world_ids.join(',') === current ? snapshot.data : undefined
   return {
     data: match?.data, offset: match?.offset, visible, streamState: error ? 'failed' : streamState,
+    canTest: snapshot?.data.can_test_notifications ?? false,
     catalog, worlds: snapshot?.data.worlds ?? [], error, busy, refresh,
   }
 }
@@ -283,6 +260,15 @@ export default function Hunt() {
   const active = !!useMatch('/hunt/')
   const [session, setSession] = useState<'idle' | 'watching' | 'denied'>('idle')
   const requireLogin = useCallback(() => setSession('denied'), [])
+  useEffect(() => {
+    function changed(event: StorageEvent) {
+      if (event.key !== 'otter-signed-in') return
+      if (event.newValue === '0') requireLogin()
+      else if (active) setSession('watching')
+    }
+    window.addEventListener('storage', changed)
+    return () => window.removeEventListener('storage', changed)
+  }, [active, requireLogin])
   useEffect(() => {
     if (active && session === 'idle') setSession('watching')
     if (!active && session === 'denied') setSession('idle')
@@ -326,22 +312,29 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
   }
   const term = query.trim()
   const favorites = onlyStars ? stars : null
-  const body = useMemo(() => {
+  const filters = useMemo<PushFilters>(() => {
     let keys: string[] | undefined
     if (favorites) {
       const selected = new Set(worldIds)
       keys = [...favorites].filter(key => selected.has(parseInt(key, 10))).slice(0, 2048)
     }
-    return JSON.stringify({
-      world_ids: worldIds.length ? worldIds : undefined, version: version || undefined, source: source || undefined,
-      stage: stage === '全部' ? undefined : stage === '触发期' ? 'active' : 'cooling',
-      query: term || undefined,
-      favorites: keys,
-    })
-  }, [worldIds, version, source, stage, term, favorites])
-  const alerts = useHuntNotifications()
-  const { data, catalog, worlds, error, busy, refresh, offset, visible, streamState } =
-    useSnapshot(current, body, term, chooseWorlds, requireLogin, alerts, source, stage === '触发期', active)
+    return { world_ids: worldIds, version: version || undefined, source: source || undefined,
+      query: term || undefined, favorites: keys }
+  }, [worldIds, version, source, term, favorites])
+  // Keep one notification baseline across stage tabs, including targets that just entered cooldown.
+  const body = useMemo(() => JSON.stringify({
+    ...filters, world_ids: filters.world_ids.length ? filters.world_ids : undefined,
+  }), [filters])
+  const alerts = useHuntPush(filters, active, requireLogin, () => refresh())
+  const { data, catalog, worlds, canTest, error, busy, refresh, offset, visible, streamState } =
+    useSnapshot(current, body, term, chooseWorlds, requireLogin, alerts, source, active)
+  function describe(scope: PushFilters) {
+    const ids = scope.world_ids
+    const first = worlds.find(world => world.id === ids[0])?.name ?? ids[0]
+    const servers = ids.length === 1 ? first : `${first} 等 ${ids.length} 服`
+    return [servers, scope.version, scope.source && sources[scope.source as Source],
+      scope.query && `“${scope.query}”`, scope.favorites && `仅收藏 ${scope.favorites.length} 条`].filter(Boolean).join(' · ')
+  }
   function chooseVersion(value: string) {
     if (!current) return
     const key = versionKey(worldIds)
@@ -367,11 +360,12 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
       const history = (Object.entries(target.reports) as [Source, Report][]).sort((a, b) => b[1].killed - a[1].killed)
       const latest = source ? history.find(([s]) => s === source) : history[0]
       if (!latest) continue
+      if (stage !== '全部' && (latest[1].spawn > data.now) !== (stage === '冷却中')) continue
       const server = data.world_ids.length > 1 ? names.get(target.world_id) ?? String(target.world_id) : ''
       rows.push({ target, id: targetKey(target), server, history, origin: latest[0], report: latest[1] })
     }
     return rows
-  }, [active, data, source])
+  }, [active, data, source, stage])
   const versionOptions = useMemo(() => {
     const available = new Set(catalog?.versions)
     if (version) available.add(version)
@@ -393,20 +387,17 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
           {streamState === 'live' ? '实时监听中' : streamState === 'retrying' ? '正在重连' :
             streamState === 'failed' ? '连接失败' : '正在连接'}
         </span>
-        {alerts.supported && <button type="button" className="hunt-alerts" aria-pressed={alerts.enabled}
-          disabled={alerts.asking} onClick={alerts.toggle} title="当前列表有新上报时发送系统通知">
-          {alerts.enabled ? <BellRing size={16}/> : <Bell size={16}/>}通知
-        </button>}
-        {alerts.supported && catalog?.can_test_notifications &&
-          <button type="button" disabled={alerts.asking} onClick={alerts.test}>测试通知</button>}
+        <button type="button" className="hunt-alerts" aria-pressed={alerts.enabled || alerts.live}
+          aria-expanded={alerts.open} aria-controls="hunt-notifications" onClick={() => alerts.setOpen(!alerts.open)}
+          title="设置前台或后台狩猎通知">
+          {alerts.enabled || alerts.live ? <BellRing size={16}/> : <Bell size={16}/>}通知
+        </button>
         <button type="button" disabled={busy} onClick={refresh} title="立即刷新" aria-label="立即刷新">
           <RefreshCw size={15}/>{busy ? '刷新中…' : '立即刷新'}
         </button>
       </div>
     </div>
-    {alerts.message && <div role="status" className="hunt-error">{alerts.message}</div>}
-    {catalog?.can_test_notifications && <HuntPush access={alerts.access} requestAccess={alerts.requestAccess}
-      requireLogin={requireLogin} refresh={refresh}/>}
+    <HuntPush push={alerts} admin={canTest} describe={describe}/>
     {error && <div role="alert" className="hunt-error">{error}
       <button onClick={refresh}>重试</button>{current && <button onClick={() => chooseWorlds([])}>恢复默认服</button>}
       <a href="https://xn--v9x.net/hunt/sonar/">访问旧站时钟</a>

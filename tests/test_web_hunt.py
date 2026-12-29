@@ -4,6 +4,7 @@ import unittest
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from importlib import import_module
+from time import time
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -26,7 +27,7 @@ from backend.email_auth import digest
 from backend.identity import User
 from backend.web_account import SESSION
 from backend.web_hunt import router
-from backend.web_session import WebSession
+from backend.web_session import PushSubscription, WebSession
 
 NOW = 1_800_000_000
 
@@ -447,6 +448,51 @@ class WebHuntPostgresTests(WebHuntTests):
                 db.exec_driver_sql(f"DROP SCHEMA {schema} CASCADE")
 
         return engine.execution_options(schema_translate_map={None: schema})
+
+    def test_committed_hunt_reaches_background_device_without_sse(self):
+        migration = import_module("backend.migrations.versions.0014_hunt_events")
+        with self.engine.begin() as db:
+            db.exec_driver_sql(f"SET LOCAL search_path TO {self.schema}")
+            Base.metadata.tables[PushSubscription.__tablename__].create(db)
+            db.execute(update(WebSession).where(WebSession.token_hash == digest("valid")).values(
+                issued_at=datetime.now(UTC) - timedelta(hours=1),
+            ))
+            db.execute(insert(PushSubscription).values(
+                id=uuid4(), session_hash=digest("valid"), endpoint="https://example.invalid/qa",
+                p256dh="test", auth="test", filters={"world_ids": [1044], "query": "沉思"},
+                tracking_since=datetime.now(UTC) - timedelta(minutes=5),
+            ))
+            with Operations.context(MigrationContext.configure(db)):
+                migration.upgrade()
+
+        async def exercise():
+            loop = asyncio.get_running_loop()
+            delivered = asyncio.Queue()
+
+            def send(endpoint, p256dh, auth, **report):
+                loop.call_soon_threadsafe(delivered.put_nowait, report)
+                return 201
+
+            with patch("backend.web_hunt.public_key", return_value="test"), \
+                    patch("backend.push_sender.send_hunt", side_effect=send):
+                async with asyncio.timeout(8), web_hunt.hunt_lifespan(self.app):
+                    hub = self.app.state.hunt.events
+                    await hub.ready.wait()
+                    self.assertFalse(hub.clients)
+                    now = int(time())
+                    with self.engine.begin() as db:
+                        db.execute(insert(HuntHistory), [
+                            dict(id=1, world_id=7, monster_id=1, instance_id=0, source="bird", time=now),
+                            dict(id=2, world_id=7, monster_id=1, instance_id=1, source="sonar", time=now),
+                            dict(id=3, world_id=7, monster_id=3, instance_id=1, source="bird", time=now),
+                        ])
+                    report = await delivered.get()
+                    self.assertEqual(report["key"], "1044:叹息海:沉思之物:1")
+                    self.assertEqual(report["killed"], now)
+                    self.assertIn("幻影群岛", report["title"])
+                    self.assertIn("已触发", report["title"])
+
+        asyncio.run(exercise())
 
     def test_committed_events_concurrent_readers_and_listener_recovery(self):
         migration = import_module("backend.migrations.versions.0014_hunt_events")

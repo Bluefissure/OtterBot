@@ -1,7 +1,8 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, text
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database import Base
@@ -18,12 +19,21 @@ class WebSession(Base):
 
 class PushSubscription(Base):
     __tablename__ = 'push_subscriptions'
+    __table_args__ = (
+        Index('ix_push_tracking_worlds', 'filters', postgresql_using='gin',
+              postgresql_ops={'filters': 'jsonb_path_ops'},
+              postgresql_where=text('tracking_since IS NOT NULL')).ddl_if(dialect='postgresql'),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     session_hash: Mapped[str] = mapped_column(ForeignKey('web_sessions.token_hash', ondelete='CASCADE'), unique=True)
     endpoint: Mapped[str] = mapped_column(String(2048), unique=True)
     p256dh: Mapped[str] = mapped_column(String(87))
     auth: Mapped[str] = mapped_column(String(22))
+    filters: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True).with_variant(JSON(none_as_null=True), 'sqlite'))
+    tracking_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recent: Mapped[dict] = mapped_column(JSONB().with_variant(JSON(), 'sqlite'), server_default=text("'{}'"))
 
 
 class EmailCredential(Base):

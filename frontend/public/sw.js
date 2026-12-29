@@ -62,18 +62,69 @@ self.addEventListener('install', event => {
   ).catch(error => console.warn('OtterBot static cache unavailable', error)))
 })
 
+// A worker can be stopped between two reports of the same kill. The read/write transaction
+// serializes reservations across workers and tabs; keep a memory fallback for restricted storage.
+const recent = new Map()
+function claim(key, killed) {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('otterbot-hunt', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('recent')
+    request.onerror = reject
+    request.onsuccess = () => {
+      const db = request.result
+      const tx = db.transaction('recent', 'readwrite')
+      const records = tx.objectStore('recent')
+      const last = records.get(key)
+      let reserved = false
+      last.onsuccess = () => {
+        reserved = !last.result || killed > last.result + 60
+        if (reserved) records.put(killed, key)
+      }
+      tx.oncomplete = () => resolve(reserved)
+      tx.onabort = reject
+      db.close()
+    }
+  }).catch(() => {
+    if (recent.has(key) && killed <= recent.get(key) + 60) return false
+    recent.set(key, killed)
+    return true
+  })
+}
+
+function validReport(payload) {
+  return typeof payload.key === 'string' && payload.key.length > 0 &&
+    Number.isSafeInteger(payload.killed) && payload.killed > 0
+}
+
 self.addEventListener('message', event => {
   if (event.data === 'SKIP_WAITING') event.waitUntil(self.skipWaiting())
+  const reply = event.ports?.[0]
+  if (!reply) return
+  if (event.data === 'HUNT_PUSH_READY') reply.postMessage(true)
+  if (event.data?.type === 'hunt-claim' && validReport(event.data)) {
+    event.waitUntil((async () => reply.postMessage(await claim(event.data.key, event.data.killed)))())
+  }
 })
 
 self.addEventListener('push', event => {
   let payload
   try { payload = event.data?.json() } catch { return }
-  if (payload?.type !== 'hunt-test' || !Number.isSafeInteger(payload.expiresAt) || payload.expiresAt <= Date.now()) return
-  event.waitUntil(self.registration.showNotification('狩猎时钟 · 后台推送测试', {
-    body: '这是一条后台测试通知，不是狩猎报告。',
-    icon: '/icon-192.png',
-  }))
+  if (!Number.isSafeInteger(payload?.expiresAt) || payload.expiresAt <= Date.now()) return
+  if (payload.type === 'hunt-test') {
+    event.waitUntil(self.registration.showNotification('狩猎时钟 · 后台推送测试', {
+      body: '这是一条后台测试通知。',
+      icon: '/icon-192.png',
+    }))
+    return
+  }
+  if (payload.type !== 'hunt' || !validReport(payload) || typeof payload.title !== 'string' ||
+      !payload.title.trim() || typeof payload.body !== 'string' || !payload.body.trim()) return
+  event.waitUntil((async () => {
+    if (!await claim(payload.key, payload.killed) || payload.expiresAt <= Date.now()) return
+    await self.registration.showNotification(payload.title, {
+      body: payload.body, tag: `hunt:${payload.key}`, icon: '/icon-192.png',
+    })
+  })())
 })
 
 self.addEventListener('activate', event => {

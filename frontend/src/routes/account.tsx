@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Fingerprint, KeyRound, LogOut, ShieldCheck, Users } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 import { loginReturn, rememberQQLogin, takeQQLogin } from '../login-return'
+import { UpdateButton } from '../pwa'
 import './account.css'
 
 type Binding = { kind: string; bound_at: string; key: string }
@@ -12,6 +13,10 @@ const errors: Record<string, string> = {
   provider: 'QQ 身份验证失败，请稍后重试。', conflict: '绑定信息已变更，请重新登录。',
 }
 const api = '/api/account/'
+
+function signalSession(signedIn: boolean) {
+  try { localStorage.setItem('otter-signed-in', signedIn ? '1' : '0') } catch { /* Other tabs recheck on focus. */ }
+}
 
 export default function AccountPage() {
   const [user, setUser] = useState<Account>()
@@ -31,12 +36,14 @@ export default function AccountPage() {
       if (result.ok) {
         const account: Account = await result.json()
         if (controller.signal.aborted) return
+        signalSession(true)
         if (target && account.bindings.some(binding => binding.kind === 'connect')) {
           location.replace(target)
           return
         }
         setUser(account)
       } else if (result.status === 401) {
+        signalSession(false)
         const status = await fetch(api + 'status', options)
         if (!status.ok) throw new Error()
         setAvailable(await status.json())
@@ -64,8 +71,10 @@ export default function AccountPage() {
     setFailure('')
     try {
       const response = await fetch(api + (everywhere ? 'logout?everywhere=true' : 'logout'), { method: 'POST' })
-      if (response.ok || response.status === 401) location.replace('/account/')
-      else setFailure('退出失败，请刷新页面后重试。')
+      if (response.ok || response.status === 401) {
+        signalSession(false)
+        location.replace('/account/')
+      } else setFailure('退出失败，请刷新页面后重试。')
     } catch { setFailure('网络连接失败，请刷新页面确认操作结果。') }
     finally { setBusy(false) }
   }
@@ -116,5 +125,6 @@ export default function AccountPage() {
         </div>
       </div>
     </> : !failure && <p role="status">正在读取账号状态…</p>}
+    <UpdateButton/>
   </section>
 }
