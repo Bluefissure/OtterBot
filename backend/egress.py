@@ -10,6 +10,11 @@ _GROUP = (
     (4, (2, 6), "graph.qq.com"),
     (21, (18, 19, 22), "api.bot.qq.com"),
 )
+_WEB_PUSH = (
+    (36, (34, 38), "web.push.apple.com"),
+    (52, (50, 54), "fcm.googleapis.com"),
+    (68, (66, 70), "updates.push.services.mozilla.com"),
+)
 _PUSH = (
     (3, (2,), "bots.qq.com"),
     (20, (18,), "api.sgroup.qq.com"),
@@ -59,8 +64,11 @@ async def _serve(prefix: str, listener: int, clients: tuple[int, ...], hostname:
         await server.serve_forever()
 
 
-async def _main(group: str, push: str) -> None:
+async def _main(group: str, push: str, web_push: bool) -> None:
     async with asyncio.TaskGroup() as tasks:
+        if web_push:
+            for route in _WEB_PUSH:
+                tasks.create_task(_serve(group, *route, 90))
         for prefix, routes, timeout in ((group, _GROUP, 90), (push, _PUSH, 90), (push, _FEEDS, None)):
             for route in routes:
                 tasks.create_task(_serve(prefix, *route, timeout))
@@ -70,5 +78,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("group")
     parser.add_argument("push")
+    parser.add_argument("--web-push", action="store_true")
     args = parser.parse_args()
-    asyncio.run(_main(args.group, args.push))
+    asyncio.run(_main(args.group, args.push, args.web_push))

@@ -66,6 +66,16 @@ self.addEventListener('message', event => {
   if (event.data === 'SKIP_WAITING') event.waitUntil(self.skipWaiting())
 })
 
+self.addEventListener('push', event => {
+  let payload
+  try { payload = event.data?.json() } catch { return }
+  if (payload?.type !== 'hunt-test' || !Number.isSafeInteger(payload.expiresAt) || payload.expiresAt <= Date.now()) return
+  event.waitUntil(self.registration.showNotification('狩猎时钟 · 后台推送测试', {
+    body: '这是一条后台测试通知，不是狩猎报告。',
+    icon: '/icon-192.png',
+  }))
+})
+
 self.addEventListener('activate', event => {
   event.waitUntil(self.clients.claim())
   if (!build) return

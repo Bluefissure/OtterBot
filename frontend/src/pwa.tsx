@@ -16,7 +16,10 @@ export function restorePage(routes: readonly string[]) {
 }
 
 const registration = import.meta.env.PROD && 'serviceWorker' in navigator
-  ? navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => null)
+  // Separate the worker from older CDN entries, even before their cache policy expires.
+  ? navigator.serviceWorker.register(`/sw.js?entry=${new URL(import.meta.url).pathname}`, {
+      scope: '/', updateViaCache: 'none',
+    }).catch(() => null)
   : null
 
 export async function notificationWorker() {
@@ -42,6 +45,27 @@ export function AppStatus({ routes }: { routes: readonly string[] }) {
   const { pathname } = useLocation()
   const [network, setNetwork] = useState(navigator.onLine ? '' : '当前离线，数据可能不是最新的')
   const [update, setUpdate] = useState<ServiceWorker | null>(null)
+  useEffect(() => {
+    // Background SSE and notification delivery are not user activity.
+    // The account page checks and refreshes its own session through /me.
+    let next = /^\/account\/?$/.test(location.pathname) ? Date.now() + 3_600_000 : 0
+    function renew() {
+      if (document.hidden || !navigator.onLine || Date.now() < next) return
+      next = Date.now() + 3_600_000
+      fetch('/api/account/renew', { method: 'POST', cache: 'no-store' })
+        .then(response => { if (response.status >= 500) next = Date.now() + 60_000 })
+        .catch(() => { next = Date.now() + 60_000 })
+    }
+    const stop = new AbortController()
+    for (const event of ['visibilitychange', 'pointerdown', 'keydown']) {
+      document.addEventListener(event, renew, { signal: stop.signal })
+    }
+    window.addEventListener('online', renew, { signal: stop.signal })
+    window.addEventListener('pageshow', renew, { signal: stop.signal })
+    renew()
+    return () => stop.abort()
+  }, [])
+
   useEffect(() => {
     const path = pathname.endsWith('/') ? pathname : `${pathname}/`
     if (standalone && routes.includes(path)) {

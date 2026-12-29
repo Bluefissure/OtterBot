@@ -91,12 +91,16 @@ locked = true
 dependencies = [
     "alembic>=1.16,<2",
     "argon2-cffi>=25.1,<26",
+    "cryptography>=47,<52",
     "email-validator>=2.2,<3",
     "fastapi>=0.120,<1",
+    "http-ece>=1.2.3,<2",
     "httpx>=0.28,<1",
     "Pillow>=13.0.0,<14",
     "psycopg[binary]>=3.3.9,<4",
     "pydantic-settings>=2.10,<3",
+    "py-vapid>=1.9.6,<2",
+    "pywebpush>=2.5,<3",
     "SQLAlchemy>=2.0,<3",
     "uvicorn>=0.35,<1",
 ]
@@ -132,7 +136,6 @@ dependencies = [
 [tool.hatch.envs.api-test]
 template = "api"
 extra-dependencies = [
-    "cryptography>=46,<52",
     "pydantic-ai-slim[mcp,openai,anthropic]>=2.83,<3",
     # aiofile 3.14 requires caio 1.0, with no wheel on the glibc 2.31 lock host.
     "aiofile>=3.12.3,<3.14",

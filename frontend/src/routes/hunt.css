@@ -39,6 +39,19 @@
 .hunt-sync button { color: var(--hunt-accent); min-height: 44px; padding-inline: 6px; }
 .hunt-sync button:disabled { opacity: .7; cursor: progress; }
 .hunt-sync button:enabled:hover, .hunt-error :is(a, button):hover, .hunt-empty button:hover { text-decoration: underline; }
+.hunt-push { margin: 0 var(--hunt-pad); color: var(--muted); font-size: 14px; }
+.hunt-push summary { width: fit-content; margin-left: auto; line-height: 44px; color: var(--hunt-accent); cursor: pointer; }
+.hunt-push summary:hover { text-decoration: underline; }
+.hunt-push > div {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 12px 16px;
+  background: var(--hunt-tint); border-radius: 12px; color: var(--hunt-ink);
+}
+.hunt-push [role=status] { flex: 1 1 18em; }
+.hunt-push fieldset { display: flex; flex-wrap: wrap; gap: 6px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.hunt-push button { min-height: 44px; padding: 0 10px; color: var(--hunt-accent); border-radius: 9px; font-weight: 600; }
+.hunt-push button:not(.hunt-revoke) { border: 1px solid var(--hunt-line); }
+.hunt-push button:enabled:hover { border-color: currentColor; text-decoration: underline; }
+.hunt-push button:disabled { opacity: .65; cursor: progress; }
 .hunt-filters { justify-content: space-between; padding: 0 var(--hunt-pad); }
 .hunt .hunt-tabs { gap: clamp(16px, 2.2vw, 40px); }
 .hunt-tabs button { position: relative; font-size: 17px; font-weight: 600; color: var(--muted); white-space: nowrap; padding: 20px 0; }

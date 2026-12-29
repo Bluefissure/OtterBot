@@ -119,11 +119,12 @@ class MqttListener:
                     self._fail("MQTT connection failed: rc=%s", rc)
                     return
                 reason = f"rc={rc}"
-            except (ssl.SSLCertVerificationError, mqtt.WebsocketConnectionError) as exc:
-                # Paho doesn't expose the HTTP status of a denied WebSocket upgrade.
+            except ssl.SSLCertVerificationError as exc:
                 self._fail("MQTT connection rejected: %s", type(exc).__name__)
                 return
-            except OSError as exc:
+            except (OSError, mqtt.WebsocketConnectionError) as exc:
+                # Paho also raises WebsocketConnectionError for EOF during upgrade,
+                # before MQTT authentication. Only CONNACK/SUBACK prove broker refusal.
                 reason = type(exc).__name__
             if self._stopped.is_set():
                 return

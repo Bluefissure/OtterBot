@@ -18,7 +18,9 @@ function claim(key: string, killed: number) {
   return true
 }
 
-function permission() {
+export type NotificationAccess = NotificationPermission | 'unsupported'
+
+function permission(): NotificationAccess {
   return window.isSecureContext && 'Notification' in window ? Notification.permission : 'unsupported'
 }
 
@@ -54,13 +56,18 @@ export function useHuntNotifications() {
     }
   }, [access])
 
+  async function requestAccess() {
+    const current = permission()
+    const next = current === 'default' ? await Notification.requestPermission() : current
+    setAccess(next)
+    return next
+  }
+
   async function toggle() {
     setMessage('')
     setAsking(true)
     try {
-      const current = permission()
-      const next = current === 'default' ? await Notification.requestPermission() : current
-      setAccess(next)
+      const next = await requestAccess()
       if (next !== 'granted') {
         setMessage(next === 'denied' ? '请在浏览器的网站设置中允许通知。' : '尚未允许通知。')
         return
@@ -115,5 +122,5 @@ export function useHuntNotifications() {
       } catch { failed() }
     }
   }
-  return { supported: access !== 'unsupported', enabled, asking, message, toggle, notify, test }
+  return { access, requestAccess, supported: access !== 'unsupported', enabled, asking, message, toggle, notify, test }
 }

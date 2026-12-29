@@ -243,8 +243,10 @@ class AccountTests(unittest.TestCase):
     def test_qq_requires_recent_login_and_unexpired_bind(self):
         self.authorize()
         with Session(self.engine) as db:
-            db.execute(update(WebSession).values(expires_at=datetime.now(UTC) + timedelta(hours=1)))
+            db.execute(update(WebSession).values(issued_at=datetime.now(UTC) - timedelta(days=6),
+                                                 expires_at=datetime.now(UTC) + timedelta(days=1)))
             db.commit()
+        self.assertEqual(self.client.post('renew', headers=HEADERS).status_code, 204)
         self.assertEqual(self.post('email/request', email='test@example.com', purpose='attach').status_code, 403)
         self.post('logout')
         login = self.register()
@@ -254,6 +256,44 @@ class AccountTests(unittest.TestCase):
             db.commit()
         self.assertEqual(self.authorize('free', url=url).headers['location'], '/account/?error=state')
         self.assertEqual(self.client.get('me').json()['bindings'], [])
+
+    def test_session_slides_without_replacing_login(self):
+        response = self.authorize()
+        self.assertIn('Max-Age=2592000', response.headers['set-cookie'])
+        token = self.client.cookies[SESSION]
+        self.assertNotIn('set-cookie', self.client.post('renew', headers=HEADERS).headers)
+        now = datetime.now(UTC)
+        # A migrated, still-valid seven-day login gets the new limit on first use.
+        with Session(self.engine) as db, db.begin():
+            db.execute(update(WebSession).values(issued_at=now - timedelta(days=5), expires_at=now + timedelta(days=2)))
+        self.assertEqual(self.client.post('renew').status_code, 403)
+        renewed = self.client.post('renew', headers=HEADERS)
+        self.assertEqual(renewed.status_code, 204)
+        self.assertIn('Max-Age=2592000', renewed.headers['set-cookie'])
+        self.assertEqual(self.client.cookies[SESSION], token)
+        info = self.client.get('me')
+        self.assertNotIn('set-cookie', info.headers)
+        self.assertGreaterEqual(datetime.fromisoformat(info.json()['expires_at']), now + timedelta(days=30))
+        self.post('logout')
+        self.client.cookies.set(SESSION, token, domain='v2.xn--v9x.net', path='/')
+        self.assertEqual(self.client.post('renew', headers=HEADERS).status_code, 401)
+
+    def test_session_absolute_limit_and_expiry(self):
+        self.authorize()
+        now = datetime.now(UTC)
+        with Session(self.engine) as db, db.begin():
+            db.execute(update(WebSession).values(issued_at=now - timedelta(days=179), expires_at=now + timedelta(hours=5)))
+        result = self.client.get('me')
+        end = datetime.fromisoformat(result.json()['expires_at'])
+        self.assertEqual(end, now + timedelta(days=1))
+        self.assertRegex(result.headers['set-cookie'], r'Max-Age=86[0-4][0-9]{2};')
+        self.assertNotIn('set-cookie', self.client.post('renew', headers=HEADERS).headers)
+        with Session(self.engine) as db, db.begin():
+            db.execute(update(WebSession).values(expires_at=now - timedelta(seconds=1)))
+        expired = self.client.post('renew', headers=HEADERS)
+        self.assertEqual(expired.status_code, 401)
+        self.assertNotIn('set-cookie', expired.headers)
+        self.assertEqual(self.client.get('me').status_code, 401)
 
     def test_bridge_login_and_binding(self):
         self.enterContext(patch.dict(os.environ, BRIDGE))

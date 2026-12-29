@@ -74,6 +74,8 @@
 				}
 			}
 		}
+		@worker path /sw.js /hunt-notify.js
+		header @worker Cache-Control "no-store"
 		handle @spa {
 			request_header -If-None-Match
 			request_header -If-Modified-Since

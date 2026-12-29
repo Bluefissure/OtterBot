@@ -12,7 +12,18 @@ class WebSession(Base):
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class PushSubscription(Base):
+    __tablename__ = 'push_subscriptions'
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    session_hash: Mapped[str] = mapped_column(ForeignKey('web_sessions.token_hash', ondelete='CASCADE'), unique=True)
+    endpoint: Mapped[str] = mapped_column(String(2048), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(87))
+    auth: Mapped[str] = mapped_column(String(22))
 
 
 class EmailCredential(Base):

@@ -1,0 +1,96 @@
+"""Send only the fixed, short-lived administrator Web Push test."""
+
+import json
+import os
+import re
+import time
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from contextlib import closing
+from http.client import HTTPException, HTTPSConnection
+from pathlib import Path
+
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from email_validator import validate_email
+from http_ece import ECEException
+from py_vapid import Vapid, VapidException
+from pywebpush import WebPusher, WebPushException
+
+
+_TTL = 60
+# Match the raw browser URL, before any normalization. Only fixed TLS egress hosts
+# and provider-specific, single-token paths; no ports, escapes or query strings.
+_ENDPOINT = re.compile(
+    r'https://(?:web\.push\.apple\.com/'
+    r'|fcm\.googleapis\.com/(?:fcm/send|wp)/(?:[A-Za-z0-9_-]+:)?'
+    r'|updates\.push\.services\.mozilla\.com/wpush/v2/)'
+    r'[A-Za-z0-9_-]{32,}'
+)
+
+
+def _config() -> tuple[ec.EllipticCurvePrivateKey, str] | None:
+    path = os.getenv('VAPID_PRIVATE_KEY_FILE')
+    subject = os.getenv('VAPID_SUBJECT', '')
+    if not path or not subject.startswith('mailto:') or not subject.isascii():
+        return None
+    try:
+        validate_email(subject[7:], check_deliverability=False, allow_smtputf8=False)
+        key = serialization.load_pem_private_key(Path(path).read_bytes(), password=None)
+    except (OSError, TypeError, ValueError, UnsupportedAlgorithm):
+        return None
+    if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP256R1):
+        return None
+    return key, subject
+
+
+def _encode(value: bytes) -> str:
+    return urlsafe_b64encode(value).rstrip(b'=').decode('ascii')
+
+
+def public_key() -> str | None:
+    config = _config()
+    if config is None:
+        return None
+    key, _ = config
+    return _encode(key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+
+
+def validate_subscription(endpoint: str, p256dh: str, auth: str) -> bool:
+    if len(endpoint) > 2048 or not _ENDPOINT.fullmatch(endpoint) or len(p256dh) != 87 or len(auth) != 22:
+        return False
+    try:
+        point = urlsafe_b64decode(p256dh + '=')
+        secret = urlsafe_b64decode(auth + '==')
+        if _encode(point) != p256dh or _encode(secret) != auth:
+            return False
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), point)
+    except ValueError:
+        return False
+    return True
+
+
+def send_test(endpoint: str, p256dh: str, auth: str) -> int:
+    # Revalidate stored subscriptions at the network boundary, not just at intake.
+    if not validate_subscription(endpoint, p256dh, auth):
+        return 0
+    config = _config()
+    if config is None:
+        return 0
+    key, subject = config
+    host, _, token_path = endpoint.removeprefix('https://').partition('/')
+    now = time.time()
+    payload = {'type': 'hunt-test', 'expiresAt': int(now * 1000) + _TTL * 1000}
+    try:
+        headers = Vapid(key).sign({'aud': 'https://' + host, 'sub': subject, 'exp': int(now) + 3600})
+        headers.update({'Content-Type': 'application/octet-stream', 'Content-Encoding': 'aes128gcm', 'TTL': str(_TTL)})
+        pusher = WebPusher({'endpoint': endpoint, 'keys': {'p256dh': p256dh, 'auth': auth}})
+        body = pusher.encode(json.dumps(payload).encode(), 'aes128gcm')['body']
+        # Direct TLS: no ambient proxies, URL logging, redirects or response body reads.
+        with closing(HTTPSConnection(host, timeout=5)) as connection:
+            connection.request('POST', '/' + token_path, body, headers)
+            with connection.getresponse() as response:
+                return response.status
+    except (OSError, HTTPException, ValueError, UnsupportedAlgorithm, VapidException, WebPushException, ECEException):
+        # Exceptions and provider responses may contain capability URLs or credentials.
+        return 0

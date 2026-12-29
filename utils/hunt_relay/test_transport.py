@@ -65,16 +65,38 @@ class TransportTests(unittest.TestCase):
                 self.assertEqual(len(logs.output), 1)
                 client.connect.assert_called_once()
 
-    def test_invalid_certificate_or_upgrade_stops_without_logging_connection_details(self):
-        for error in (ssl.SSLCertVerificationError, mqtt.WebsocketConnectionError):
-            with self.subTest(error=error):
-                listener, client = self.listener(recover=True)
-                client.connect.side_effect = error("private-url")
-                with patch.object(listener._stopped, "wait", side_effect=AssertionError), \
-                        self.assertLogs("utils.hunt_relay.transport", "ERROR") as logs:
-                    self.assertEqual(listener.run(), 1)
-                self.assertNotIn("private-url", str(logs.output))
-                client.connect.assert_called_once()
+    def test_invalid_certificate_stops_without_logging_connection_details(self):
+        listener, client = self.listener(recover=True)
+        client.connect.side_effect = ssl.SSLCertVerificationError("private-url")
+        with patch.object(listener._stopped, "wait", side_effect=AssertionError), \
+                self.assertLogs("utils.hunt_relay.transport", "ERROR") as logs:
+            self.assertEqual(listener.run(), 1)
+        self.assertNotIn("private-url", str(logs.output))
+        client.connect.assert_called_once()
+
+    def test_upgrade_failure_after_connection_loss_resubscribes_and_receives(self):
+        events = []
+        listener, client = self.listener(handler=events.append, recover=True)
+        upgrade_error = mqtt.WebsocketConnectionError("private-url")
+        client.connect.side_effect = [upgrade_error, 0, upgrade_error, upgrade_error, 0]
+
+        def receive():
+            client.on_connect(client, None, {}, 0)
+            client.on_subscribe(client, None, 7, (0,))
+            if client.subscribe.call_count == 1:
+                return mqtt.MQTT_ERR_CONN_LOST
+            client.on_message(client, None, SimpleNamespace(
+                topic="h/101/1044/13150", payload=b'{"c":{"x":100,"y":200}}'))
+            return mqtt.MQTT_ERR_SUCCESS
+
+        client.loop_forever.side_effect = receive
+        with patch.object(listener._stopped, "wait", return_value=False) as wait, \
+                self.assertLogs("utils.hunt_relay.transport", "WARNING") as logs:
+            self.assertEqual(listener.run(), 0)
+        self.assertEqual(wait.call_args_list, [call(1), call(1), call(2), call(4)])
+        self.assertEqual(client.subscribe.call_args_list, [call("h/+/+/+")] * 2)
+        self.assertEqual([event.target_id for event in events], [13150])
+        self.assertNotIn("private-url", str(logs.output))
 
     def test_stop_during_backoff_prevents_second_connection(self):
         listener, client = self.listener(recover=True)

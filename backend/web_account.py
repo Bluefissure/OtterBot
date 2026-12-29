@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, SecretStr
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -27,7 +27,9 @@ from backend.web_session import Challenge, EmailCredential, WebSession
 router = APIRouter(prefix="/account")
 SESSION = "__Host-otter_session"
 STATE = "__Host-otter_state"
-TTL = 7 * 86400
+TTL = timedelta(days=30)
+MAX_SESSION = timedelta(days=180)
+RENEW_INTERVAL = timedelta(hours=1)
 QQ = "https://graph.qq.com/oauth2.0/"
 HEADERS = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
 
@@ -132,9 +134,42 @@ def _issue(db: Session, user_id: UUID, request: Request, response: Response) -> 
         (WebSession.expires_at <= func.now()) |
         (WebSession.token_hash == _hash(request.cookies.get(SESSION, "")))
     ))
-    db.add(WebSession(token_hash=_hash(token), user_id=user_id,
-                      expires_at=datetime.now(UTC) + timedelta(seconds=TTL)))
-    response.set_cookie(SESSION, token, max_age=TTL, secure=True, httponly=True)
+    now = datetime.now(UTC)
+    db.add(WebSession(token_hash=_hash(token), user_id=user_id, issued_at=now, expires_at=now + TTL))
+    response.set_cookie(SESSION, token, max_age=int(TTL.total_seconds()), secure=True, httponly=True)
+
+
+def _renew(request: Request, response: Response, session: WebSession) -> datetime:
+    now = datetime.now(UTC)
+    # SQLite in account tests returns naive UTC, PostgreSQL returns aware timestamps.
+    issued = session.issued_at
+    current = session.expires_at
+    if issued.tzinfo is None:
+        issued = issued.replace(tzinfo=UTC)
+        current = current.replace(tzinfo=UTC)
+    deadline = issued + MAX_SESSION
+    expires = min(now + TTL, deadline)
+    if current >= expires or (expires < deadline and expires - current < RENEW_INTERVAL):
+        return current
+    # Compare-and-set: a concurrent logout must never resurrect this login.
+    with request.app.state.engine.begin() as db:
+        changed = db.scalar(update(WebSession).where(
+            WebSession.token_hash == session.token_hash,
+            WebSession.expires_at == session.expires_at,
+            WebSession.expires_at > func.now(),
+        ).values(expires_at=expires).returning(WebSession.expires_at))
+    if changed is None:
+        return _session(request).expires_at
+    response.set_cookie(SESSION, request.cookies[SESSION], max_age=int((expires - now).total_seconds()),
+                        secure=True, httponly=True)
+    return expires
+
+
+@router.post("/renew", dependencies=[Depends(require_origin)], status_code=204)
+def renew(request: Request, response: Response):
+    response.headers.update(HEADERS)
+    if request.cookies.get(SESSION):
+        _renew(request, response, _session(request))
 
 
 @router.get("/callback")
@@ -204,6 +239,7 @@ def _binding_key(row: QQIdentity) -> str:
 @router.get("/me")
 def me(request: Request, response: Response):
     session = _session(request)
+    expires_at = _renew(request, response, session)
     response.headers.update(HEADERS)
     with Session(request.app.state.engine) as db:
         bindings = db.scalars(select(QQIdentity).where(QQIdentity.user_id == session.user_id)
@@ -211,7 +247,7 @@ def me(request: Request, response: Response):
         credential = db.get(EmailCredential, session.user_id)
         return {**status(response), "email": credential.email if credential else None,
                 "is_admin": str(session.user_id) in web_admin_ids(),
-                "id": session.user_id, "expires_at": session.expires_at, "bindings": [
+                "id": session.user_id, "expires_at": expires_at, "bindings": [
             {"kind": row.kind, "issuer": row.issuer, "bound_at": row.bound_at,
              "key": _binding_key(row)} for row in bindings
         ]}
@@ -249,7 +285,8 @@ def _challenge(request: Request, purpose: str, email: str, db: Session) -> tuple
         session_key = _hash(request.cookies.get(SESSION, ""))
         session = db.scalar(select(WebSession).where(
             WebSession.token_hash == session_key,
-            WebSession.expires_at > datetime.now(UTC) + timedelta(seconds=TTL - 900),
+            WebSession.expires_at > func.now(),
+            WebSession.issued_at > datetime.now(UTC) - timedelta(minutes=15),
         ).with_for_update())
         if not session or db.get(EmailCredential, session.user_id):
             raise HTTPException(403, "请重新使用 QQ 登录后再绑定邮箱")

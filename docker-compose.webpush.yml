@@ -1,0 +1,41 @@
+# Optional overlay for docker-compose.prod.yml only. No new public listeners.
+x-web-push: &web-push
+  environment:
+    VAPID_PRIVATE_KEY_FILE: /run/secrets/webpush.pem
+    VAPID_SUBJECT: ${VAPID_SUBJECT:?Set the Web Push contact mailto URI}
+  volumes:
+    - type: bind
+      source: /etc/otterbot/secrets/webpush.pem
+      target: /run/secrets/webpush.pem
+      read_only: true
+      bind:
+        create_host_path: false
+  extra_hosts:
+    - "web.push.apple.com:${GROUP_NET:-10.217.63}.36"
+    - "fcm.googleapis.com:${GROUP_NET:-10.217.63}.52"
+    - "updates.push.services.mozilla.com:${GROUP_NET:-10.217.63}.68"
+
+services:
+  api:
+    <<: *web-push
+    networks:
+      apple: {ipv4_address: "${GROUP_NET:-10.217.63}.34"}
+      fcm: {ipv4_address: "${GROUP_NET:-10.217.63}.50"}
+      mozilla: {ipv4_address: "${GROUP_NET:-10.217.63}.66"}
+  api-green:
+    <<: *web-push
+    networks:
+      apple: {ipv4_address: "${GROUP_NET:-10.217.63}.38"}
+      fcm: {ipv4_address: "${GROUP_NET:-10.217.63}.54"}
+      mozilla: {ipv4_address: "${GROUP_NET:-10.217.63}.70"}
+  egress:
+    command: [python, -m, backend.egress, "${GROUP_NET:-10.217.63}", "${PUSH_NET:-10.217.64}", --web-push]
+    networks:
+      apple: {ipv4_address: "${GROUP_NET:-10.217.63}.36"}
+      fcm: {ipv4_address: "${GROUP_NET:-10.217.63}.52"}
+      mozilla: {ipv4_address: "${GROUP_NET:-10.217.63}.68"}
+
+networks:
+  apple: {internal: true, ipam: {config: [{subnet: "${GROUP_NET:-10.217.63}.32/28"}]}}
+  fcm: {internal: true, ipam: {config: [{subnet: "${GROUP_NET:-10.217.63}.48/28"}]}}
+  mozilla: {internal: true, ipam: {config: [{subnet: "${GROUP_NET:-10.217.63}.64/28"}]}}

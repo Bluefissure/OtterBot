@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState
 import { useMatch } from 'react-router'
 import { ArrowDown, ArrowUp, Bell, BellRing, ChevronDown, RefreshCw, Search, Star, Telescope, X } from 'lucide-react'
 import { useHuntNotifications, type HuntAlerts } from './huntNotifications'
+import { HuntPush } from './huntPush'
 import { HuntWorlds, type World } from './huntWorlds'
 import { LoginRequired } from '../components/login-required'
 import { Choice } from '../components/ui/select'
@@ -404,6 +405,8 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
       </div>
     </div>
     {alerts.message && <div role="status" className="hunt-error">{alerts.message}</div>}
+    {catalog?.can_test_notifications && <HuntPush access={alerts.access} requestAccess={alerts.requestAccess}
+      requireLogin={requireLogin} refresh={refresh}/>}
     {error && <div role="alert" className="hunt-error">{error}
       <button onClick={refresh}>重试</button>{current && <button onClick={() => chooseWorlds([])}>恢复默认服</button>}
       <a href="https://xn--v9x.net/hunt/sonar/">访问旧站时钟</a>

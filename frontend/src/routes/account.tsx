@@ -109,10 +109,10 @@ export default function AccountPage() {
         <div>
           <h3><ShieldCheck/>登录安全</h3>
           {user ? <>
-            <p>本次登录有效至 {new Date(user.expires_at).toLocaleString('zh-CN')}。在公共设备上使用后，请及时退出。</p>
+            <p>当前有效至 {new Date(user.expires_at).toLocaleString('zh-CN')}。使用时自动续期，登录满 180 天需重新验证。在公共设备上使用后，请及时退出。</p>
             <div className="acct-actions"><button disabled={busy} onClick={() => logout()}><LogOut size={17}/>退出登录</button>
               <button disabled={busy} onClick={() => logout(true)}>退出所有设备</button></div>
-          </> : <p>登录有效期为 7 天。你可以单独退出当前设备，也可以一次退出所有设备。</p>}
+          </> : <p>登录后 30 天内有效，使用时自动续期，最长 180 天。你可以单独退出当前设备，也可以一次退出所有设备。</p>}
         </div>
       </div>
     </> : !failure && <p role="status">正在读取账号状态…</p>}
