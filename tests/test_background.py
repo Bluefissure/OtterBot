@@ -51,6 +51,15 @@ class EnvironmentTests(unittest.TestCase):
                     POSTGRES_USER='relay', POSTGRES_PASSWORD='literal-${POSTGRES_USER}',
                     POSTGRES_DB='hunts', POSTGRES_HOST='db', **expected))
 
+    def test_database_switch_overrides_only_the_role_database(self):
+        (self.directory / 'sonar.env').write_text(_DB)
+        for database in ('otterbot', 'stage'):
+            with self.subTest(database=database), patch.dict(os.environ, OTTER_DB_NAME=database, clear=True):
+                bg._load_environment('sonar')
+                self.assertEqual(os.environ['POSTGRES_DB'], database)
+                self.assertEqual(os.environ['POSTGRES_USER'], 'relay')
+                self.assertNotIn('OTTER_DB_NAME', os.environ)
+
     def test_separate_group_credentials_do_not_override_db_or_leak_to_bird(self):
         (self.directory / 'group-worker.env').write_text(_DB)
         qq = self.directory / 'group-qq.env'
@@ -116,7 +125,7 @@ class SupervisorTests(unittest.TestCase):
     def test_isolated_launch_health_and_signal_shutdown(self):
         for sig in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(sig=sig), patch.object(bg, '_preflight') as preflight, \
-                    patch.dict(os.environ, GROUP_UID='1420', GROUP_GID='1421', AMQP_URL='synthetic'), \
+                    patch.dict(os.environ, GROUP_UID='1420', GROUP_GID='1421', AMQP_URL='synthetic', OTTER_DB_NAME='otterbot'), \
                     patch.object(subprocess, 'Popen', side_effect=lambda *a, **kw: Mock()) as launch, \
                     patch.object(bg.signal, 'signal') as register, patch.object(bg.socket, 'socket') as sock:
                 def stop():
@@ -131,6 +140,7 @@ class SupervisorTests(unittest.TestCase):
                     argv, options = call.args[0], call.kwargs
                     self.assertEqual(argv[:-1], [sys.executable, '-m', 'backend.background', 'child'])
                     self.assertNotIn('synthetic', str(options))
+                    self.assertEqual(options['env']['OTTER_DB_NAME'], 'otterbot')
                     self.assertEqual(options['extra_groups'], [])
                     identities[argv[-1]] = options['user'], options['group']
                 self.assertEqual(identities, {

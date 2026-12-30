@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+fail() { echo "$*" >&2; exit 1; }
+[[ $EUID == 0 ]] || fail 'Run from the trusted root operator account'
+container=${OTTER_DB_CONTAINER:-otterbot-db-1}
+database=${OTTER_DB_NAME:-otterbot}
+[[ $database == otterbot || $database == stage ]] || fail 'Expected otterbot or stage'
+backups=${OTTER_DB_BACKUPS:-/var/backups/otterbot-db}
+role=otter_admin
+passfile=${OTTER_DB_PASSFILE:-/etc/otterbot/secrets/otter-admin.pgpass}
+pg=$(docker inspect -f '{{.Image}}' "$container")
+socket=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/run/postgresql"}}{{.Source}}{{end}}{{end}}' "$container")
+[[ $socket == /* && -S $socket/.s.PGSQL.5432 ]] || fail 'No mounted PostgreSQL socket'
+client() {
+  [[ ! -L $passfile && -f $passfile && $(stat -c '%u:%g:%a' "$passfile") == 0:0:600 ]] || fail "Expected a root:root 0600 pgpass for $role"
+  local tty=()
+  if [[ -t 0 && -t 1 ]]; then tty=(-t); fi
+  docker run --rm --network none --read-only --user 0:0 -i "${tty[@]}" \
+    --mount "type=bind,src=$socket,dst=/var/run/postgresql,readonly" \
+    --mount "type=bind,src=$passfile,dst=/run/pgpass,readonly" \
+    -e PGPASSFILE=/run/pgpass -e PGUSER="$role" -e PGDATABASE="$database" -e PGCONNECT_TIMEOUT=5 \
+    --entrypoint "$1" "$pg" "${@:2}"
+}
+query() { client psql -Xw -v ON_ERROR_STOP=1 "$@"; }
+emergency() {
+  [[ $container == otterbot-db-1 ]] || fail 'Emergency access requires the production database container'
+  local role=postgres passfile=/etc/otterbot/secrets/postgres-admin.pgpass
+  query "$@"
+}
+verify() (
+  local dump=$1 check
+  [[ -s $dump ]] || fail 'Missing backup'
+  [[ $(sha256sum < "$dump" | cut -d' ' -f1) == "$(cut -d' ' -f1 < "$dump.sha256")" ]] || fail 'Checksum mismatch'
+  check=$(docker run --rm -d --network none --tmpfs /var/lib/postgresql:size=768m \
+    -e POSTGRES_PASSWORD="$(openssl rand -hex 32)" -e POSTGRES_DB="$database" "$pg")
+  trap 'docker stop -t 1 "$check" >/dev/null' EXIT
+  timeout 45 docker exec "$check" sh -c 'until pg_isready -q -h 127.0.0.1 -U postgres -d "$POSTGRES_DB"; do sleep .2; done'
+  docker exec -i "$check" pg_restore -U postgres -d "$database" --exit-on-error --no-owner --no-acl < "$dump" || fail 'Restore failed'
+  docker exec "$check" psql -Xw -U postgres -d "$database" -Atc 'SELECT version_num, (SELECT count(*) FROM public.push_subscriptions) FROM public.alembic_version'
+)
+case ${1:-} in
+  status) query -c 'SELECT current_database(), current_user, version_num, pg_size_pretty(pg_database_size(current_database())) FROM public.alembic_version' ;;
+  roles) query -c "SELECT rolname, rolcanlogin, rolsuper, rolcreaterole, rolconnlimit FROM pg_roles WHERE rolname IN ('postgres','otter_admin','otter_migrator') ORDER BY 1" ;;
+  connect) query ;;
+  emergency) emergency ;;
+  maintenance) database=postgres; emergency ;;
+  check-auth)
+    probe='SELECT current_user, current_database()'
+    [[ $(query -Atc "$probe" </dev/null) == "otter_admin|$database" ]] || fail 'Daily login failed'
+    echo 'otter_admin: OK'
+    [[ $(emergency -Atc "$probe" </dev/null) == "postgres|$database" ]] || fail 'Emergency login failed'
+    echo 'postgres: OK'
+    ;;
+  backup)
+    install -d -m700 "$backups"
+    cd "$backups"
+    dump=$(mktemp "$database-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX.dump")
+    trap 'rm -f -- "$dump" "$dump.sha256"' ERR
+    client pg_dump -w -Fc --lock-wait-timeout=5s </dev/null > "$dump"
+    sha256sum "$dump" > "$dump.sha256"
+    echo "$PWD/$dump" ;;
+  verify) verify "${2:?Supply the dump path}" ;;
+  *) fail 'Usage: otter-db status|roles|connect|emergency|maintenance|check-auth|backup|verify DUMP' ;;
+esac

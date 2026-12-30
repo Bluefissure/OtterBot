@@ -76,6 +76,9 @@ def _load_environment(name: str) -> None:
         if not value or not value.strip():
             raise ValueError('Empty role value')
         os.environ[key] = value
+    # The deployment can switch the database without rewriting each role's credentials.
+    if database := os.environ.pop('OTTER_DB_NAME', None):
+        os.environ['POSTGRES_DB'] = database
     os.environ['POSTGRES_HOST'] = 'db'
     if name == 'bird':
         os.environ['BIRD_HUNTS_ONLY'] = '1'
@@ -125,7 +128,8 @@ class Child:
                 self.process = subprocess.Popen(
                     [sys.executable, '-m', 'backend.background', 'child', self.name],
                     user=self.uid, group=self.gid, extra_groups=[], stdin=subprocess.DEVNULL,
-                    env={'PYTHONUNBUFFERED': '1', 'PYTHONDONTWRITEBYTECODE': '1'},
+                    env={'PYTHONUNBUFFERED': '1', 'PYTHONDONTWRITEBYTECODE': '1',
+                         'OTTER_DB_NAME': os.environ.get('OTTER_DB_NAME', '')},
                 )
                 self.started = now
                 return

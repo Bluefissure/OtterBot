@@ -15,7 +15,21 @@ ffxivbot/config.json
 tooltip.png
 utils/nohup.out
 utils/log
-utils/secret/
+# Local credentials; keep distributable configuration templates.
+.env
+.env.*
+*.env
+*.env.*
+!.env.example
+!*.env.example
+!example.env
+*.pgpass
+*.pem
+*.key
+*.p12
+*.pfx
+secret/
+secrets/
 .idea
 .lavish/
 *.swp

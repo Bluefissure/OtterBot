@@ -187,22 +187,17 @@ location ~ ^/((account|developer|hunt|image|quest)(-scene)?[.]svg|links-scene[.]
 `/assets/`、`/hunt-notify.js`（移动通知脚本）、`/apple-touch-icon.png` 和示例中列出的根图像均由新版独占，
 不能用旧文件或 HTML 兜底。新增页面、根静态文件或 API 前缀需同步分流。任何路径或会话冲突都应改用独立域名。
 
-### 升级与回退
+### 静态资源与发布
 
-1. 备份并演练恢复，记录当前镜像、路由及静态文件。开发库使用新版 API 镜像执行上面的容器内迁移；
-   生产库按[数据库版本门禁](#数据库版本门禁)另行审批。核对 `alembic current` 与 `heads` 一致，不能仅看数据库连通性。
-2. 先换 MCP、API 和管理 CLI，再开放永久密钥和新版前端。API 容器换址时同步重建前端以刷新上游地址。
-   切换前在隔离入口验收新旧客户端、群核验、回调与限流。
-3. HTML 使用 `no-store`，CDN 不得强缓存。切流前将新旧构建的 `dist/assets` 按哈希合并到受控目录，
-   在所有新旧前端只读挂载为 `/srv/previous/assets`（Compose `frontend.volumes`，或由外层统一托管
-   `/assets/`）。保留至旧标签页和回退窗口结束；缺失文件返回 404，不返回入口 HTML。
-4. 回退先切回兼容旧前端并保留两版资源，保持升级后的库及兼容永久密钥的服务。不能直接降级 0012：
-   会清除备注并令永久密钥失效。必须回退不兼容服务时先停写、保存并核对新增数据，演练恢复和增量回放
-   后再切流；不能无损恢复则修复前进，不重放签发请求。
+HTML 使用 `no-store`，CDN 不得强缓存。按哈希发布 `dist/assets`，缺失资源返回 404，不返回入口 HTML。
+发布时保留仍被打开的标签页引用的资源，直到回退窗口结束。可将多次构建的资源合并到受控目录，
+在前端容器只读挂载为 `/srv/previous/assets`，或由外层统一托管 `/assets/`。
+切流前验证登录、群核验、回调、限流和[数据库版本门禁](#数据库版本门禁)。
 
 ## 生产：宿主 Caddy 与独立编排
 
-只用 `docker-compose.prod.yml`，**不要叠加开发、edge 或 TLS 文件**。宿主 Caddy 管理证书、静态版本和分流；
+以 `docker-compose.prod.yml` 为基础，启用 Web Push 时叠加 `docker-compose.webpush.yml`。
+**不要叠加开发、edge 或 TLS 文件**。宿主 Caddy 管理证书、静态版本和分流；
 编排不发布任何端口，不启动旧站、登录桥、QQ WebSocket、附加时钟进程或前端容器。
 在独立部署环境执行，不继承开发终端的 `COMPOSE_*`、`.env` 或应用变量。以下步骤须经批准后执行。
 
@@ -215,6 +210,7 @@ PG_VOLUME=example-pg18
 REDIS_VOLUME=example-redis
 RABBIT_VOLUME=example-rabbit
 PG_SOCKET_DIR=/srv/example/pgsocket
+OTTER_DB_NAME=otterbot
 GROUP_UID=61542
 GROUP_GID=61542
 WEB_NET=10.217.62
@@ -227,11 +223,13 @@ OTTERBOT_API_GREEN_IMAGE=otterbot-api:release-2
 OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
 ```
 
-- 前四项必填。核对已备份且演练过恢复的三个外部卷及其内容：PG 18 → `/var/lib/postgresql`、
-  Redis 8.4 AOF → `/data`、RabbitMQ 4.2 → `/var/lib/rabbitmq`。核对原节点名 `rabbit@pushmq`、
-  cookie、vhost 和队列，不要因节点名变化误启空节点。`PG_SOCKET_DIR` 是原有专用套接字目录，
-  读写挂到 `/var/run/postgresql`，不是数据备份。禁止双挂写入、用空卷代替或自动初始化。
-- `GROUP_UID`、`GROUP_GID` 必须与宿主原有 `/run/ob-group-registry` 的属主、属组相符；
+- 前四项必填。首次部署先用 `docker volume create` 分别创建三个具名外部卷，挂载位置为
+  PostgreSQL 18 → `/var/lib/postgresql`、Redis 8.4 AOF → `/data`、RabbitMQ 4.2 → `/var/lib/rabbitmq`。
+  每个卷只供一个服务实例写入。恢复服务时先确认卷名和数据内容，不能用空卷替代。
+- `OTTER_DB_NAME` 默认为 `otterbot`，统一指定数据库探活、网站、MCP、后台任务和发送器连接的库名。
+  `PG_SOCKET_DIR` 是宿主机预先创建的专用目录，读写挂到 `/var/run/postgresql`，供本机管理连接使用。
+  套接字目录不包含数据库备份。
+- `GROUP_UID`、`GROUP_GID` 必须与宿主 `/run/ob-group-registry` 的属主、属组相符；
   宿主启动时先重建专用目录（0700），仅 `background` 中的 `group-worker` 同路径读写，创建 `events.sock`（0600）。
   保留[旧端唯一事件发送路径](official-qq.md)，不要停掉仍负责递交事件的机器人或另开第二个。
   停机期间数据报可能丢失，恢复后按[群主管理](setup.md#群主管理)补查。
@@ -265,15 +263,15 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
 此时 `group-worker.env` 仅提供数据库配置，不允许重复覆盖。
 不要跨角色复用整份文件、从运行容器导出或把 `compose config` 展开结果写入日志。
 **PG 客户端**各给 `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`，非默认端口另给 `POSTGRES_PORT`；
-`POSTGRES_HOST=db` 由编排设置。各自使用既有最小权限角色，不使用库主或迁移角色。
+`POSTGRES_HOST=db` 由编排设置，`POSTGRES_DB` 与 `OTTER_DB_NAME` 保持一致。按服务创建最小权限角色，不使用库主或迁移角色。
 Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_history`，用于
 `INSERT ... RETURNING id`；只授予 `INSERT` 会导致事件无法落库。不要为此授予整表读取权限。
 
 | 服务 | 文件内容与授权范围 |
 | --- | --- |
-| `db` | 原 `POSTGRES_DB`、`POSTGRES_USER` 供探活；不要用初始化变量建库或轮换现有口令 |
+| `db` | `POSTGRES_USER=postgres`，首次初始化空卷时通过受控凭据配置 `POSTGRES_PASSWORD`，库名由编排提供。初始化完成后移除容器中的初始化密码，保留管理员凭据的独立托管副本 |
 | `redis` | 无必填变量，可为空文件；保留 AOF，独立内网，不向应用分发 Redis 凭据 |
-| `rabbit` | 沿用原卷的节点配置与授权，可为空文件；不靠默认用户变量重置已有用户 |
+| `rabbit` | 节点名 `rabbit@pushmq`。创建专用 vhost 和服务账号，分别授予队列声明、发布和消费权限。持久保存节点 cookie，禁止业务使用默认管理员账号 |
 | `api` | PG 客户端（网站）、`OTTERBOT_WEB_ORIGIN`；登录按[QQ 互联回调](#qq-互联回调)二选一，只有共享模式才配旧回调与桥密钥。群管理另配 `QQ_APP_ID`、`QQ_APP_SECRET`、`OTTERBOT_GROUP_UNION_ISSUER`；按需 `OTTERBOT_ADMIN_USER_IDS` |
 | `mcp` | 独立 PG 客户端、`MCP_REDIS_URL`（主机 `redis`，使用现有 MCP 缓存卷）、`MCP_ALLOWED_HOSTS`，可选 `MCP_ALLOWED_ORIGINS`；宿主 Caddy 将 `/mcp`、`/mcp/` 内部重写为 `/mcp` 转至 `MCP_NET.5:8002`，设置 Host `mcp:8002`，不转发 Cookie |
 | `group-worker` | PG 客户端（仅登记所需列和序列）、`QQ_APP_ID`、`QQ_APP_SECRET`、`OTTERBOT_GROUP_UNION_ISSUER`；不授予登录桥密钥 |
@@ -287,22 +285,23 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
 仅发送大于此值且未过期的任务。缺失不得启用，重启不重算、不设默认零。换密时核对配对端并重建对应容器，
 单纯重启不会更新创建时的环境变量。
 
-### 冷启动与恢复
+### 首次启动与验收
 
 1. 先在受控构建环境以同一版本的 `Dockerfile.api`（分别构建 API、`ENVIRONMENT=mcp`）、`Dockerfile.relay` 构建并核对镜像；
-   部署机预置上述三个本地镜像及三种基础镜像。核对绑定、备份、数据库授权与迁移版本。以下简写仅用于生产文件：
+   部署机预置上述三个本地镜像及三种基础镜像。核对外部卷、网络和凭据挂载。以下简写仅用于生产文件：
    ```sh
    prod() { docker compose --env-file /etc/otterbot/production.conf -f docker-compose.prod.yml "$@"; }
    prod --profile push config --quiet
    ```
-2. 关闭发送和写入口，停旧单例与原卷使用者，保留回退材料。`prod up -d --no-build db redis rabbit`，
-   确认三者健康、数据及队列正确。用单独获批的迁移身份核对 Alembic head，不由业务容器自动升级。
+2. 执行 `prod up -d --no-build db redis rabbit`，确认三个服务健康。首次部署时按
+   [数据库初始化与管理](#数据库初始化与管理)创建表结构、分配权限并验证管理连接，再导入[业务数据](setup.md)。
+   业务容器不会自动建表。恢复已有服务时核对数据库版本、队列和订阅，不重复初始化。
 3. 冷启动默认蓝槽：`prod up -d --no-build api mcp`。若上次切至绿槽，改用
    `prod --profile green up -d --no-build api-green mcp`，不要同时启动蓝槽。
    核对出口、MCP 未认证 POST 返回 401 与当前槽的 `/health/ready`。用宿主 Caddy 验证 HTTPS、登录、回调及访问控制后再切流。
 4. 不需要推送时不要开启 `push`。其 `background` 会同时启动双源入队、发布、群登记监听和历史清理，
-   不能拿来单独试跑登记或只收不发。切换前确认被替代的接收器、发布、消费者、登记监听和清理都已停，
-   保留唯一的群事件发送端。确认[目录、订阅和水位](hunt-relay.md)、
+   不能拿来单独试跑登记或只收不发。接收器、发布器、消费者、登记监听和清理进程各运行一个实例，
+   群事件也只配置一个发送端。确认[目录、订阅和水位](hunt-relay.md)、
    积压年龄、在途、死信、未确认投递与出口。授权后先 `prod --profile push up -d --no-build worker`，
    确认唯一消费者和五条推送出口就绪，再 `prod --profile push up -d --no-build background`。
    检查登记套接字、清理日志、双源订阅、入队、发布确认及去重。`background` 健康仅代表五个进程均存活至少两秒。
@@ -318,8 +317,7 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
 
 网页登录和主屏幕应用共用同一规则：登录后 30 天有效，在前台使用时自动续期，最多每小时刷新一次，
 从本次登录起最长 180 天。后台狩猎上报、SSE 和推送不续期。退出登录和密码重置仍立即撤销相应会话。
-升级到 `0017` 时保留原会话的到期时间，未到期用户首次使用可续期。迁移身份需要 `web_sessions`
-表的所有权，网站 API 角色需能读取 `issued_at` 并更新 `expires_at`。降级将会话限制为原登录后 7 天。
+网站 API 角色需能读取 `web_sessions.issued_at` 并更新 `expires_at`。
 
 ### 网站管理中心
 
@@ -351,7 +349,7 @@ iPhone/iPad 需 iOS/iPadOS 16.4 或更高版本，从主屏幕打开网站。
 
 生产启用前：
 
-1. 按下节完成 `0018` 迁移。迁移账号需能更改 `push_subscriptions` 表和创建索引。
+1. 按[数据库初始化与管理](#数据库初始化与管理)创建表结构。迁移账号需能更改 `push_subscriptions` 表和创建索引。
    除原有 SELECT、INSERT、DELETE 外，网站 API 角色还需要该表的 UPDATE(filters, tracking_since, recent)。
    准备一个持久、独立的 P-256 VAPID 私钥（PEM），
    仅在首次配置时生成，勿覆盖现有文件。保存在宿主 `/etc/otterbot/secrets/webpush.pem`，
@@ -366,24 +364,75 @@ iPhone/iPad 需 iOS/iPadOS 16.4 或更高版本，从主屏幕打开网站。
    `/api/push/` 仅由正常网站代理，不加到只读白名单。用测试设备确认锁屏接收、点击返回时钟、
    撤销和退出后的行为。密钥轮换需重新订阅；停用时移除附加编排并重建相关服务。
 
+### 数据库初始化与管理
+
+生产环境使用 PostgreSQL 18，默认库名 `otterbot`。数据库不发布宿主端口。管理命令通过本机 Unix
+套接字连接，业务服务通过内网 `db:5432` 连接。
+
+**初始化空库**
+
+1. 使用 `postgres` 创建专用迁移角色 `otter_migrator`，授予目标库 `CONNECT`、`public` schema 的
+   `USAGE` 和 `CREATE`，以及 `plpgsql` 的 `USAGE`。由该角色创建并持有业务表、函数、索引和触发器。
+2. 在数据库内网中用与网站同版本的 API 镜像运行 `alembic upgrade head`。使用专用迁移环境文件
+   提供 `POSTGRES_HOST=db`、`POSTGRES_DB`、`POSTGRES_USER` 和 `POSTGRES_PASSWORD`，不要使用网站账号。
+   对照 `alembic current` 和 `alembic heads`，确认只有一个版本且两者一致。
+3. 创建日常管理角色 `otter_admin` 和各服务角色。管理角色需要连接、读取业务表及序列的权限，
+   以便执行备份；不授予超级用户或创建角色权限。业务账号按[服务变量](#服务变量)分别授权。
+   完成初始化后撤销迁移角色的常驻 schema `CREATE` 权限。
+4. 配好管理凭据，验证两套登录并做一次备份恢复演练，再开放业务入口。
+
+**管理凭据**
+
+`postgres` 仅用于首次授权和紧急恢复。日常检查、查询和备份使用 `otter_admin`。为每个身份设置独立随机密码，
+通过受控密码库保存异机恢复副本，不在命令行、仓库或日志中记录密码。
+
+在宿主机 `/etc/otterbot/secrets/` 下分别配置两个 libpq 密码文件。目录权限 `0700`，文件属主 `root:root`、
+权限 `0600`。每个文件仅匹配 `localhost:5432`、指定的数据库和对应角色，不用通配符。
+
+| 文件 | 角色 | 用途 |
+| --- | --- | --- |
+| `otter-admin.pgpass` | `otter_admin` | 日常管理和备份 |
+| `postgres-admin.pgpass` | `postgres` | 紧急管理 |
+
+只将所需文件只读挂载到临时管理客户端，不挂载给业务服务。轮换后先验证登录，再撤销旧凭据。
+
+**日常操作**
+
+以下命令在宿主机以 root 执行。默认数据库容器为 `otterbot-db-1`，数据库名为 `otterbot`。
+
+```bash
+install -o root -g root -m 0700 deploy/otter-db /usr/local/sbin/otter-db
+otter-db check-auth
+otter-db status
+otter-db roles
+otter-db connect
+```
+
+`check-auth` 只验证角色和目标库，不显示密码。`connect` 打开日常管理会话，用 `\q` 退出。
+只有需要超级管理员权限时才运行 `otter-db emergency`。`otter-db maintenance` 连接独立的 `postgres` 维护库，
+需在 `postgres-admin.pgpass` 中另配 `localhost:5432` 上匹配 `postgres` 库和 `postgres` 角色的条目。
+维护前单独验证该连接，不能依赖即将断开的业务库会话。
+
+**备份和恢复**
+
+```bash
+dump=$(otter-db backup)
+otter-db verify "$dump"
+```
+
+备份保存在 `/var/backups/otterbot-db`。`verify` 检查校验和，再将对象和数据恢复到断网的临时实例，
+输出数据库版本和推送订阅数，不覆盖生产库。它不恢复角色、所有者、授权或服务配置。
+单独保管这些配置和权限清单，将备份安全转存到异机。实际恢复时先在独立实例核对数据、授权和服务连接，
+再切换入口；不要让两个实例同时写入同一数据卷。
+
 ### 数据库版本门禁
 
-`/health/ready` 要求库内唯一 revision 与镜像 head **完全相等**。先按各自镜像的 `alembic heads`
-和获准的只读 `alembic current` 核对；禁止改版本标记、放宽检查或用 `/health/live` 代替。
+`/health/live` 仅表示进程存活。`/health/ready` 要求数据库可用且唯一的 Alembic 版本与镜像 head 完全一致。
+不一致时保持入口关闭，核对目标数据库和镜像；不要手工改写版本标记或自动降级数据库。
 
-- **0014 → 0015** 同样需要维护窗。0015 仅修改 `mcp_permissions` 的工具名约束，不自动授权。
-  即使不启动 MCP，网站也要使用与 0015 匹配的 API 镜像。先备份、暂停授权操作并排空旧 API，
-  由迁移角色升级；验证新 API 就绪、旧应用权限不变，再恢复入口。降级将删除九项新工具的授权。
-- **0013 → 0014 不是同 head 蓝绿**。0014 仅增加触发器及函数，表、列不变，旧 SQL 可用不等于旧 API 就绪。
-  即使新旧容器都在运行，升级后 0013 的 readiness 也会返回 503。先在隔离恢复副本验收，
-  备妥可在 0014 就绪的修复镜像和兼容的旧静态；安排维护窗，暂关入口、排空在途并协调所有写方。
-  迁移由独立流程单独审批执行，发布命令不操作库。核对实际 head，在原槽启动匹配的新 API，
-  验收 readiness、历史和目录通知、登录与旧客户端后再恢复入口和原单例。失败时按实际 head 选已验收版本；
-  已到 0014 而没有兼容镜像就保持维护、修复前进，不切回 0013，不自动降级、恢复卷或重放写入。
-- `hunt_history`、`worlds`、`territories`、`monsters` 的写入和 TRUNCATE 在提交后通知。
-  迁移身份需表所有权或 TRIGGER 权限、schema CREATE 和 plpgsql USAGE；确认写入角色可执行
-  `pg_catalog.pg_notify`，不为通知扩大读权。触发通知的事务不能做两阶段 PREPARE。
-  每个 API 进程另需一个会话级直连用于 `LISTEN otterbot_hunt`，不能走事务级连接池。
+`hunt_history`、`worlds`、`territories`、`monsters` 的写入和 TRUNCATE 在事务提交后触发通知。
+写入角色需能执行 `pg_catalog.pg_notify`。这些事务不能做两阶段 PREPARE。每个 API 进程另需一个
+会话级直连用于 `LISTEN otterbot_hunt`，不能走事务级连接池。
 
 ### 宿主入口与流式通知
 

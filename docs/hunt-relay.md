@@ -4,12 +4,12 @@
 
 只更新[网页时钟](hunt-clock.md)时，运行接收器即可。`receive` 默认**写入 PostgreSQL 历史，但不入队、不发 QQ**，不依赖 Django、Channels、Redis 或 RabbitMQ。网页通知和官方群订阅互相独立。
 
-按部署方式选一条路径：下文 Hatch 命令用于独立进程；开发容器只示范限时接收；生产 `push` 已编排整条推送链路，按 [Docker 冷启动与恢复](docker.md#冷启动与恢复)操作，不要再运行同职责的独立进程。没有发送授权时不要启动生产 `background`。
+按部署方式选一条路径：下文 Hatch 命令用于独立进程；开发容器只示范限时接收；生产 `push` 已编排整条推送链路，按 [Docker 首次启动与验收](docker.md#首次启动与验收)操作，不要再运行同职责的独立进程。没有发送授权时不要启动生产 `background`。
 
 ### 准备目录与验收库
 
 1. 在获准的独立 PostgreSQL 18 验证库上配置 `POSTGRES_*`，用迁移身份执行 `hatch run api:alembic upgrade head`。开发 Compose 请改用[容器内迁移](docker.md#独立启动新版网站)，`db` 没有宿主端口。迁移、导入、接收和验收必须指向同一个目标库。
-2. 按[从 MySQL 5.7 迁移到 PostgreSQL 18](setup.md#从-mysql-57-迁移到-postgresql-18)使用授权离线副本和只读源账号，先对账，核准后执行 `backend.import_legacy --apply`，再对账验收。无授权数据时先取得可用目录，不要直连线上源库。`import_game` 的任务和天气数据不能代替 `worlds`、`territories`、`monsters`。
+2. 按[导入狩猎目录和历史](setup.md#导入狩猎目录和历史)使用授权离线副本和只读源账号，先对账，核准后执行 `backend.import_legacy --apply`，再对账验收。无授权数据时先取得可用目录，不要直连线上源库。`import_game` 的任务和天气数据不能代替 `worlds`、`territories`、`monsters`。
 3. 核对游戏世界编号、目标编号和区域映射。找不到世界、怪物或对应区域会跳过事件，日志显示 `Skipping unknown world` 或 `Skipping unknown monster`。旧账号、群和订阅不会随迁；[官方群登记与订阅](official-qq.md)需另行办理。
 
 ## 配置

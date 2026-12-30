@@ -26,6 +26,7 @@ x-egress: &egress
 
 x-db-client: &db-client
   POSTGRES_HOST: db
+  POSTGRES_DB: ${OTTER_DB_NAME:-otterbot}
 
 x-web-api: &web-api
   <<: *api
@@ -61,6 +62,8 @@ services:
     <<: *service
     image: postgres:18-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
     env_file: /etc/otterbot/secrets/db.env
+    environment:
+      POSTGRES_DB: ${OTTER_DB_NAME:-otterbot}
     volumes:
       - pgdata:/var/lib/postgresql
       - type: bind
@@ -164,6 +167,7 @@ services:
     entrypoint: [python, -m, backend.background]
     command: []
     environment:
+      OTTER_DB_NAME: ${OTTER_DB_NAME:-otterbot}
       GROUP_UID: ${GROUP_UID:-61542}
       GROUP_GID: ${GROUP_GID:-61542}
     volumes:

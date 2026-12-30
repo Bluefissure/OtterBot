@@ -6,3 +6,14 @@
 !src/**
 !public/**
 !Caddyfile
+**/.env
+**/.env.*
+**/*.env
+**/*.env.*
+**/*.pgpass
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/secret
+**/secrets
