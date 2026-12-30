@@ -49,7 +49,7 @@ class GuardTests(unittest.TestCase):
 
     def test_pause_watermark_and_audit(self):
         actor = uuid4()
-        for scope, endpoint, kind in [('web', APPLE, 'test'), ('all', 'qq', 'hunt'),
+        for scope, endpoint, kind in [('web', APPLE, 'test'), ('all', 'qq', 'hunt'), ('fate', 'qq', 'fate'),
                                       ('hunt', GOOGLE, 'hunt'), ('web', MOZILLA, 'hunt'), ('qq', 'qq', 'test')]:
             guard.set_paused(self.engine, scope, True, actor)
             created = time()
@@ -58,7 +58,7 @@ class GuardTests(unittest.TestCase):
             self.assertFalse(self.admit(endpoint, kind, created))
             self.assertTrue(self.admit(endpoint, kind))
         audit = guard.snapshot(self.engine)['audit']
-        self.assertEqual(len(audit), 10)
+        self.assertEqual(len(audit), 12)
         self.assertEqual(audit[0]['actor'], str(actor))
         self.assertFalse(audit[0]['paused'])
         with self.assertRaises(ValueError):

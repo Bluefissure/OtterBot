@@ -13,13 +13,18 @@ from uuid import uuid4
 
 import requests
 from PIL import Image
-from sqlalchemy import insert, select, update
+from sqlalchemy import delete, insert, select, update
+from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from qqbot.push_group import GroupPush, PushError
 from backend.catalog import World
 from backend.config import Settings
 from backend.database import Base, make_engine
+from backend.fate_catalog import CATALOG
+from backend.fate_groups import FateGroupSubscription, enqueue_fate
+from backend.fate_store import FateOccurrence
+from backend.relay_queue import _publish_one
 from backend.identity import HuntSubscription, OfficialGroup
 from backend.relay_store import RelayOutbox
 from backend.relay_worker import DeliveryWorker, RelayDelivery
@@ -93,6 +98,114 @@ class RelayWorkerPostgresTests(unittest.TestCase):
 
     def deliver(self, outbox_id, app_id="app"):
         DeliveryWorker(self.engine, app_id=app_id, push=self.push, after_outbox_id=0)(outbox_id)
+
+    def fate_group(self, openid, *, world=1044, target=505, app="app", age=120):
+        with self.engine.begin() as db:
+            key = db.scalar(insert(OfficialGroup).values(app_id=app, group_openid=openid).returning(OfficialGroup.id))
+            db.execute(insert(FateGroupSubscription).values(
+                official_group_id=key, world_id=world, target_id=target,
+                subscribed_at=datetime.fromtimestamp(time() - age, UTC),
+            ))
+        return key
+
+    def fate(self, **values):
+        now = int(time())
+        fields = dict(world_id=1044, fate_id=506, instance=2, started_at=now - 30,
+                      first_seen=now, last_seen=now, progress=99, status="active",
+                      source="bird", zone="", x=23.45, y=31.25, alerted_at=now)
+        with Session(self.engine, expire_on_commit=False) as db, db.begin():
+            occurrence = FateOccurrence(**(fields | values))
+            db.add(occurrence)
+            db.flush()
+            enqueue_fate(db, occurrence)
+        return occurrence
+
+    def publish_fate(self):
+        channel = Mock()
+        outbox_id = _publish_one(self.engine, channel, "test")
+        self.assertIsNotNone(outbox_id)
+        self.assertEqual(channel.basic_publish.call_args.kwargs["body"], str(outbox_id).encode())
+        return outbox_id
+
+    def test_fate_final_at_99_persists_once_across_progress_restart_and_redelivery(self):
+        self.subscribe(A, "S")
+        group = self.fate_group(B)
+        self.fate_group(C, app="other")
+        self.fate_group("d" * 32, world=1045)
+        self.fate_group("e" * 32, target=196)
+        occurrence = self.fate()
+        outbox = self.publish_fate()
+        self.deliver(outbox)
+        entry = CATALOG[506]
+        self.push.send.assert_called_once_with(B, markdown=(
+            f"**特殊 FATE · {entry['version']} · {entry['nickname']}**\n{entry['name']}\n"
+            f"测试服 · 分线 2 · {entry['zone']} (23.4, 31.2) · 进度 99%"))
+        self.download.assert_not_called()
+        self.push.image_markdown.assert_not_called()
+        with Session(self.engine) as db, db.begin():
+            event = db.get(FateOccurrence, occurrence.id)
+            assert event is not None
+            event.last_seen += 1
+            enqueue_fate(db, event)
+        self.assertIsNone(_publish_one(self.engine, Mock(), "test"))
+        self.deliver(outbox)
+        self.push.send.assert_called_once()
+        with self.engine.connect() as db:
+            self.assertEqual(db.execute(select(RelayDelivery.official_group_id, RelayDelivery.attempts).where(
+                RelayDelivery.sent_at.is_not(None))).all(), [(group, 1)])
+        self.fate(instance=0, progress=None, x=None, y=None, zone="目击地区")
+        self.deliver(self.publish_fate())
+        self.assertEqual(self.push.send.call_count, 2)
+        self.assertTrue(self.push.send.call_args.kwargs["markdown"].endswith("分线未知 · 目击地区"))
+
+    def test_fate_preliminary_completed_and_backfill_never_queue(self):
+        self.fate(fate_id=505)
+        self.fate(progress=100)
+        self.fate(ended_at=int(time()))
+        self.fate(status="completed")
+        self.fate(alerted_at=None)
+        self.assertIsNone(_publish_one(self.engine, Mock(), "test"))
+
+    def test_fate_start_cutoff_corrections_expiry_and_unsubscription(self):
+        self.fate_group(A)
+        second = self.fate_group(B)
+        self.fate_group(C, age=10)
+        now = int(time())
+        self.fate(started_at=now - 300)
+        self.deliver(self.publish_fate())
+        self.fate(first_seen=now - 300, started_at=None)
+        self.deliver(self.publish_fate())
+        self.fate(alerted_at=now - 65)
+        self.deliver(self.publish_fate())
+        self.fate(ends_at=now - 1)
+        self.deliver(self.publish_fate())
+        for patch_values in ({"progress": 100}, {"status": "failed"}, {"started_at": now - 300}):
+            occurrence = self.fate()
+            with self.engine.begin() as db:
+                db.execute(update(FateOccurrence).where(FateOccurrence.id == occurrence.id).values(**patch_values))
+            self.deliver(self.publish_fate())
+        self.push.send.assert_not_called()
+
+        def unsubscribe(group, *, markdown):
+            with self.engine.begin() as db:
+                db.execute(delete(FateGroupSubscription).where(FateGroupSubscription.official_group_id == second))
+
+        self.push.send.side_effect = unsubscribe
+        self.fate()
+        self.deliver(self.publish_fate())
+        self.assertEqual([c.args[0] for c in self.push.send.call_args_list], [A])
+
+    def test_fate_unknown_outcome_never_retries_but_rejection_does(self):
+        self.fate_group(A)
+        self.fate_group(B)
+        self.fate()
+        outbox = self.publish_fate()
+        self.push.send.side_effect = [TimeoutError(), PushError("rejected"), None]
+        with self.assertRaises(ExceptionGroup):
+            self.deliver(outbox)
+        self.deliver(outbox)
+        self.deliver(outbox)
+        self.assertEqual([c.args[0] for c in self.push.send.call_args_list], [A, B, B])
 
     def test_cutover_filters_before_upload_and_claim_even_with_new_subscriptions(self):
         group = self.subscribe(A, "S")

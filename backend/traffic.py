@@ -20,18 +20,18 @@ _LIMITS = {
     'query': (60, 300), 'group': (12, 60), 'admin': (60, 300),
     'write': (10, 50), 'search': (0, 120), 'detail': (0, 240), 'sse': (20, 200),
 }
-_STREAM = '/api/hunt/events'
+_STREAMS = ('/api/hunt/events', '/api/fate/events')
 _MAX_KEYS = 65536
 
 
 def is_stream(request: Request) -> bool:
-    return request.scope['path'].rstrip('/') == _STREAM
+    return request.scope['path'].rstrip('/') in _STREAMS
 
 
 def _category(path: str, method: str) -> str | None:
     if not path.startswith('/api/') or method == 'OPTIONS':
         return None
-    if path == _STREAM:
+    if path in _STREAMS:
         return 'sse'
     if path.startswith('/api/quest/'):
         return 'search' if path == '/api/quest/search' else 'detail'
@@ -39,7 +39,7 @@ def _category(path: str, method: str) -> str | None:
         return 'admin'
     if path == '/api/account/groups' or path.startswith('/api/account/groups/'):
         return 'group' if method == 'GET' else 'write'
-    if path in ('/api/hunt', '/api/account/me', '/api/push/key'):
+    if path in ('/api/hunt', '/api/fate', '/api/fate/alerts', '/api/account/me', '/api/push/key'):
         return 'query'
     if path in ('/api/account/unlink', '/api/push/unsubscribe'):
         return 'write'

@@ -14,6 +14,7 @@ from backend import web_groups
 from backend.catalog import World
 from backend.config import Settings
 from backend.database import Base, make_engine
+from backend.fate_groups import FateGroupSubscription
 from backend.identity import HuntSubscription, OfficialGroup, QQIdentity, User
 from backend.web_account import require_user
 
@@ -22,6 +23,8 @@ WRITE = URL + '/1/subscriptions'
 BODY = {'world_id': 2, 'rank': 'S', 'enabled': True}
 BATCH = {'world_ids': [2, 3], 'rank': 'S', 'enabled': True}
 GROUP = 'a' * 32
+FATE = {'target_id': 505, 'previous_world_ids': [], 'world_ids': [22]}
+FATE_BATCH = {'kind': 'fate', 'changes': [FATE]}
 
 
 @unittest.skipUnless(os.getenv('OTTERBOT_TEST_POSTGRES') == '1', 'isolated PostgreSQL required')
@@ -79,6 +82,82 @@ class GroupTests(unittest.TestCase):
                 dict(id=key, name=str(key), world_id=key + 100, area_id=2, group_id=1, alter_names='[]')
                 for key in ids
             ])
+
+    def test_legacy_over_limit_group_can_still_revoke(self):
+        ids = list(range(3, 69))
+        self.add_worlds(*ids)
+        with self.engine.begin() as db:
+            db.execute(insert(HuntSubscription), [dict(official_group_id=1, world_id=i, rank='S', enabled=True) for i in ids])
+        shrink = {'rank': 'S', 'previous_world_ids': ids, 'world_ids': ids[1:]}
+        self.assertEqual(self.client.put(WRITE, json={'kind': 'hunt', 'changes': [shrink]}).status_code, 204)
+        expand = {'rank': 'S', 'previous_world_ids': ids[1:], 'world_ids': ids}
+        self.assertEqual(self.client.put(WRITE, json={'kind': 'hunt', 'changes': [expand]}).status_code, 422)
+
+    def test_fate_batch_uses_game_ids_and_preserves_unchanged_tracking(self):
+        self.add_worlds(3)
+        self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 204)
+        add = {'kind': 'fate', 'changes': [FATE, FATE | {'target_id': 196, 'world_ids': [103, 22]}]}
+        self.assertEqual(self.client.put(WRITE, json=add).status_code, 204)
+        self.assertEqual(self.calls, 2)
+        data = self.client.get(URL).json()
+        self.assertEqual([w['id'] for w in data['fate_worlds']], [22, 103])
+        self.assertEqual([e['fate_id'] for e in data['fate_catalog'] if e['target_id'] == 505], [505, 506])
+        self.assertEqual(data['groups'][0]['subscriptions'], [{'world_id': 2, 'rank': 'S'}])
+        self.assertEqual(data['groups'][0]['fate_subscriptions'], [
+            {'world_id': 22, 'target_id': 196}, {'world_id': 22, 'target_id': 505},
+            {'world_id': 103, 'target_id': 196},
+        ])
+        sub = FateGroupSubscription
+        since = select(sub.subscribed_at).where(sub.target_id == 505, sub.world_id == 22)
+        with self.engine.connect() as db:
+            original = db.scalar(since)
+        edit = {'kind': 'fate', 'changes': [
+            FATE | {'previous_world_ids': [22], 'world_ids': [22, 103]},
+            {'target_id': 196, 'previous_world_ids': [22, 103], 'world_ids': []},
+        ]}
+        for _ in range(2):
+            self.assertEqual(self.client.put(WRITE, json=edit).status_code, 204)
+        self.assertEqual(self.client.put(WRITE, json=add).status_code, 409)
+        with self.engine.connect() as db:
+            self.assertEqual(db.scalar(since), original)
+            self.assertCountEqual(db.execute(select(sub.target_id, sub.world_id)).all(), [(505, 22), (505, 103)])
+        hunt = {'kind': 'hunt', 'changes': [{'rank': 'S', 'previous_world_ids': [2], 'world_ids': [3]}]}
+        self.assertEqual(self.client.put(WRITE, json=hunt).status_code, 204)
+        data = self.client.get(URL).json()['groups'][0]
+        self.assertEqual(data['subscriptions'], [{'world_id': 3, 'rank': 'S'}])
+        self.assertEqual(data['fate_subscriptions'], [{'world_id': w, 'target_id': 505} for w in [22, 103]])
+
+    def test_fate_batch_rejects_implicit_targets_duplicates_and_invalid_worlds_atomically(self):
+        for payload in (FATE_BATCH | {'version': '7.0'}, {'kind': 'hunt', 'changes': [FATE]},
+                        {'kind': 'fate', 'changes': [FATE, FATE]}, {'kind': 'fate', 'changes': []},
+                        {'kind': 'fate', 'changes': [FATE | {'world_ids': [22, 22]}]},
+                        {'kind': 'fate', 'changes': [FATE | {'target_id': True}]},
+                        {'kind': 'fate', 'changes': [FATE | {'world_ids': list(range(1, 66))}]}):
+            self.assertEqual(self.client.put(WRITE, json=payload).status_code, 422)
+        self.assertEqual(self.calls, 0)
+        for bad in ({'target_id': 506}, {'target_id': 999999}, {'target_id': 196, 'world_ids': [2]}):
+            body = {'kind': 'fate', 'changes': [FATE, FATE | bad]}
+            self.assertEqual(self.client.put(WRITE, json=body).status_code, 422)
+        self.assertEqual(self.client.get(URL).json()['groups'][0]['fate_subscriptions'], [])
+
+    def test_fate_subscriptions_are_private_to_current_live_owner(self):
+        self.assertEqual(self.client.put(WRITE, json=FATE_BATCH).status_code, 204)
+        other = URL + '/2/subscriptions'
+        with self.engine.begin() as db:
+            db.execute(insert(OfficialGroup).values(id=2, app_id='bot', group_openid='b' * 32,
+                       union_issuer='scope', owner_union_openid='other'))
+            db.execute(insert(FateGroupSubscription).values(official_group_id=2, target_id=196, world_id=22))
+        self.assertEqual(self.client.put(other, json=FATE_BATCH).status_code, 404)
+        self.assertEqual(self.client.put(WRITE, json=FATE_BATCH,
+                         headers={'origin': 'https://wrong.invalid'}).status_code, 403)
+        result = self.client.get(URL).json()['groups']
+        self.assertEqual([g['id'] for g in result], ['1'])
+        self.assertEqual(result[0]['fate_subscriptions'], [{'world_id': 22, 'target_id': 505}])
+        self.result['owner_union_openid'] = 'other'
+        self.assertEqual(self.client.put(WRITE, json=FATE_BATCH).status_code, 404)
+        self.assertEqual(self.client.get(URL).json()['groups'], [])
+        self.app.dependency_overrides.clear()
+        self.assertEqual(self.client.put(WRITE, json=FATE_BATCH).status_code, 401)
 
     def test_batch_input_rejected_before_qq(self):
         for ids in ([], list(range(1, 66)), [2, 2], [0], [-1], [2**63], [True], [2.0], ['2'], [None], 2, None):
@@ -206,7 +285,7 @@ class GroupTests(unittest.TestCase):
         result = self.client.get(URL)
         self.assertNotIn('openid', result.text)
         self.assertEqual(result.json()['groups'], [{
-            'id': '1', 'role': 'owner', 'subscriptions': [], 'group_name': None,
+            'id': '1', 'role': 'owner', 'subscriptions': [], 'fate_subscriptions': [], 'group_name': None,
             'group_member_num': None, 'group_finger_memo': None, 'group_class_text': None, 'group_tags': None,
         }])
         self.assertEqual(self.client.put(WRITE, json=BODY).status_code, 204)
@@ -295,7 +374,7 @@ class GroupTests(unittest.TestCase):
         profile = {'group_name': '合成测试群', 'group_member_num': 17, 'group_finger_memo': '',
                    'group_class_text': '', 'group_tags': []}
         self.result.update(profile, owner_openid='private', union_group_openid='private')
-        expected = {'id': '1', 'role': 'owner', 'subscriptions': []}
+        expected = {'id': '1', 'role': 'owner', 'subscriptions': [], 'fate_subscriptions': []}
         self.assertEqual(self.client.get(URL).json()['groups'], [expected | profile])
         self.assertEqual(self.calls, 1)
         self.result.update(group_name='新群名', group_member_num=0, group_finger_memo='简介',

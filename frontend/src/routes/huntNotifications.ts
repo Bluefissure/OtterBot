@@ -1,25 +1,28 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { notificationWorker } from '../pwa'
 
 export type HuntAlerts = {
   enabled: boolean
-  notify: (key: string, killed: number, title: string, options: NotificationOptions) => Promise<void>
+  notify: (key: string, reported: number, title: string, options: NotificationOptions) => Promise<void>
 }
 
-// Different feeds can timestamp the same kill a few seconds apart.
+type Kind = 'hunt' | 'fate'
+type Claim = { type: 'hunt-claim'; key: string; killed: number } | { type: 'fate-claim'; key: string; alerted: number }
+
+// Local-only browsers still share reservations between tabs. FATE keys are occurrence IDs,
+// whereas different hunt sources may timestamp the same kill a few seconds apart.
 const recent = new Map<string, number>()
-function claim(key: string, killed: number) {
-  const storageKey = `hunt-notified:${key}`
-  let last = recent.get(key) ?? 0
+function claim(kind: Kind, key: string, reported: number) {
+  const storageKey = `${kind}-notified:${key}`
+  let last = recent.get(storageKey) ?? 0
   try { last = Math.max(last, Number(localStorage.getItem(storageKey)) || 0) } catch { /* Tab only. */ }
-  if (last && killed <= last + 60) return false
-  recent.set(key, killed)
-  try { localStorage.setItem(storageKey, String(killed)) } catch { /* Tab only. */ }
+  if (last && (kind === 'fate' || reported <= last + 60)) return false
+  recent.set(storageKey, reported)
+  try { localStorage.setItem(storageKey, String(reported)) } catch { /* Tab only. */ }
   return true
 }
 
-// Both delivery paths reserve the same target in the active worker, including across restarts.
-export function askWorker(worker: ServiceWorker, message: 'HUNT_PUSH_READY' | { type: 'hunt-claim'; key: string; killed: number }) {
+export function askWorker(worker: ServiceWorker, message: 'HUNT_PUSH_READY' | 'FATE_PUSH_READY' | Claim) {
   return new Promise<boolean | undefined>(resolve => {
     const { port1, port2 } = new MessageChannel()
     function finish(value?: boolean) {
@@ -39,52 +42,44 @@ function permission(): NotificationAccess {
   return window.isSecureContext && 'Notification' in window ? Notification.permission : 'unsupported'
 }
 
-export function useHuntNotifications(checking: boolean, background: boolean, worker?: ServiceWorker) {
-  const [access, setAccess] = useState(permission)
-  const [preference, setPreference] = useState(() => {
-    try { return localStorage.getItem('hunt-muted') } catch { return null }
-  })
+const permissionChange = 'otter-notification-permission'
+function watchPermission(sync: () => void) {
+  let closed = false
+  let status: PermissionStatus | undefined
+  window.addEventListener(permissionChange, sync)
+  navigator.permissions?.query({ name: 'notifications' }).then(result => {
+    if (closed) return
+    status = result
+    status.addEventListener('change', sync)
+  }).catch(() => { /* Notification.permission remains available without Permissions API support. */ })
+  return () => {
+    closed = true
+    window.removeEventListener(permissionChange, sync)
+    status?.removeEventListener('change', sync)
+  }
+}
+
+export function useNotifications(kind: Kind, selected: boolean, worker?: ServiceWorker) {
+  const access = useSyncExternalStore(watchPermission, permission)
   const [message, setMessage] = useState('')
   const [asking, setAsking] = useState(false)
-  const enabled = access === 'granted' && !background &&
-    (preference === '0' || (!checking && preference === null))
+  const enabled = selected && access === 'granted'
 
   function checkPermission(manual = false) {
-    const current = permission()
-    setAccess(current)
-    setMessage(manual && current === 'denied' ? '已重新检查，通知权限仍未开启。' : '')
+    window.dispatchEvent(new Event(permissionChange))
+    setMessage(manual && permission() === 'denied' ? '已重新检查，通知权限仍未开启。' : '')
   }
-
-  useEffect(() => {
-    let closed = false
-    let status: PermissionStatus | undefined
-    function sync() { checkPermission() }
-    function syncMute(event: StorageEvent) {
-      if (event.key === 'hunt-muted' || event.key === null) setPreference(event.newValue)
-    }
-    window.addEventListener('storage', syncMute)
-    navigator.permissions?.query({ name: 'notifications' }).then(result => {
-      if (closed) return
-      status = result
-      status.addEventListener('change', sync)
-    }).catch(() => { /* Notification.permission remains available without Permissions API support. */ })
-    return () => {
-      closed = true
-      window.removeEventListener('storage', syncMute)
-      status?.removeEventListener('change', sync)
-    }
-  }, [access])
 
   async function requestAccess() {
+    // Old tabs used a permission grant as implicit hunt consent. A FATE opt-in or
+    // an administrator test must not enable those tabs.
+    try {
+      if (localStorage.getItem('hunt-muted') === null) localStorage.setItem('hunt-muted', '1')
+    } catch { /* Storage unavailable. */ }
     const current = permission()
     const next = current === 'default' ? await Notification.requestPermission() : current
-    setAccess(next)
+    checkPermission()
     return next
-  }
-
-  function setLocal(value: boolean) {
-    setPreference(value ? '0' : '1')
-    try { localStorage.setItem('hunt-muted', value ? '0' : '1') } catch { /* Keep the tab setting. */ }
   }
 
   const live = useRef(false)
@@ -95,14 +90,14 @@ export function useHuntNotifications(checking: boolean, background: boolean, wor
 
   const allowed = () => live.current && permission() === 'granted'
 
-  async function notify(key: string, killed: number, title: string, options: NotificationOptions) {
+  async function notify(key: string, reported: number, title: string, options: NotificationOptions) {
     if (!allowed()) return
-    let claimed = worker && await askWorker(worker, { type: 'hunt-claim', key, killed })
-    if (claimed === undefined) {
-      // No compatible worker: local-only browsers still share claims between tabs.
-      const reserve = () => allowed() && claim(key, killed)
+    let claimed = worker && await askWorker(worker, kind === 'hunt'
+      ? { type: 'hunt-claim', key, killed: reported } : { type: 'fate-claim', key, alerted: reported })
+    if (!worker) {
+      const reserve = () => allowed() && claim(kind, key, reported)
       try {
-        claimed = navigator.locks ? await navigator.locks.request(`hunt:${key}`, reserve) : reserve()
+        claimed = navigator.locks ? await navigator.locks.request(`${kind}:${key}`, reserve) : reserve()
       } catch { claimed = reserve() }
     }
     if (claimed && allowed()) await show(title, options)
@@ -112,8 +107,6 @@ export function useHuntNotifications(checking: boolean, background: boolean, wor
     setAsking(true)
     setMessage('')
     try {
-      // A one-off permission grant must not opt this device into ongoing alerts.
-      if (access === 'default' && preference === null) setLocal(false)
       if (await requestAccess() !== 'granted') return setMessage('未获得系统通知权限，未发送测试通知。')
       await show('狩猎时钟 · 前台测试', { body: '这是一条前台测试通知。', tag: 'hunt:test' })
     } catch { setMessage('无法请求系统通知权限，请检查浏览器设置。') }
@@ -123,18 +116,24 @@ export function useHuntNotifications(checking: boolean, background: boolean, wor
   async function show(title: string, options: NotificationOptions) {
     function failed() { setMessage('系统通知发送失败，请检查浏览器和系统设置。') }
     if (permission() !== 'granted') return checkPermission()
+    const path = `/${kind}/`
     try {
-      const notice = new Notification(title, options)
-      notice.onclick = () => { window.focus(); notice.close() }
+      const notice = new Notification(title, { ...options, data: { kind } })
+      notice.onclick = () => {
+        notice.close()
+        window.focus()
+        if (location.pathname !== path) location.assign(path)
+      }
       notice.onerror = failed
     } catch {
       // Mobile browsers may only allow persistent notifications from a service worker.
       try {
         const registration = await notificationWorker()
-        if (allowed() || options.tag === 'hunt:test') await registration.showNotification(title, options)
+        if (kind === 'fate' && !worker) return failed()
+        if (allowed() || options.tag === 'hunt:test') await registration.showNotification(title, { ...options, data: { kind } })
       } catch { failed() }
     }
   }
-  return { access, requestAccess, supported: access !== 'unsupported', enabled, asking, message, setLocal, notify, test,
+  return { access, requestAccess, supported: access !== 'unsupported', enabled, asking, message, notify, test,
     checkPermission, clearMessage: () => setMessage('') }
 }

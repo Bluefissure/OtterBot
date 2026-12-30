@@ -23,6 +23,10 @@
   display: flex; align-items: center; gap: 12px;
 }
 .hunt-controls { padding: 20px var(--hunt-pad) 0; flex-wrap: wrap; }
+.clock-switch { display: flex; gap: 8px; }
+.clock-switch a { display: grid; place-items: center; min-height: 44px; padding: 0 16px; border-radius: 12px; background: var(--line); color: var(--muted); font-weight: 600; }
+.clock-switch a.active { background: var(--accent); color: white; }
+[data-theme=dark] .clock-switch a.active { color: #122335; }
 .hunt [data-slot=select-trigger], .hunt-search {
   font-size: 15px; border: 1px solid var(--field-line); border-radius: 12px; height: 44px;
 }
@@ -151,6 +155,7 @@
 @media (max-width: 800px) {
   .hunt { --hunt-pad: 16px; --hunt-offset: 48px; }
   .hunt .hunt-controls { gap: 9px; }
+  .clock-switch { width: 100%; }
   .hunt-controls .hunt-sync { width: 100%; margin: 0; justify-content: space-between; gap: 4px; }
   .hunt-controls .hunt-maintenance { order: 0; width: auto; }
   .hunt .hunt-filters { margin-top: 6px; }

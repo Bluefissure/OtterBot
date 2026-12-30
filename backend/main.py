@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import web_account, web_admin, web_developer, web_groups, web_hunt, web_image, web_push, web_quest
+from . import web_account, web_admin, web_developer, web_fate, web_groups, web_hunt, web_image, web_push, web_quest
 from .config import Settings
 from .database import make_engine
 from .traffic import TrafficMiddleware
@@ -38,7 +38,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(TrafficMiddleware)
 app.add_middleware(WebMetrics)
-for module in (web_account, web_admin, web_developer, web_groups, web_hunt, web_image, web_push, web_quest):
+for module in (web_account, web_admin, web_developer, web_fate, web_groups, web_hunt, web_image, web_push, web_quest):
     app.include_router(module.router, prefix="/api")
 
 

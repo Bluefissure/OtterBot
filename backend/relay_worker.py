@@ -1,4 +1,4 @@
-"""Deliver an official hunt outbox snapshot to opted-in QQ groups."""
+"""Deliver hunt and special FATE alerts to opted-in QQ groups."""
 
 import logging
 import re
@@ -6,15 +6,21 @@ from contextvars import ContextVar
 from datetime import datetime
 from io import BytesIO
 from time import monotonic, time
+from uuid import UUID
 
 from PIL import Image
 from sqlalchemy import DateTime, Engine, ForeignKey, Index, false, func, literal, select, text, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from backend import push_guard
+from backend.catalog import World
 from backend.config import bird_map_cache_dir
 from backend.database import Base
+from backend.fate_catalog import CATALOG
+from backend.fate_groups import FateGroupSubscription
+from backend.fate_store import FateOccurrence
+from backend.hunt_catalog import delivery_worlds
 from backend.identity import HuntSubscription, OfficialGroup
 from backend.relay_store import RelayOutbox
 from utils.hunt_relay import official
@@ -44,12 +50,7 @@ class RelayDelivery(Base):
     retryable: Mapped[bool] = mapped_column(server_default=false())
 
 
-def _recipients(outbox_id: int, app_id: str, world_id: int, rank: str):
-    subscribed = select(HuntSubscription.official_group_id).where(
-        HuntSubscription.enabled,
-        HuntSubscription.world_id == world_id,
-        HuntSubscription.rank.in_((rank, "S")),
-    )
+def _recipients(outbox_id: int, app_id: str, subscribed):
     claimed = select(RelayDelivery.official_group_id).where(
         RelayDelivery.outbox_id == outbox_id, ~RelayDelivery.retryable,
     )
@@ -58,6 +59,45 @@ def _recipients(outbox_id: int, app_id: str, world_id: int, rank: str):
         OfficialGroup.id.in_(subscribed),
         OfficialGroup.id.not_in(claimed),
     ).order_by(OfficialGroup.id)
+
+
+def _fate_alert(db: Session, payload: dict):
+    occurrence = db.get(FateOccurrence, UUID(payload["occurrence_id"]))
+    if occurrence is None or occurrence.alerted_at is None:
+        return None
+    entry = CATALOG.get(occurrence.fate_id)
+    if not entry or not entry["final"]:
+        return None
+    server = db.scalar(select(World.name).where(
+        World.world_id == occurrence.world_id, World.id.in_(delivery_worlds()),
+    ))
+    if not server:
+        return None
+    # Re-evaluate status, possible late start-time corrections, and the subscription
+    # before each claim. Game times have second precision; queued_at also prevents
+    # a same-second re-subscription from reviving pending work.
+    sub, fate = FateGroupSubscription, FateOccurrence
+    subscribed = select(sub.official_group_id).join_from(sub, fate, sub.world_id == fate.world_id).where(
+        fate.id == occurrence.id, fate.fate_id == occurrence.fate_id, fate.alerted_at.is_not(None),
+        fate.status == "active", fate.ended_at.is_(None),
+        fate.progress.is_(None) | (fate.progress < 100),
+        fate.ends_at.is_(None) | (func.to_timestamp(fate.ends_at) > func.clock_timestamp()),
+        sub.target_id == entry["target_id"],
+        sub.subscribed_at <= func.to_timestamp(payload["queued_at"]),
+        sub.subscribed_at < func.to_timestamp(fate.first_seen),
+        fate.started_at.is_(None) | (sub.subscribed_at < func.to_timestamp(fate.started_at)),
+    )
+    line = f"分线 {occurrence.instance}" if occurrence.instance else "分线未知"
+    location = occurrence.zone or entry["zone"]
+    if occurrence.x is not None and occurrence.y is not None:
+        location += f" ({occurrence.x:.1f}, {occurrence.y:.1f})"
+    progress = "" if occurrence.progress is None else f" · 进度 {occurrence.progress}%"
+    markdown = (f"**特殊 FATE · {entry['version']} · {entry['nickname']}**\n{entry['name']}\n"
+                f"{server} · {line} · {location}{progress}")
+    deadline = occurrence.alerted_at + 60
+    if occurrence.ends_at is not None:
+        deadline = min(deadline, occurrence.ends_at)
+    return subscribed, markdown, deadline
 
 
 def _download(url: str, deadline: float, timeout: int) -> bytes:
@@ -148,26 +188,42 @@ class DeliveryWorker:
         from backend.relay_queue import MAX_ATTEMPTS
         from qqbot.push_group import PushError
 
-        with self.engine.connect() as db:
+        with Session(self.engine) as db:
             payload = db.execute(select(RelayOutbox.payload).where(RelayOutbox.id == outbox_id)).scalar_one()
             queued = payload.get("queued_at")
-            if not isinstance(queued, (int, float)) or not 0 <= time() - queued < 300:
+            now = time()
+            if not isinstance(queued, (int, float)) or not 0 <= now - queued < 300:
                 return
-            deadline = queued + 300
-            event = HuntEvent(**payload["event"])
-            rank = payload["rank"]
-            if not official.accepts_event(event) or not official.accepts_rank(rank):
-                return
-            recipients = _recipients(outbox_id, self.app_id, payload["world_id"], rank)
+            event = None
+            if payload.get("kind") == "fate":
+                alert = _fate_alert(db, payload)
+                if alert is None:
+                    return
+                subscribed, markdown, deadline = alert
+                if not 0 < deadline - now <= 60:
+                    return
+            else:
+                deadline = queued + 300
+                event = HuntEvent(**payload["event"])
+                rank = payload["rank"]
+                if not official.accepts_event(event) or not official.accepts_rank(rank):
+                    return
+                subscribed = select(HuntSubscription.official_group_id).where(
+                    HuntSubscription.enabled, HuntSubscription.world_id == payload["world_id"],
+                    HuntSubscription.rank.in_((rank, "S")),
+                )
+            recipients = _recipients(outbox_id, self.app_id, subscribed)
             groups = db.execute(recipients).all()
         if not groups:
             return
 
-        markdown = self._markdown(event, payload)
+        if event is not None:
+            markdown = self._markdown(event, payload)
         failures = []
+        kind = 'hunt' if event is not None else 'fate'
         for group_id, openid in groups:
             if time() >= deadline or not push_guard.acquire(
-                self.engine, "hunt", "qq", deadline, created_at=queued,
+                self.engine, kind, "qq", deadline, created_at=queued,
             ):
                 break
             key = {"outbox_id": outbox_id, "official_group_id": group_id}
@@ -195,7 +251,7 @@ class DeliveryWorker:
             except Exception as exc:
                 status = exc.status if isinstance(exc, PushError) else None
                 retry_after = exc.retry_after if isinstance(exc, PushError) else None
-                push_guard.result(self.engine, "hunt", "qq", status, retry_after=retry_after)
+                push_guard.result(self.engine, kind, "qq", status, retry_after=retry_after)
                 # Only a definite rejection can release a claim. Unknown outcomes need review.
                 if isinstance(exc, PushError) and not isinstance(exc, TimeoutError) and attempt < MAX_ATTEMPTS:
                     with self.engine.begin() as db:
@@ -204,7 +260,7 @@ class DeliveryWorker:
             else:
                 with self.engine.begin() as db:
                     db.execute(update(RelayDelivery).filter_by(**key).values(sent_at=func.now()))
-                push_guard.result(self.engine, "hunt", "qq", 200)
+                push_guard.result(self.engine, kind, "qq", 200)
 
         if len(failures) == 1:
             raise failures[0]

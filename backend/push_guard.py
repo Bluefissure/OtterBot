@@ -11,9 +11,9 @@ from sqlalchemy import (BigInteger, Boolean, Column, DateTime, Double, Engine, I
 
 from backend.database import Base
 
-RATES = {'all': 50, 'qq': 5, 'web': 45, 'hunt': 0, 'test': 2,
+RATES = {'all': 50, 'qq': 5, 'web': 45, 'hunt': 0, 'fate': 0, 'test': 2,
          'apple': 15, 'google': 25, 'mozilla': 10}
-CONTROLS = ('all', 'qq', 'web', 'hunt')
+CONTROLS = ('all', 'qq', 'web', 'hunt', 'fate')
 _guard = Table('push_guard', Base.metadata,
     Column('scope', Text, primary_key=True),
     Column('paused', Boolean, nullable=False, server_default='false'),
@@ -39,7 +39,7 @@ def _seed(table, db, **kw):
 
 
 def _scopes(kind: str, endpoint: str) -> tuple[str, ...]:
-    if kind not in ('hunt', 'test'):
+    if kind not in ('hunt', 'fate', 'test'):
         raise ValueError('Unknown push kind')
     if endpoint == 'qq':
         return 'all', kind, 'qq'

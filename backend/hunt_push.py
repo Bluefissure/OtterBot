@@ -1,8 +1,8 @@
 """Bounded Web Push fan-out for one hunt world per worker job."""
 
 import logging
-from collections.abc import Callable, Iterator
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -13,6 +13,7 @@ from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.orm import aliased
 
 from . import push_guard, push_sender
+from .push_fanout import dispatch_page
 from .catalog import HuntHistory, Monster, Territory, World
 from .hunt_query import HuntFilters, _filter, _populate, _WorldData
 from .web_session import PushSubscription, WebSession
@@ -180,25 +181,8 @@ def _send_device(engine: Engine, device: _Delivery) -> None:
         _deliver(engine, device, report)
 
 
-def _dispatch_page[T](engine: Engine, pool: ThreadPoolExecutor, batch: list[T],
-                      deliver: Callable[[Engine, T], None]) -> None:
-    # Several worlds share the same pool. Keep at most four submissions per job
-    # and refill as each finishes, without waiting on the slowest endpoint.
-    pending = set()
-    try:
-        for item in batch:
-            if len(pending) == 4:
-                done, pending = wait(pending, return_when=FIRST_COMPLETED)
-                for future in done:
-                    future.result()
-            pending.add(pool.submit(deliver, engine, item))
-    finally:
-        # No work may outlive dispatch, even on a DB failure and redelivery.
-        wait(pending)
-    for future in pending:
-        future.result()
 
 
 def dispatch(engine: Engine, world: int, pool: ThreadPoolExecutor) -> None:
     for batch in _pages(engine, world):
-        _dispatch_page(engine, pool, batch, _send_device)
+        dispatch_page(engine, pool, batch, _send_device)

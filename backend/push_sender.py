@@ -116,6 +116,13 @@ def send_hunt(endpoint: str, p256dh: str, auth: str, *, key: str, killed: int, t
     }, killed)
 
 
+def send_fate(endpoint: str, p256dh: str, auth: str, *, key: str, alerted: int, ends_at: int | None,
+              title: str, body: str, subscription: str) -> int:
+    return _send(endpoint, p256dh, auth, {
+        'type': 'fate', 'subscription': subscription, 'key': key, 'alerted': alerted, 'title': title, 'body': body,
+    }, alerted, ends_at)
+
+
 def _send(endpoint: str, p256dh: str, auth: str, payload: dict, reported_at: int | None = None,
           ends_at: float | None = None) -> int:
     now = time.time()

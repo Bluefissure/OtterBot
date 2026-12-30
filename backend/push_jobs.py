@@ -12,7 +12,7 @@ from .database import Base
 class PushJob(Base):
     __tablename__ = 'push_jobs'
     __table_args__ = (
-        CheckConstraint("(kind = 'hunt' AND world_id IS NOT NULL AND subscription_id IS NULL) OR "
+        CheckConstraint("(kind IN ('hunt', 'fate') AND world_id IS NOT NULL AND subscription_id IS NULL) OR "
                         "(kind = 'test' AND world_id IS NULL AND subscription_id IS NOT NULL)", name='push_job_target'),
         Index('ix_push_jobs_pending', 'available_at', 'id', postgresql_where=text('published_at IS NULL')),
         Index('ix_push_jobs_expiry', 'expires_at'),

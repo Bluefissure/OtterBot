@@ -3,6 +3,8 @@
 import hashlib
 import logging
 
+from .protocol import FateEvent
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -44,6 +46,8 @@ class HuntRelay:
                              target, hunt.event.relay_key)
 
     def __call__(self, event):
+        if isinstance(event, FateEvent) and event.progress == 100:
+            return  # Legacy routes send sightings only.
         legacy_targets = (
             self.bird_fate_targets if event.source == "bird" and event.kind == "fate" else self.legacy_targets
         )

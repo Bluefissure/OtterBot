@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 
 const endpoint = '/api/admin/protection'
-const controls = { all: '全部推送', qq: 'QQ 群', web: 'Web Push', hunt: '狩猎' }
+const controls = { all: '全部推送', qq: 'QQ 群', web: 'Web Push', hunt: '狩猎', fate: '特殊 FATE' }
 const names = { ...controls, test: '测试推送', apple: 'Apple', google: 'Google', mozilla: 'Mozilla' }
 const categories = { query: '查询', group: '群管理', write: '写入', search: '公开搜索', detail: '详情', sse: '实时连接', admin: '运行保护' }
 type Control = keyof typeof controls

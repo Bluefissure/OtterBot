@@ -210,11 +210,13 @@ services:
       data: {}
       push-bus: {}
       bot: {ipv4_address: "${GROUP_NET:-10.217.63}.19"}
+      nest: {ipv4_address: "${PUSH_NET:-10.217.64}.67"}
       bird: {ipv4_address: "${PUSH_NET:-10.217.64}.82"}
       sonar: {ipv4_address: "${PUSH_NET:-10.217.64}.98"}
     extra_hosts:
       - "api.bot.qq.com:${GROUP_NET:-10.217.63}.21"
       - "tree.garlandtools.cn:${PUSH_NET:-10.217.64}.83"
+      - "nest.garlandtools.cn:${PUSH_NET:-10.217.64}.71"
       - "api.ffxivsonar.com:${PUSH_NET:-10.217.64}.99"
 
   worker:

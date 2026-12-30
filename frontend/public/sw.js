@@ -3,7 +3,7 @@ importScripts('/hunt-notify.js')
 // The unbuilt development worker has no static allowlist.
 const build = /*__OTTER_BUILD__*/ null
 const cacheName = build && `otterbot-static-${build.version}`
-const appRoute = /^\/(?:index\.html|(?:tata|quest|hunt|image|links|developer|admin|account(?:\/groups)?)\/?)?$/
+const appRoute = /^\/(?:index\.html|(?:tata|quest|hunt|fate|image|links|developer|admin|account(?:\/groups)?)\/?)?$/
 
 // Keep the fallback inside the worker: the SPA HTML is no-store, and Cache Storage can be evicted.
 function offlinePage() {
@@ -65,7 +65,10 @@ self.addEventListener('install', event => {
 // A worker can be stopped between two reports of the same kill. The read/write transaction
 // serializes reservations across workers and tabs; keep a memory fallback for restricted storage.
 const recent = new Map()
-function claim(key, killed) {
+function claim(payload) {
+  const fate = payload.type === 'fate' || payload.type === 'fate-claim'
+  const key = fate ? `fate:${payload.key}` : payload.key
+  const reported = fate ? payload.alerted : payload.killed
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('otterbot-hunt', 1)
     request.onupgradeneeded = () => request.result.createObjectStore('recent')
@@ -77,32 +80,36 @@ function claim(key, killed) {
       const last = records.get(key)
       let reserved = false
       last.onsuccess = () => {
-        reserved = !last.result || killed > last.result + 60
-        if (reserved) records.put(killed, key)
+        reserved = !last.result || (!fate && reported > last.result + 60)
+        if (reserved) records.put(reported, key)
       }
       tx.oncomplete = () => resolve(reserved)
       tx.onabort = reject
       db.close()
     }
   }).catch(() => {
-    if (recent.has(key) && killed <= recent.get(key) + 60) return false
-    recent.set(key, killed)
+    if (recent.has(key) && (fate || reported <= recent.get(key) + 60)) return false
+    recent.set(key, reported)
     return true
   })
 }
 
 function validReport(payload) {
-  return typeof payload.key === 'string' && payload.key.length > 0 &&
-    Number.isSafeInteger(payload.killed) && payload.killed > 0
+  if (typeof payload.key !== 'string' || !payload.key) return false
+  if (payload.type === 'fate' || payload.type === 'fate-claim') {
+    return /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(payload.key) &&
+      Number.isSafeInteger(payload.alerted) && payload.alerted > 0
+  }
+  return !payload.key.startsWith('fate:') && Number.isSafeInteger(payload.killed) && payload.killed > 0
 }
 
 self.addEventListener('message', event => {
   if (event.data === 'SKIP_WAITING') event.waitUntil(self.skipWaiting())
   const reply = event.ports?.[0]
   if (!reply) return
-  if (event.data === 'HUNT_PUSH_READY') reply.postMessage(true)
-  if (event.data?.type === 'hunt-claim' && validReport(event.data)) {
-    event.waitUntil((async () => reply.postMessage(await claim(event.data.key, event.data.killed)))())
+  if (event.data === 'HUNT_PUSH_READY' || event.data === 'FATE_PUSH_READY') reply.postMessage(true)
+  if ((event.data?.type === 'hunt-claim' || event.data?.type === 'fate-claim') && validReport(event.data)) {
+    event.waitUntil((async () => reply.postMessage(await claim(event.data)))())
   }
 })
 
@@ -117,12 +124,24 @@ self.addEventListener('push', event => {
     }))
     return
   }
-  if (payload.type !== 'hunt' || !validReport(payload) || typeof payload.title !== 'string' ||
+  if ((payload.type !== 'hunt' && payload.type !== 'fate') || !validReport(payload) || typeof payload.title !== 'string' ||
       !payload.title.trim() || typeof payload.body !== 'string' || !payload.body.trim()) return
   event.waitUntil((async () => {
-    if (!await claim(payload.key, payload.killed) || payload.expiresAt <= Date.now()) return
+    if (payload.type === 'fate') {
+      if (!payload.subscription || payload.expiresAt > (payload.alerted + 60) * 1000) return
+      // An old encrypted message may arrive after logout, account switch or revocation.
+      try {
+        const response = await fetch('/api/push/key', {
+          cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(5000),
+        })
+        if (!response.ok) return
+        const current = await response.json()
+        if (!current.fate_filters || current.id !== payload.subscription) return
+      } catch { return }
+    }
+    if (!await claim(payload) || payload.expiresAt <= Date.now()) return
     await self.registration.showNotification(payload.title, {
-      body: payload.body, tag: `hunt:${payload.key}`, icon: '/icon-192.png',
+      body: payload.body, tag: `${payload.type}:${payload.key}`, data: { kind: payload.type }, icon: '/icon-192.png',
     })
   })())
 })

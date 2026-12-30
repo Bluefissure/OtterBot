@@ -23,6 +23,9 @@ class PushSubscription(Base):
         Index('ix_push_tracking_worlds', 'filters', postgresql_using='gin',
               postgresql_ops={'filters': 'jsonb_path_ops'},
               postgresql_where=text('tracking_since IS NOT NULL')).ddl_if(dialect='postgresql'),
+        Index('ix_push_fate_worlds', 'fate_filters', postgresql_using='gin',
+              postgresql_ops={'fate_filters': 'jsonb_path_ops'},
+              postgresql_where=text('fate_tracking_since IS NOT NULL')).ddl_if(dialect='postgresql'),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -34,6 +37,18 @@ class PushSubscription(Base):
         JSONB(none_as_null=True).with_variant(JSON(none_as_null=True), 'sqlite'))
     tracking_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     recent: Mapped[dict] = mapped_column(JSONB().with_variant(JSON(), 'sqlite'), server_default=text("'{}'"))
+    fate_filters: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True).with_variant(JSON(none_as_null=True), 'sqlite'))
+    fate_tracking_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FatePushClaim(Base):
+    __tablename__ = 'fate_push_claims'
+
+    subscription_id: Mapped[UUID] = mapped_column(
+        ForeignKey('push_subscriptions.id', ondelete='CASCADE'), primary_key=True)
+    occurrence_id: Mapped[UUID] = mapped_column(primary_key=True)
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text('CURRENT_TIMESTAMP'))
 
 
 class EmailCredential(Base):

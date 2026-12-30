@@ -26,7 +26,7 @@
 
 ## 狩猎时钟
 
-登录后打开[狩猎时钟](https://v2.xn--v9x.net/hunt/)，选择服务器。给自己提醒，点「通知」；要发到 QQ 群，请群主进入「个人中心 → 群管理」。见[时钟和群订阅](hunt-clock.md)。
+登录后打开[狩猎时钟](https://v2.xn--v9x.net/hunt/)或[特殊 FATE](https://v2.xn--v9x.net/fate/)，分别选择服务器和开启通知。要发到 QQ 群，请群主进入「个人中心 → 群管理」。见[时钟和群订阅](hunt-clock.md)。
 
 <a id="act联动"></a><a id="novelai"></a><a id="ifttt"></a><a id="webhook"></a>
 

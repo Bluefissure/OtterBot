@@ -15,7 +15,13 @@ const errors: Record<string, string> = {
 const api = '/api/account/'
 
 function signalSession(signedIn: boolean) {
-  try { localStorage.setItem('otter-signed-in', signedIn ? '1' : '0') } catch { /* Other tabs recheck on focus. */ }
+  try {
+    const value = signedIn ? '1' : '0'
+    if (signedIn && localStorage.getItem('otter-signed-in') === value) {
+      localStorage.setItem('otter-session-change', crypto.randomUUID())
+    }
+    localStorage.setItem('otter-signed-in', value)
+  } catch { /* Other tabs recheck on focus. */ }
 }
 
 export default function AccountPage() {

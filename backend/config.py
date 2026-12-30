@@ -80,6 +80,17 @@ def bird_hunts_only() -> bool:
     return os.getenv("BIRD_HUNTS_ONLY") == "1"
 
 
+def fate_disabled() -> bool:
+    return os.getenv("FATE_DISABLED") == "1"
+
+
+def fate_audit_seconds() -> int:
+    value = int(os.getenv("FATE_AUDIT_SECONDS", "0"))
+    if value and not 3600 <= value <= 86400:
+        raise ValueError("FATE_AUDIT_SECONDS must be 0 or 3600..86400")
+    return value
+
+
 def bird_map_cache_dir() -> str:
     return os.getenv("BIRD_MAP_CACHE_DIR", "/tmp/bird-map-cache")
 

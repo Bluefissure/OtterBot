@@ -32,7 +32,7 @@ class Empty(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
 
-Control = Literal['all', 'qq', 'web', 'hunt']
+Control = Literal['all', 'qq', 'web', 'hunt', 'fate']
 
 
 class Pause(Empty):

@@ -70,7 +70,12 @@ def _load_environment(name: str) -> None:
         values.update(fields)
 
     required = {'POSTGRES_USER', 'POSTGRES_PASSWORD', 'POSTGRES_DB', *_ROLES[name].extra_keys}
-    if not required <= values.keys() <= required | {'POSTGRES_PORT'}:
+    optional = {'POSTGRES_PORT'}
+    if name in ('bird', 'sonar'):
+        optional.add('FATE_DISABLED')
+    if name == 'bird':
+        optional.update(('BIRD_HUNTS_ONLY', 'FATE_AUDIT_SECONDS'))
+    if not required <= values.keys() <= required | optional:
         raise ValueError('Unexpected or missing role keys')
     for key, value in values.items():
         if not value or not value.strip():
@@ -80,9 +85,7 @@ def _load_environment(name: str) -> None:
     if database := os.environ.pop('OTTER_DB_NAME', None):
         os.environ['POSTGRES_DB'] = database
     os.environ['POSTGRES_HOST'] = 'db'
-    if name == 'bird':
-        os.environ['BIRD_HUNTS_ONLY'] = '1'
-    elif name == 'group-worker':
+    if name == 'group-worker':
         os.environ['OTTERBOT_GROUP_SOCKET'] = '/run/ob-group-registry/events.sock'
 
 

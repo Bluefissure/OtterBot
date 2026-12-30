@@ -20,7 +20,7 @@ _PUSH = (
     (20, (18,), "api.sgroup.qq.com"),
     (37, (34,), "api.ffxivsonar.com"),
     (54, (50,), "bluefissure.cn"),
-    (71, (66,), "nest.garlandtools.cn"),
+    (71, (66, 67), "nest.garlandtools.cn"),
 )
 _FEEDS = (
     (83, (82,), "tree.garlandtools.cn"),

@@ -9,7 +9,7 @@ from typing import Optional, Union
 import websockets
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus, InvalidURI
 
-from .protocol import HuntEvent, _coordinate, _hunt_object, _integer
+from .protocol import FateEvent, HuntEvent, _coordinate, _hunt_object, _integer, _progress
 from .sonar_catalog import SONAR_HUNT_IDS, SONAR_WORLD_IDS
 from .special_fates import FATE_NAMES
 
@@ -33,20 +33,19 @@ def parse_sonar_message(raw: Union[str, bytes]) -> Optional[HuntEvent]:
     coordinates = data.get("Coords")
     if not isinstance(coordinates, dict) or not {"X", "Y"} <= coordinates.keys():
         raise ValueError("Expected Coords.X and Coords.Y")
+    instance = _integer(data.get("InstanceId"), "instance")
+    x = _coordinate(coordinates["X"]) * 0.02 + 21.5
+    y = _coordinate(coordinates["Y"]) * 0.02 + 21.5
+    if is_fate:
+        # Hunt HP is not a FATE progress measurement.
+        progress = data.get("Progress")
+        return FateEvent(world_id, target_id, instance, x, y, source="sonar",
+                         zone_id=_integer(data.get("ZoneId"), "zone", 1),
+                         progress=None if progress is None else _progress(progress))
     current_hp, max_hp = data.get("CurrentHp"), data.get("MaxHp")
-    full_health = (not is_fate and type(current_hp) is int and type(max_hp) is int
+    full_health = (type(current_hp) is int and type(max_hp) is int
                    and max_hp > 0 and current_hp == max_hp)
-    return HuntEvent(
-        world_id=world_id,
-        target_id=target_id,
-        instance_id=_integer(data.get("InstanceId"), "instance"),
-        map_x=_coordinate(coordinates["X"]) * 0.02 + 21.5,
-        map_y=_coordinate(coordinates["Y"]) * 0.02 + 21.5,
-        source="sonar",
-        kind="fate" if is_fate else "hunt",
-        zone_id=_integer(data.get("ZoneId"), "zone", 1) if is_fate else None,
-        full_health=full_health,
-    )
+    return HuntEvent(world_id, target_id, instance, x, y, source="sonar", full_health=full_health)
 
 
 class SonarListener:

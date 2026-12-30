@@ -25,7 +25,7 @@ from backend.database import Base, make_engine
 from backend.email_auth import digest
 from backend.identity import User
 from backend.main import validation_error
-from backend.web_session import PushSubscription, RateLimit, WebSession
+from backend.web_session import FatePushClaim, PushSubscription, RateLimit, WebSession
 
 ORIGIN = 'https://admin.test'
 ENDPOINT = 'https://web.push.apple.com/' + 'a' * 48
@@ -49,7 +49,7 @@ class PushTests(unittest.TestCase):
         self.addCleanup(self.engine.dispose)
         with self.engine.begin() as db:
             db.exec_driver_sql('PRAGMA foreign_keys = ON')
-            for model in (User, WebSession, RateLimit, PushSubscription, World, PushJob):
+            for model in (User, WebSession, RateLimit, PushSubscription, FatePushClaim, World, PushJob):
                 Base.metadata.tables[model.__tablename__].create(db)
             for catalog_id, game_id in ((1, 1060), (2, 1044), (3, 1060)):
                 db.execute(insert(World).values(id=catalog_id, world_id=game_id, name='服务器',
@@ -88,7 +88,8 @@ class PushTests(unittest.TestCase):
         state = self.state()
         login = state.pop('login')
         self.assertNotIn(login, (self.client.cookies[web_account.SESSION], digest(self.client.cookies[web_account.SESSION])))
-        self.assertEqual(state, expected)
+        self.assertGreater(state.pop('now'), 0)
+        self.assertEqual(state, {'fate_filters': None, **expected})
 
     def test_origin_login_and_configuration(self):
         target = {'id': str(uuid4())}
@@ -318,6 +319,89 @@ class PushTests(unittest.TestCase):
         push_test.dispatch(self.engine, job)
         self.send.assert_not_called()
         self.result.assert_not_called()
+
+    def test_upgrade_hunt_only_is_never_fate_consent(self):
+        target = self.post('subscribe', self.body | {'filters': FILTERS}, 200).json()
+        migration = import_module('backend.migrations.versions.0023_fate_push')
+        with self.engine.begin() as db, Operations.context(MigrationContext.configure(db)):
+            migration.downgrade()
+            migration.upgrade()
+            self.assertIsNone(db.scalar(select(PushSubscription.fate_tracking_since)))
+            self.assertIsNotNone(db.scalar(select(PushSubscription.tracking_since)))
+            db.execute(insert(FatePushClaim).values(subscription_id=UUID(target['id']), occurrence_id=uuid4()))
+        self.assertState({'publicKey': 'public', **target, 'filters': FILTERS})
+        self.post('unsubscribe', target, 204)
+        with self.engine.connect() as db:
+            self.assertIsNone(db.scalar(select(FatePushClaim.subscription_id)))
+
+    def test_independent_scopes_and_legacy_clients(self):
+        self.client.cookies.set(web_account.SESSION, 'regular')
+        fate = {'world_ids': [1044, 1060], 'target_ids': [505, 902], 'query': '魔兽', 'version': '2.0'}
+        target = self.post('subscribe', self.body | {'fate_filters': fate}, 200).json()
+        self.post('test', target | {'delay': 0}, 403)
+        self.assertState({'publicKey': 'public', **target, 'filters': None, 'fate_filters': fate})
+        past = datetime(2024, 1, 1)
+        with self.engine.begin() as db:
+            db.execute(update(PushSubscription).values(fate_tracking_since=past))
+        equivalent = fate | {'world_ids': [1060, 1044], 'target_ids': [902, 505], 'query': ' 魔兽 '}
+        self.post('filters', target | {'fate_filters': equivalent}, 204)
+        self.assertEqual(self.post('subscribe', self.body | {'filters': FILTERS}, 200).json(), target)
+        self.post('unsubscribe', target, 409)
+        self.post('filters', target | {'filters': None, 'remove_if_idle': True}, 204)
+        self.post('filters', target | {'filters': FILTERS, 'if_active': True}, 409)
+        self.assertState({'publicKey': 'public', **target, 'filters': None, 'fate_filters': fate})
+        with self.engine.connect() as db:
+            self.assertEqual(db.scalar(select(PushSubscription.fate_tracking_since)), past)
+        changed = self.body | {'endpoint': ENDPOINT + 'b', 'filters': FILTERS}
+        new = self.post('subscribe', changed, 200).json()
+        self.assertNotEqual(new, target)
+        self.post('unsubscribe', target, 409)
+        self.assertState({'publicKey': 'public', **new, 'filters': FILTERS, 'fate_filters': fate})
+        self.key.return_value = None
+        self.post('filters', new | {'fate_filters': None, 'remove_if_idle': True}, 204)
+        self.assertState({'publicKey': None, **new, 'filters': FILTERS})
+        self.post('filters', new | {'filters': None, 'remove_if_idle': True}, 204)
+        self.assertIsNone(self.state()['id'])
+
+    def test_both_modes_atomic_rebind_and_login_race(self):
+        login = self.state()['login']
+        self.client.cookies.set(web_account.SESSION, 'regular')
+        self.assertNotEqual(login, self.state()['login'])
+        both = self.body | {'filters': FILTERS, 'fate_filters': {'world_ids': [1044]}}
+        self.post('subscribe', both | {'login': login}, 409)
+        self.post('subscribe', both | {'fate_filters': {'world_ids': [42]}}, 422)
+        self.assertIsNone(self.state()['id'])
+        target = self.post('subscribe', both | {'login': self.state()['login']}, 200).json()
+        self.post('filters', target | {'filters': {'world_ids': [1044]}, 'fate_filters': {'world_ids': [42]}}, 422)
+        self.assertEqual(self.state()['filters'], FILTERS)
+        self.post('filters', target | {'filters': None, 'fate_filters': None, 'remove_if_idle': True}, 204)
+        self.assertIsNone(self.state()['id'])
+        old = self.post('subscribe', both, 200).json()
+        self.client.cookies.set(web_account.SESSION, 'first')
+        self.post('subscribe', self.body, 409)
+        self.post('filters', old | {'fate_filters': None}, 404)
+        new = self.post('subscribe', self.body | {'filters': FILTERS}, 200).json()
+        self.assertState({'publicKey': 'public', **new, 'filters': FILTERS})
+        self.client.cookies.set(web_account.SESSION, 'regular')
+        self.assertIsNone(self.state()['id'])
+
+    def test_explicit_fate_scope_and_admin_test_isolation(self):
+        target = self.subscribe()
+        self.post('filters', target, 422)
+        for invalid in ({}, {'world_ids': []}, {'world_ids': [True]}, {'world_ids': [7]}, FILTERS | {'view': 'history'},
+                        FILTERS | {'version': 'latest'}, FILTERS | {'target_ids': [506]}, FILTERS | {'query': 'a\x00b'},
+                        FILTERS | {'target_ids': [505, 505]}, FILTERS | {'target_ids': [False]}):
+            with self.subTest(invalid=invalid):
+                self.post('subscribe', self.body | {'fate_filters': invalid}, 422)
+                self.post('filters', target | {'fate_filters': invalid}, 422)
+        self.post('subscribe', self.body | {'fate_filters': None}, 422)
+        self.post('filters', target | {'fate_filters': FILTERS}, 204)
+        self.post('subscribe', self.body | {'endpoint': ENDPOINT + 'b'}, 409)
+        self.assertEqual(self.subscribe(), target)
+        self.assertEqual(self.state()['fate_filters'], FILTERS)
+        self.post('filters', target | {'fate_filters': None, 'remove_if_idle': True}, 204)
+        self.post('test', target | {'delay': 15}, 202)
+        self.post('unsubscribe', target, 204)
 
     def test_validation_and_fixed_payload(self):
         self.post('subscribe', self.body | {'endpoint': 'https://other.test/private'}, 422)

@@ -1,10 +1,11 @@
 import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router'
-import { ArrowDown, ArrowUp, Bell, BellRing, ChevronDown, RefreshCw, Search, Star, Telescope, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, Search, Star, Telescope, X } from 'lucide-react'
 import type { HuntAlerts } from './huntNotifications'
 import { clockThrottle, deferClockQueries, watchClock, type StreamState, type Ready } from './clockStream'
 import { ClockStore, selection, targetKey, type Snapshot, type Source, type Target, type Report } from './clockStore'
-import { HuntPush, useHuntPush, type PushFilters } from './huntPush'
+import { ClockActions, PushPanel, usePush, type PushFilters } from './huntPush'
+import { ClockSwitch } from './ClockSwitch'
 import { HuntWorlds } from './huntWorlds'
 import { LoginRequired } from '../components/login-required'
 import { Choice } from '../components/ui/select'
@@ -220,25 +221,27 @@ function duration(minutes: number) {
 
 export default function Hunt() {
   const active = !!useMatch('/hunt/')
+  const fate = !!useMatch('/fate/')
+  const watching = active || fate
   const [session, setSession] = useState<'idle' | 'watching' | 'denied'>('idle')
   const [generation, setGeneration] = useState(0)
   const requireLogin = useCallback(() => setSession('denied'), [])
   useEffect(() => {
     function changed(event: StorageEvent) {
-      if (event.key !== 'otter-signed-in') return
+      if (event.key !== 'otter-signed-in' && event.key !== 'otter-session-change') return
       setGeneration(value => value + 1)
       if (event.newValue === '0') requireLogin()
-      else if (active) setSession('watching')
+      else if (watching) setSession('watching')
     }
     window.addEventListener('storage', changed)
     return () => window.removeEventListener('storage', changed)
-  }, [active, requireLogin])
+  }, [watching, requireLogin])
   useEffect(() => {
-    if (active && session === 'idle') setSession('watching')
-    if (!active && session === 'denied') setSession('idle')
-  }, [active, session])
+    if (watching && session === 'idle') setSession('watching')
+    if (!watching && session === 'denied') setSession('idle')
+  }, [watching, session])
   if (session === 'denied') return active ? <LoginRequired returnTo="/hunt/" /> : null
-  if (!active && session === 'idle') return null
+  if (!watching && session === 'idle') return null
   return <Clock key={generation} active={active} requireLogin={requireLogin}/>
 }
 
@@ -285,9 +288,13 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
     return { world_ids: worldIds, version: version || undefined, source: source || undefined,
       query: term || undefined, favorites: keys }
   }, [worldIds, version, source, term, favorites])
-  const alerts = useHuntPush(filters, active, requireLogin, () => refresh())
+  const alerts = usePush('filters', filters, active, requireLogin, () => refresh())
+  // A different tab may own the effective notification range. Never replace it with this page's defaults.
+  const separate = alerts.enabled && alerts.different
+  useSnapshot(alerts.localRange?.filters ?? filters, chooseWorlds, requireLogin,
+    { ...alerts, enabled: separate }, alerts.device?.login, false)
   const { data, catalog, worlds, canTest, error, busy, refresh, offset, visible, streamState } =
-    useSnapshot(filters, chooseWorlds, requireLogin, alerts,
+    useSnapshot(filters, chooseWorlds, requireLogin, { ...alerts, enabled: alerts.enabled && !separate },
       alerts.device === undefined ? undefined : alerts.device?.login || null, active)
   function describe(scope: PushFilters) {
     const ids = scope.world_ids
@@ -340,25 +347,18 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
 
   return <section className="wrap panel hunt" aria-label="狩猎时钟">
     <div className="hunt-controls">
+      <ClockSwitch/>
       <HuntWorlds worlds={worlds} ids={worldIds} busy={busy} onChange={chooseWorlds}/>
       <Choice label="数据来源" value={source} onChange={value => setSource(value as Source | '')} options={sourceOptions} />
       {data?.maintenance != null && <span className="hunt-maintenance">最近维护 <Timestamp time={data.maintenance}/></span>}
-      <div className="hunt-sync">
+      <ClockActions push={alerts} busy={busy} refresh={refresh}>
         <span role="status" data-stream={streamState}>
           {streamState === 'live' ? '实时监听中' : streamState === 'retrying' ? '正在重连' :
             streamState === 'failed' ? '连接失败' : '正在连接'}
         </span>
-        <button type="button" className="hunt-alerts" aria-pressed={alerts.enabled || alerts.live}
-          aria-expanded={alerts.open} aria-controls="hunt-notifications" onClick={() => alerts.setOpen(!alerts.open)}
-          title="设置前台或后台狩猎通知">
-          {alerts.enabled || alerts.live ? <BellRing size={16}/> : <Bell size={16}/>}通知
-        </button>
-        <button type="button" disabled={busy} onClick={refresh} title="立即刷新" aria-label="立即刷新">
-          <RefreshCw size={15}/>{busy ? '刷新中…' : '立即刷新'}
-        </button>
-      </div>
+      </ClockActions>
     </div>
-    <HuntPush push={alerts} admin={canTest} describe={describe}/>
+    <PushPanel push={alerts} admin={canTest} describe={describe}/>
     {error && <div role="alert" className="hunt-error">{error}
       <button onClick={refresh}>重试</button>{current && <button onClick={() => chooseWorlds([])}>恢复默认服</button>}
       <a href="https://xn--v9x.net/hunt/sonar/">访问旧站时钟</a>

@@ -43,9 +43,7 @@ class EnvironmentTests(unittest.TestCase):
                 self.assertEqual(sys.argv, command.split())
                 run.assert_called_once_with(sys.argv[0], run_name='__main__', alter_sys=True)
                 expected = {key: value for key, _, value in map(lambda s: s.partition('='), extra.splitlines())}
-                if role == 'bird':
-                    expected['BIRD_HUNTS_ONLY'] = '1'
-                elif role == 'group-worker':
+                if role == 'group-worker':
                     expected['OTTERBOT_GROUP_SOCKET'] = '/run/ob-group-registry/events.sock'
                 self.assertEqual(dict(os.environ), dict(
                     POSTGRES_USER='relay', POSTGRES_PASSWORD='literal-${POSTGRES_USER}',

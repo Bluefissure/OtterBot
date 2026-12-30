@@ -163,6 +163,24 @@ class PushSenderTests(unittest.TestCase):
         self.assertEqual(json.loads(data), {**report, 'type': 'hunt', 'killed': now - 38,
                                             'expiresAt': (now + 22) * 1000})
 
+    def test_fate_expires_at_battle_end_or_original_deadline(self):
+        now = 1_800_000_000
+        report = dict(subscription='current', key='cffef5d8-2010-4a21-ac8d-87965c88c454', title='甲 · 2.0 贝希摩斯', body='受伤的魔兽——贝希摩斯')
+        with patch('time.time', return_value=now + .5):
+            for alerted, ends in ((now - 60, None), (now - 1, now), (now + 1, None)):
+                self.assertEqual(push_sender.send_fate(APPLE + TOKEN, self.p256dh, self.auth, alerted=alerted,
+                                                       ends_at=ends, **report), 0)
+            self.connect.assert_not_called()
+            self.socket.makefile.return_value = io.BytesIO(b'HTTP/1.1 201 Created\r\n\r\n')
+            self.assertEqual(push_sender.send_fate(APPLE + TOKEN, self.p256dh, self.auth,
+                                                   alerted=now - 1, ends_at=now + 5, **report), 201)
+        head, body = b''.join(c.args[0] for c in self.socket.sendall.call_args_list).split(b'\r\n\r\n', 1)
+        self.assertIn(b'\r\nTTL: 4', head)
+        self.assertNotIn('贝希摩斯'.encode(), body)
+        data = http_ece.decrypt(body, private_key=self.browser, auth_secret=bytes(range(16)))
+        self.assertEqual(json.loads(data), {**report, 'type': 'fate', 'alerted': now - 1,
+                                            'expiresAt': (now + 5) * 1000})
+
     def test_no_redirects_retries_or_sensitive_output(self):
         output = io.StringIO()
         with redirect_stdout(output), redirect_stderr(output), self.assertNoLogs(level='DEBUG'):

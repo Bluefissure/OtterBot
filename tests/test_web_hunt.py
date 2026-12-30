@@ -22,11 +22,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 from starlette.requests import ClientDisconnect, Request
 
-from backend import hunt_push, push_guard, traffic, web_hunt
+from backend import hunt_push, push_guard, traffic, web_fate, web_hunt
 from backend.catalog import HISTORY_WINDOW_SECONDS, HuntHistory, Monster, Territory, World
 from backend.config import Settings
 from backend.database import Base, make_engine
 from backend.email_auth import digest
+from backend.fate_store import FateOccurrence
 from backend.identity import User
 from backend.web_account import SESSION
 from backend.web_hunt import router
@@ -45,7 +46,7 @@ async def event(output, name):
 
 
 @asynccontextmanager
-async def stream(app, world_id=1044, *, v2=False, blocked=None):
+async def stream(app, world_id=1044, *, clock='hunt', v2=False, blocked=None):
     """Drive actual ASGI disconnects without buffering a never-ending HTTP response."""
     output = asyncio.Queue()
     disconnected = asyncio.Event()
@@ -63,7 +64,7 @@ async def stream(app, world_id=1044, *, v2=False, blocked=None):
     if v2:
         headers.extend([(b"x-otter-stream", b"2"), (b"x-otter-login", digest("push-login:valid").encode())])
     scope = {
-        "type": "http", "method": "GET", "scheme": "https", "path": "/api/hunt/events",
+        "type": "http", "method": "GET", "scheme": "https", "path": f"/api/{clock}/events",
         "query_string": f"world_id={world_id}".encode(), "headers": headers,
         "asgi": {"spec_version": "2.4" if v2 else "2.0"},
     }
@@ -106,6 +107,7 @@ class WebHuntTests(unittest.TestCase):
         self.client = self.enterContext(TestClient(app, base_url="https://test.invalid"))
         self.client.cookies.set(SESSION, "valid")
         self.enterContext(patch("backend.web_hunt.time", return_value=NOW))
+        self.enterContext(patch("backend.clock_feed.time", side_effect=lambda: web_hunt.time()))
         with engine.begin() as db:
             self.user_id = user_id = uuid4()
             db.execute(insert(User).values(id=user_id))
@@ -594,13 +596,13 @@ class WebHuntTests(unittest.TestCase):
                     blocked.set()
                     await event(output, "reset")
                     self.assertFalse((await output.get())["more_body"])
-                with patch("backend.web_hunt._MAX_CHANGES", 1):
+                with patch("backend.clock_feed._MAX_CHANGES", 1):
                     async with stream(self.app, v2=True) as (_, output):
                         with self.engine.begin() as db:
                             db.execute(update(HuntHistory).values(instance_id=2))
                         service.events.notify("7")
                         await event(output, "reset")
-                with patch("backend.web_hunt._MAX_CACHED_WORLDS", 1):
+                with patch("backend.clock_feed._MAX_CACHED_WORLDS", 1):
                     async with stream(self.app, v2=True) as (ready, output):
                         await client.post("/api/hunt", json={"world_ids": [1042]})
                         fresh = (await client.post("/api/hunt", json={})).json()
@@ -694,6 +696,45 @@ class WebHuntPostgresTests(WebHuntTests):
             self.assertEqual(report["killed"], now)
             self.assertIn("幻影群岛", report["title"])
             self.assertIn("已触发", report["title"])
+
+    def test_fate_delta_uses_game_world_and_stable_occurrence_id(self):
+        self.app.include_router(web_fate.router, prefix='/api')
+        FateOccurrence.__table__.create(self.engine, checkfirst=True)
+
+        async def exercise():
+            async with asyncio.timeout(8), web_hunt.hunt_lifespan(self.app):
+                await self.app.state.fate_events.ready.wait()
+                async with stream(self.app, clock='fate', v2=True) as (ready, output):
+                    now = int(time())
+                    with self.engine.begin() as db:
+                        key = db.scalar(insert(FateOccurrence).values(world_id=1044, instance=2, fate_id=506,
+                            source='bird', zone='测试', status='active', progress=99, first_seen=now,
+                            last_seen=now).returning(FateOccurrence.id))
+                        db.exec_driver_sql("SELECT pg_notify('otterbot_fate', '1044')")
+                    delta = await event(output, 'delta')
+                    self.assertEqual(delta['from_revision'], ready['revisions']['1044'])
+                    row, = delta['upsert']
+                    self.assertEqual((row['id'], row['world_id'], row['progress']), (str(key), 1044, 99))
+
+        asyncio.run(exercise())
+
+    def test_fate_and_hunt_share_listener_but_not_world_keys(self):
+        self.app.include_router(web_fate.router, prefix='/api')
+
+        async def exercise():
+            async with asyncio.timeout(8), web_hunt.hunt_lifespan(self.app):
+                await self.app.state.fate_events.ready.wait()
+                async with stream(self.app, clock='fate') as fate, stream(self.app) as hunt:
+                    with self.engine.begin() as db:
+                        db.exec_driver_sql("SELECT pg_notify('otterbot_fate', '1044')")
+                    self.assertEqual((await fate.get())['body'], b'event: update\ndata: 1\n\n')
+                    self.assertTrue(hunt.empty())
+                    with self.engine.begin() as db:
+                        db.exec_driver_sql("SELECT pg_notify('otterbot_hunt', '7')")
+                    self.assertEqual((await hunt.get())['body'], b'event: update\ndata: 1\n\n')
+                    self.assertTrue(fate.empty())
+
+        asyncio.run(exercise())
 
     def test_committed_events_concurrent_readers_and_listener_recovery(self):
         migration = import_module("backend.migrations.versions.0014_hunt_events")

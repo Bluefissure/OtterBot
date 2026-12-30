@@ -34,6 +34,7 @@ function lazyPage(load: () => Promise<{ default: ComponentType }>) {
 }
 
 const Hunt = lazyPage(() => import('./routes/hunt'))
+const Fate = lazyPage(() => import('./routes/fate'))
 const pages = [
   { id: 'tata', title: '獭獭列表', label: 'OTTER BOT', Page: lazyPage(() => import('./routes/tata')) },
   { id: 'quest', title: '任务流程', label: 'QUEST MAP', Page: lazyPage(() => import('./routes/quest')) },
@@ -42,6 +43,7 @@ const pages = [
   { id: 'links', title: '友情链接', label: 'FRIENDS', Page: Friends },
   { id: 'developer', title: '开发者中心', label: 'DEVELOPERS', Page: lazyPage(() => import('./routes/developer')) },
   { id: 'account', title: '个人中心', label: 'MY ACCOUNT', Page: lazyPage(() => import('./routes/account')) },
+  { id: 'fate', title: '特殊 FATE', label: 'SPECIAL FATE', Page: Fate },
 ]
 const groups = { id: 'account', title: '群管理', label: 'MY GROUPS', Page: lazyPage(() => import('./routes/account-groups')) }
 const admin = { id: 'developer', title: '管理中心', label: 'ADMIN', Page: lazyPage(() => import('./routes/admin')) }
@@ -114,8 +116,10 @@ function Friends() {
 }
 
 function PageLayout({ id, title, label, Page }: typeof pages[number]) {
-  const scene = id === 'tata' ? '/limsa.webp' : `/${id}-scene.svg`
-  const mascot = id === 'tata' ? '/otter.svg' : id === 'links' ? '/tata.svg' : `/${id}.svg`
+  const clock = id === 'hunt' || id === 'fate'
+  const art = clock ? 'hunt' : id
+  const scene = id === 'tata' ? '/limsa.webp' : `/${art}-scene.svg`
+  const mascot = id === 'tata' ? '/otter.svg' : id === 'links' ? '/tata.svg' : `/${art}.svg`
   useEffect(() => {
     document.title = `${title} · OtterBot`
     window.scrollTo(0, 0)
@@ -128,16 +132,21 @@ function PageLayout({ id, title, label, Page }: typeof pages[number]) {
         <img className="mascot" src={`${mascot}?v=20261224`} alt="" />
       </div>
     </section>
-    {id !== 'hunt' && <Suspense fallback={<p role="status">加载中…</p>}><Page /></Suspense>}
+    {!clock && <Suspense fallback={<p role="status">加载中…</p>}><Page /></Suspense>}
   </>
 }
 
 function HuntSession() {
-  const active = !!useMatch('/hunt/')
+  const hunt = useMatch('/hunt/')
+  const fate = useMatch('/fate/')
+  const active = !!(hunt || fate)
   const [visited, setVisited] = useState(false)
   useEffect(() => { if (active) setVisited(true) }, [active])
   if (!active && !visited) return null
-  return <Suspense fallback={active && <p role="status">加载中…</p>}><Hunt /></Suspense>
+  return <>
+    <Suspense fallback={hunt && <p role="status">加载中…</p>}><Hunt /></Suspense>
+    <Suspense fallback={fate && <p role="status">加载中…</p>}><Fate /></Suspense>
+  </>
 }
 
 const resumeRoutes = [...pages.map(({ id }) => `/${id}/`), '/account/groups/', '/admin/']

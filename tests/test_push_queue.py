@@ -20,7 +20,8 @@ from backend.database import Base
 from backend.hunt_retention import expire_push_jobs
 from backend.identity import User
 from backend.push_jobs import PushJob, enqueue_test, stats
-from backend.web_session import PushSubscription, WebSession
+from backend.fate_store import FateOccurrence
+from backend.web_session import FatePushClaim, PushSubscription, WebSession
 
 
 @unittest.skipUnless(os.getenv('OTTERBOT_TEST_POSTGRES') == '1', 'Requires isolated PostgreSQL')
@@ -64,6 +65,29 @@ class PushQueueTests(unittest.TestCase):
         now = int(time()) - 1
         db.execute(insert(HuntHistory).values(id=-1, world_id=7, source='bird', time=now, monster_id=1, instance_id=1))
         enqueue_test(db, self.device, 0)
+
+    def test_fate_queue_uses_live_lane_guard_and_persistent_claim(self):
+        with self.engine.begin() as db:
+            with Operations.context(MigrationContext.configure(db)):
+                import_module('backend.migrations.versions.0021_fate_occurrences').upgrade()
+            FatePushClaim.__table__.create(db)
+            now = datetime.now(UTC)
+            stamp = int(now.timestamp()) - 1
+            db.execute(update(PushSubscription).values(fate_filters={'world_ids': [1044]},
+                                                       fate_tracking_since=now - timedelta(minutes=5)))
+            db.execute(insert(FateOccurrence).values(world_id=1044, fate_id=506, instance=2, source='bird',
+                zone='测试', first_seen=stamp, last_seen=stamp, alerted_at=stamp, status='active', progress=99))
+            db.execute(insert(PushJob).values(kind='fate', world_id=1044, available_at=now,
+                expires_at=now + timedelta(seconds=50)), [{}, {}])
+            jobs = db.scalars(select(PushJob.id)).all()
+        self.assertEqual(len(jobs), 2)
+        with patch.object(push_sender, 'send_fate', return_value=201) as send:
+            for job in jobs:
+                push_queue.deliver(self.engine, job, tests=False, pool=self.pool)
+            send.assert_called_once()
+            self.assertEqual(send.call_args.kwargs['subscription'], str(self.device))
+            self.hunt.assert_not_called()
+            self.test_notice.assert_not_called()
 
     def test_rollback_backfill_and_delayed_test(self):
         with self.engine.connect() as db:

@@ -240,11 +240,13 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
   按原站点保留旧回调和受保护路由，核对登录门禁、图库 GET 与写操作的分流，禁止匿名回退。
 - `egress` 仅连接九个内部目的网和独立外联网，不接数据库。`GROUP_NET` 下 `.2/.6`（蓝/绿）经 `.4` 到
   `graph.qq.com`；`.18/.22`（蓝/绿）及 `.19`（登记）经 `.21` 到 `api.bot.qq.com`。
-  `PUSH_NET` 下仅发送器经 `.3/.20/.37/.54/.71` 分别到 `bots.qq.com`、`api.sgroup.qq.com`、
+  `PUSH_NET` 下发送器经 `.3/.20/.37/.54/.71` 分别到 `bots.qq.com`、`api.sgroup.qq.com`、
   `api.ffxivsonar.com`、部署者自建的 HTTPS 图片中转、`nest.garlandtools.cn`。每条路只接受指定源。共享服务重启会同时中断所有出口。
   使用自建中转时，将 `backend/egress.py` 的 `.54` 目标和生产编排中 `worker.extra_hosts` 的 `.54` 主机名
   一起改成 `QBOT_RELAY_URL` 对应的域名，重新构建出口镜像并更新发送器。只改 URL 不会改变固定出口。
   `background` 经 `.83/.99` 长连接至 `tree.garlandtools.cn:443`、`api.ffxivsonar.com:443`。
+  特殊 FATE 对账另由 `background` 的 `.67` 经 `.71` 到 `nest.garlandtools.cn:443`。
+  宿主防火墙需允许这条 TCP 443 路径，保留原发送器 `.66` 到 `.71` 的规则。
   不解密 TLS，不按路径过滤。不得为 SMTP、图床上传或代理故障增设直连。各后台进程共享容器网络，
   都能接触数据库、消息总线和以上两个源及 QQ 群出口；进程间隔离的是凭据和文件，不是网络。
 
@@ -329,6 +331,28 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
 更新 `status, approved_at, updated_at`，读取 `mcp_usage_logs`，并对 `mcp_permissions`
 拥有 SELECT、INSERT、DELETE 和 UPDATE(tool)（用于行锁）。不要给 MCP 查询进程这些管理权限。
 在开放入口前用隔离申请验证审核、撤权和普通账号拒绝访问。
+
+### 特殊 FATE
+
+登录后从狩猎时钟切换到「特殊 FATE」。首次打开时自动沿用狩猎选服，之后两页分别保存选服和筛选。
+特殊 FATE 默认不通知。两类通知共用设备和通知方式，单独开关。查看历史或切换排序不改变订阅。
+QQ群由群主单独确认服务器和具体目标，个人筛选不会改群订阅。新增版本不会自动扩展已保存的群目标。
+
+- 先完成 `0021` 至 `0023` 迁移，更新站点、API、出口、发送器、队列和接收器。新消息入队前必须先更新消费者。
+  生产反向代理需放行 `/fate`、`/fate/`、`GET /api/fate/catalog`、`POST /api/fate`、`POST /api/fate/alerts`
+  及下述事件流，不加入只读白名单。应用返回的登录态及私有数据不得缓存。
+- Bird 与 Sonar 接收角色需 `fate_occurrences` 的 SELECT、INSERT、UPDATE 和调用 `pg_notify` 的权限。
+  API 和群发送器需读取 `fate_occurrences`、`worlds`。API 需读写 `fate_group_subscriptions`（SELECT、INSERT、DELETE）；
+  群发送器需 SELECT。API 还需 `push_subscriptions` 新列 `fate_filters`、`fate_tracking_since` 的读写权限，
+  Web Push 生产发送器需读取 `fate_occurrences`、`worlds` 和新订阅列，并需 `fate_push_claims` 的 SELECT、INSERT。
+  接收器沿用 `push_jobs` 的 INSERT(kind,world_id,available_at,expires_at) 和对应序列 USAGE，Bird 另需 `fate_audit_cursor`
+  的 SELECT、INSERT、UPDATE。断点保留未完成页，重启后继续；首次回查至少 24 小时，并非全量历史导入。
+  外部清理任务不得删除 `relay_dedup` 的 `official:fate:` 键。回退前先停止新事件入队，再用新版消费者排空队列。
+- 可在推送保护中单独暂停 `fate` 的 QQ 和 Web Push 发送，不影响狩猎。
+- 确认数据源许可后启用。Bird 默认接收白名单主题。仅在 Bird 角色中设置 `FATE_AUDIT_SECONDS=3600` 可开启启动及周期对账。
+  有效间隔为 3600 至 86400 秒，省略或 0 禁用。遇 401、403、429 时停止对账，核实授权和限流后再重启。
+  `BIRD_HUNTS_ONLY=1` 停止 Bird 特殊 FATE 订阅和对账。分别在 Bird、Sonar 角色设置 `FATE_DISABLED=1` 可停用相应来源；
+  改角色配置后重启接收器。不要降级删除已采集的场次。
 
 ### 狩猎时钟后台通知
 
@@ -466,17 +490,17 @@ otter-db verify "$dump"
 
 `hunt_history`、`worlds`、`territories`、`monsters` 的写入和 TRUNCATE 在事务提交后触发通知。
 写入角色需能执行 `pg_catalog.pg_notify`。这些事务不能做两阶段 PREPARE。每个 API 进程另需一个
-会话级直连用于 `LISTEN otterbot_hunt`，不能走事务级连接池。
+会话级直连用于 `LISTEN otterbot_hunt` 和 `LISTEN otterbot_fate`，不能走事务级连接池。
 
 ### 宿主入口与流式通知
 
 不要用开发 `frontend/Caddyfile` 替换宿主配置。保留既有站点、TLS、回调（共享模式旧域仍到已验收的外部桥）、
-只读回环、原始路径防歧义、鉴权和其他分流。只在原生产站点 `/api/hunt(?:/.*)?` 分支内，
-**经过原有安全检查之后、内层精确 `/api/hunt`（可带查询串）及其兜底拒绝之前**，在有序 `route` 中加入：
+只读回环、原始路径防歧义、鉴权和其他分流。为 `/api/hunt` 和 `/api/fate` 两个分支配置同样的事件流规则。
+**经过原有安全检查之后、各自普通查询及兜底拒绝之前**，在有序 `route` 中加入：
 
 ```caddyfile
-@huntEvents expression `{http.request.method} == "GET" && {http.request.orig_uri}.matches("^/api/hunt/events[?]world_id=[1-9][0-9]*(,[1-9][0-9]*){0,63}$")`
-route @huntEvents {
+@clockEvents expression `{http.request.method} == "GET" && {http.request.orig_uri}.matches("^/api/(hunt|fate)/events[?]world_id=[1-9][0-9]*(,[1-9][0-9]*){0,63}$")`
+route @clockEvents {
     request_header -Forwarded
     request_header -X-Forwarded-*
     reverse_proxy {

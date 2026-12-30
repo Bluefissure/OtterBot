@@ -69,11 +69,12 @@ export function clockThrottle() {
 let limitedUntil = 0
 
 // EventSource hides HTTP status and Retry-After and cannot set the login header.
-async function readStream(worlds: string, login: string | null, request: AbortController,
+type Clock = 'hunt' | 'fate'
+async function readStream(clock: Clock, worlds: string, login: string | null, request: AbortController,
   emit: (signal: Signal) => void) {
   const headers = new Headers({ Accept: 'text/event-stream', 'X-Otter-Stream': '2' })
   if (login) headers.set('X-Otter-Login', login)
-  const response = await fetch(`/api/hunt/events?world_id=${worlds}`, {
+  const response = await fetch(`/api/${clock}/events?world_id=${worlds}`, {
     headers, cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: request.signal,
   })
   if (request.signal.aborted) return
@@ -113,19 +114,19 @@ async function readStream(worlds: string, login: string | null, request: AbortCo
 
 const streams = new Map<string, (listener: Listener) => () => void>()
 
-export function watchClock(ids: string, login: string | null, receive: Listener) {
+export function watchClock(ids: string, login: string | null, receive: Listener, clock: Clock = 'hunt') {
   if (!window.ReadableStream) {
     receive('failed')
     return () => {}
   }
   login = login?.trim() || null
   const worlds = [...new Set(ids.split(','))].sort().join(',')
-  const key = JSON.stringify([login, worlds])
-  const subscribe = streams.get(key) ?? createStream(key, worlds, login)
+  const key = JSON.stringify([clock, login, worlds])
+  const subscribe = streams.get(key) ?? createStream(clock, key, worlds, login)
   return subscribe(receive)
 }
 
-function createStream(key: string, worlds: string, login: string | null) {
+function createStream(clock: Clock, key: string, worlds: string, login: string | null) {
   const listeners = new Set<Listener>()
   let state: State = 'connecting'
   function subscribe(receive: Listener) {
@@ -177,7 +178,7 @@ function createStream(key: string, worlds: string, login: string | null) {
       const attempt = request = new AbortController()
       const deadline = window.setTimeout(() => attempt.abort(), 15000)
       try {
-        await readStream(worlds, login, attempt, value => {
+        await readStream(clock, worlds, login, attempt, value => {
           window.clearTimeout(deadline)
           publish(value)
         })
@@ -207,7 +208,7 @@ function createStream(key: string, worlds: string, login: string | null) {
         try {
           if (!navigator.locks || !window.BroadcastChannel || !crypto.subtle) return void lead()
           // A v1 follower cannot understand deltas and would silently stop refreshing.
-          const bytes = new TextEncoder().encode(`hunt:v2:${worlds}:${login}`)
+          const bytes = new TextEncoder().encode(`${clock}:v2:${worlds}:${login}`)
           const digest = await crypto.subtle.digest('SHA-256', bytes)
           if (signal.aborted) return
           const key = `clock:${btoa(String.fromCharCode(...new Uint8Array(digest)))}`

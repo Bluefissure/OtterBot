@@ -11,7 +11,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import InvalidStatus
 from websockets.http11 import Response
 
-from utils.hunt_relay.protocol import HuntEvent
+from utils.hunt_relay.protocol import FateEvent, HuntEvent
 from utils.hunt_relay.sonar import SonarListener
 from utils.hunt_relay.transport import MqttListener
 
@@ -139,7 +139,7 @@ class TransportTests(unittest.TestCase):
 
         client.loop_forever.side_effect = receive
         self.assertEqual(listener.run(), 0)
-        self.assertEqual(events, [HuntEvent(1044, 1103, 0, None, None, kind="fate",
+        self.assertEqual(events, [FateEvent(1044, 1103, 0, None, None, progress=0,
                                            datacenter_id=101, zone_id=814)])
 
     def test_rejected_subscription_exits_nonzero_and_drops_messages(self):
@@ -246,8 +246,7 @@ class SonarTransportTests(unittest.TestCase):
                 self.assertEqual(listener.run(duration=1), 0)
         self.assertGreaterEqual(connections, 2)
         self.assertTrue(any("Skipping malformed Sonar message" in log for log in logs.output))
-        self.assertEqual(events, [HuntEvent(1044, 1432, 2, 16.5, 33.5, source="sonar",
-                                            kind="fate", zone_id=814)])
+        self.assertEqual(events, [FateEvent(1044, 1432, 2, 16.5, 33.5, source="sonar", zone_id=814)])
         self.assertNotIn(threading.get_ident(), handler_threads)
         self.assertTrue(closed.is_set())
 

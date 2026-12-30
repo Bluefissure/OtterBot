@@ -19,7 +19,7 @@ from starlette.types import Message, Receive, Scope, Send
 from .web_account import HEADERS, require_user
 
 if TYPE_CHECKING:
-    from .web_hunt import _Feed
+    from .clock_feed import ClockFeed
 
 logger = logging.getLogger(__name__)
 _MAX_CLIENTS = 512
@@ -36,18 +36,18 @@ _RESET = frame("reset", reason="resync")
 
 
 class HuntEvents:
-    def __init__(self, invalidate: Callable[[int | None], None]):
+    def __init__(self, invalidate: Callable[[int | None], None] | None = None):
         self.invalidate = invalidate
         self.ready = asyncio.Event()
         self.generation = 0
         self.clients: dict[HuntStream, frozenset[int]] = {}
 
     @asynccontextmanager
-    async def listen(self, engine: Engine):
+    async def listen(self, engine: Engine, fate: "HuntEvents"):
         if engine.dialect.name != "postgresql":
             yield
             return
-        task = asyncio.create_task(self._listen(engine), name="hunt-listener")
+        task = asyncio.create_task(self._listen(engine, fate), name="hunt-listener")
         try:
             yield
         finally:
@@ -55,7 +55,7 @@ class HuntEvents:
             with suppress(asyncio.CancelledError):
                 await task
 
-    async def _listen(self, engine: Engine):
+    async def _listen(self, engine: Engine, fate: "HuntEvents"):
         params = engine.url.translate_connect_args(username="user", database="dbname")
         delay = 1
         while True:
@@ -66,18 +66,27 @@ class HuntEvents:
                 ) as db:
                     async with asyncio.timeout(5):
                         await db.execute("LISTEN otterbot_hunt")
+                        await db.execute("LISTEN otterbot_fate")
                     self.ready.set()
+                    fate.ready.set()
                     delay = 1
                     try:
                         while True:
                             async for notice in db.notifies(timeout=_HEARTBEAT):
-                                self.notify(notice.payload)
+                                if notice.channel == "otterbot_fate":
+                                    fate.notify(notice.payload)
+                                else:
+                                    self.notify(notice.payload)
+                                    if notice.payload == "*":
+                                        fate.notify("*")
                             # Detect a silent partition even if nobody is writing.
                             async with asyncio.timeout(5):
                                 await db.execute("SELECT 1")
                     finally:
                         self.ready.clear()
+                        fate.ready.clear()
                         self.notify("*")
+                        fate.notify("*")
             except (psycopg.Error, OSError) as exc:
                 logger.warning("Hunt listener unavailable: %s", type(exc).__name__)
             await asyncio.sleep(delay)
@@ -92,7 +101,8 @@ class HuntEvents:
             world = int(payload)
         else:
             return
-        self.invalidate(world)
+        if self.invalidate is not None:
+            self.invalidate(world)
         for client, subscribed in self.clients.items():
             if world is None or world in subscribed:
                 client.signal.set()
@@ -108,7 +118,7 @@ class HuntEvents:
             raise HTTPException(503, "狩猎通知暂时不可用", headers=HEADERS)
 
     def subscribe(self, request: Request, worlds: frozenset[int], generation: int,
-                  feed: _Feed | None = None) -> HuntStream:
+                  feed: ClockFeed | None = None) -> HuntStream:
         self.check_available(generation)
         client = HuntStream(self, request, generation, feed)
         self.clients[client] = worlds
@@ -118,7 +128,7 @@ class HuntEvents:
 class HuntStream(StreamingResponse):
     media_type = "text/event-stream"
 
-    def __init__(self, hub: HuntEvents, request: Request, generation: int, feed: _Feed | None):
+    def __init__(self, hub: HuntEvents, request: Request, generation: int, feed: ClockFeed | None):
         self.hub = hub
         self.signal = asyncio.Event()
         self.feed = feed

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
+import { RefreshCw } from 'lucide-react'
 import './pwa.css'
 
 const standalone = window.matchMedia('(display-mode: standalone)').matches ||
@@ -67,8 +68,8 @@ export function UpdateButton() {
     setStatus(null)
     setStatus(await check())
   }
-  return <div className="acct-actions">
-    <button type="button" disabled={checking} onClick={manual}>检查更新</button>
+  return <div className="acct-update">
+    <button type="button" disabled={checking} onClick={manual}><RefreshCw size={15}/>检查更新</button>
     <span role="status">{checking ? '正在检查…' : update ? '' : status}</span>
   </div>
 }

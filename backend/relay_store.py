@@ -10,8 +10,10 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from backend.catalog import HuntHistory, Monster, Territory, World
 from backend.database import Base, session_scope
+from backend.fate_catalog import CATALOG
+from backend.fate_store import Observation, record
 from utils.hunt_relay.official import accepts_event, accepts_rank
-from utils.hunt_relay.protocol import HuntEvent
+from utils.hunt_relay.protocol import FateEvent, HuntEvent
 from utils.hunt_relay.special_fates import FATE_NAMES, SPECIAL_FATES
 
 
@@ -78,6 +80,15 @@ class RelayStore:
                 return f"Skipping unknown world {event.world_id}"
             world_id, server_name = world
             if event.kind == "fate":
+                if event.target_id in CATALOG:
+                    now = int(time())
+                    progress = event.progress if isinstance(event, FateEvent) else None
+                    completed = progress == 100
+                    record(session, Observation(
+                        event.world_id, event.target_id, event.instance_id, event.source,
+                        now, now, progress, event.map_x, event.map_y,
+                        status="completed" if completed else "active", ended_at=now if completed else None,
+                    ), live=not self.shadow)
                 return _fate_summary(event, server_name)
 
             monster = session.execute(

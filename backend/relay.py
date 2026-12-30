@@ -6,6 +6,7 @@ import math
 import secrets
 import signal
 from pathlib import Path
+from threading import Event, Thread
 
 from sqlalchemy import Engine
 
@@ -22,8 +23,12 @@ LOG = logging.getLogger(__name__)
 def receive(engine: Engine, args: argparse.Namespace) -> int:
     settings = load_settings(args.config, source=args.source)
     store = RelayStore(engine, shadow=not args.enqueue)
+    disabled = config.fate_disabled()
+    audit_interval = 0
 
     def ingest(event: HuntEvent) -> None:
+        if disabled and event.kind == "fate":
+            return
         try:
             summary = store(event)
         except Exception as exc:
@@ -36,22 +41,35 @@ def receive(engine: Engine, args: argparse.Namespace) -> int:
         from utils.hunt_relay.transport import MqttListener
 
         assert settings.mqtt is not None
+        include_fates = not disabled and not config.bird_hunts_only()
+        if include_fates:
+            audit_interval = config.fate_audit_seconds()
         # Use a distinct MQTT session for each receiver, including during cutover.
         listener = MqttListener(**settings.mqtt, handler=ingest,
                                 client_id="ob2" + secrets.token_hex(10), live_only=True, recover=True,
-                                include_fates=not config.bird_hunts_only())
+                                include_fates=include_fates)
     else:
         from utils.hunt_relay.sonar import SonarListener
 
         listener = SonarListener(settings.sonar_url, ingest)
 
+    stop = Event()
+    audit = None
+    if audit_interval:
+        from backend.fate_audit import run_audit
+
+        audit = Thread(target=run_audit, args=(engine, stop, audit_interval), daemon=True)
+        audit.start()
     previous = {sig: signal.signal(sig, lambda *_: listener.stop())
                 for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
         LOG.info("Listening: source=%s shadow=%s", args.source, not args.enqueue)
         return listener.run(duration=args.duration)
     finally:
+        stop.set()
         listener.stop()
+        if audit:
+            audit.join(timeout=6)
         for sig, callback in previous.items():
             signal.signal(sig, callback)
 
@@ -63,7 +81,7 @@ def main(argv=None) -> int:
     receiver.add_argument("source", choices=("sonar", "bird"))
     receiver.add_argument("--config", type=Path)
     receiver.add_argument("--duration", type=float, help="Limit a shadow run in seconds")
-    receiver.add_argument("--enqueue", action="store_true", help="Enable official hunt outbox writes")
+    receiver.add_argument("--enqueue", action="store_true", help="Enable official hunt and FATE alerts")
     commands.add_parser("publish")
     worker = commands.add_parser("worker", allow_abbrev=False)
     worker.add_argument("--send", action="store_true", required=True)

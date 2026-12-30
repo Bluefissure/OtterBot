@@ -1,22 +1,51 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { Bell, BellRing, RefreshCw } from 'lucide-react'
 import { notificationWorker } from '../pwa'
-import { askWorker, useHuntNotifications } from './huntNotifications'
+import { askWorker, useNotifications } from './huntNotifications'
 
 export type PushFilters = {
-  world_ids: number[]; version?: string; source?: string; query?: string; favorites?: string[]
+  world_ids: number[]; version?: string; source?: string; query?: string; favorites?: string[]; target_ids?: number[]
 }
-type Session = { login: string; publicKey: string | null; id: string | null; filters: PushFilters | null }
-type Device = Session & { manager?: PushManager; worker?: ServiceWorker; valid: boolean; issue?: string }
+type Scope = 'filters' | 'fate_filters'
+type Session = Record<Scope, PushFilters | null> & { publicKey: string | null; id: string | null; login: string; now: number }
+type Range = { filters: PushFilters; since: number }
+type Local = Partial<Record<Scope, Range>>
+type Device = Session & { checked: number; manager?: PushManager; worker?: ServiceWorker; fateWorker?: boolean; valid: boolean; issue?: string }
 type Action = 'subscribe' | 'test-only' | 'local' | 'off' | 'unsubscribe' | 'sync' | 0 | 15 | 60
 type PushControls = {
-  device?: Device | null; filters: PushFilters; message: string; different: boolean
+  device?: Device | null; filters: PushFilters; saved?: PushFilters | null; scope: Scope
+  message: string; different: boolean; selected: boolean; shared: boolean; background: boolean
   open: boolean; enabled: boolean; denied: boolean; supported: boolean; live: boolean; ready: boolean; busy: boolean
   access: NotificationPermission | 'unsupported'; test: () => Promise<void>
   checkPermission: (manual?: boolean) => void
-  retry: () => void; run: (action: Action, admin: boolean) => Promise<void>
+  retry: () => void; run: (action: Action) => Promise<void>
 }
 const unsupported = '当前浏览器不支持后台通知。'
 const changed = 'hunt-push-change'
+let memory: { login: string; local: Local } | undefined
+
+function preferences(login?: string): Local {
+  if (login) {
+    try {
+      const value = JSON.parse(localStorage.getItem('otter-push-local') ?? 'null')
+      if (value?.login === login) {
+        const ranges: Local = {}
+        for (const scope of ['filters', 'fate_filters'] as const) {
+          const range = value[scope]
+          if (Array.isArray(range?.filters?.world_ids) && range.filters.world_ids.length &&
+              Number.isSafeInteger(range.since)) ranges[scope] = range
+        }
+        return ranges
+      }
+    } catch { if (memory?.login === login) return memory.local }
+  }
+  return {}
+}
+
+function saveLocal(login: string, local: Local) {
+  memory = { login, local }
+  try { localStorage.setItem('otter-push-local', JSON.stringify({ login, ...local })) } catch { /* Tab only. */ }
+}
 
 function platform() {
   const { userAgent, maxTouchPoints } = navigator
@@ -71,60 +100,83 @@ function valid(subscription: PushSubscription, publicKey: string) {
 }
 
 async function inspect(): Promise<Device> {
-  const state = await session()
+  const state = { ...await session(), checked: performance.now() }
   const unavailable = { ...state, valid: false, issue: unsupported }
   if (!('serviceWorker' in navigator) || !('Notification' in window)) return unavailable
   try {
     const registration = await notificationWorker()
     const manager = registration.pushManager
     if (!manager) return unavailable
-    // A waiting update can leave the old test-only worker active for the entire visit.
+    // Do not opt into FATE while a hunt-only worker is still active.
     const worker = registration.active
-    if (!worker || !await askWorker(worker, 'HUNT_PUSH_READY')) {
+    const fateWorker = !!worker && !!await askWorker(worker, 'FATE_PUSH_READY')
+    if (!worker || (!fateWorker && !await askWorker(worker, 'HUNT_PUSH_READY'))) {
       return { ...unavailable, manager, issue: '请先点击“刷新更新”，或关闭本站所有页面后重新打开，再开启后台通知。' }
     }
     const current = await manager.getSubscription()
-    return { ...state, manager, worker, valid: !!(state.publicKey && current && valid(current, state.publicKey)),
+    return { ...state, manager, worker, fateWorker, valid: !!(state.publicKey && current && valid(current, state.publicKey)),
       issue: state.publicKey ? undefined : '后台通知尚未配置。' }
   } catch { return unavailable }
 }
 
-function signature(filters: PushFilters) {
-  return JSON.stringify([[...filters.world_ids].sort((a, b) => a - b), filters.version, filters.source,
-    filters.query, filters.favorites?.slice().sort()])
+function serverNow(device: Device) {
+  return device.now + Math.floor((performance.now() - device.checked) / 1000)
 }
 
+function signature(filters: PushFilters) {
+  return JSON.stringify([[...filters.world_ids].sort((a, b) => a - b), filters.version, filters.source,
+    filters.query || undefined, filters.favorites?.slice().sort(), filters.target_ids?.slice().sort((a, b) => a - b)])
+}
+
+let checking: Promise<Device> | undefined
+
 function announce(id: string | null) {
+  checking = undefined
+  window.dispatchEvent(new Event(changed))
   try {
-    // Keep older open tabs informed. Never persist a subscription endpoint, keys or search text.
+    // Older tabs only consume the subscription id, never the endpoint or keys.
     if (id) localStorage.setItem('hunt-push-id', id)
     else localStorage.removeItem('hunt-push-id')
     localStorage.setItem(changed, crypto.randomUUID())
   } catch { /* Recheck on focus when storage is unavailable. */ }
 }
 
-export function useHuntPush(filters: PushFilters, active: boolean, requireLogin: () => void, refresh: () => void) {
+export function usePush(scope: Scope, filters: PushFilters, active: boolean, requireLogin: () => void, refresh?: () => void) {
+  const other = scope === 'filters' ? 'fate_filters' : 'filters'
   const [device, setDevice] = useState<Device | null>()
   const [revision, recheck] = useState(0)
   const [action, setAction] = useState<Action | null>(null)
   const [message, setMessage] = useState('')
-  const [pending, setPending] = useState<{ id: string; filters: PushFilters }>()
+  const [pending, setPending] = useState<{ id?: string; filters: PushFilters }>()
+  const latest = useRef(filters)
   const [open, setOpen] = useState(false)
   const subscribed = !!(device?.id && device.valid)
-  const background = subscribed && !!device.filters
-  const local = useHuntNotifications(device === undefined, background, device?.worker)
-  const live = background && local.access === 'granted'
+  const background = !!(device?.filters || device?.fate_filters)
+  const localScopes = useMemo(() => preferences(device?.login), [device?.login, revision])
+  const localRange = !background ? localScopes[scope] : undefined
+  const selected = background ? !!device?.[scope] : !!localRange
+  const shared = background ? !!device?.[other] : !!localScopes[other]
+  const fate = scope === 'fate_filters'
+  const capable = !fate || !!device?.fateWorker
+  const worker = capable ? device?.worker : undefined
+  const local = useNotifications(fate ? 'fate' : 'hunt', !!localRange &&
+    (capable || (!device?.worker && platform() === 'desktop')), worker)
+  const live = subscribed && capable && !!device[scope] && local.access === 'granted'
   const denied = local.access === 'denied'
   const busy = action !== null || local.asking
   const retry = () => recheck(n => n + 1)
-  const refreshClock = useEffectEvent(refresh)
+  const refreshClock = useEffectEvent(() => refresh?.())
   const mounted = useRef(false)
 
   useEffect(() => {
     mounted.current = true
     function sync(event: StorageEvent) {
-      if (event.key === 'otter-signed-in') refreshClock()
-      else if (event.key !== changed && event.key !== 'hunt-push-id' && event.key !== null) return
+      if (event.key === 'otter-signed-in' || event.key === 'otter-session-change') {
+        setDevice(undefined)
+        setPending(undefined)
+        refreshClock()
+      } else if (event.key !== changed && event.key !== 'hunt-push-id' && event.key !== null) return
+      checking = undefined
       setMessage('')
       retry()
     }
@@ -135,6 +187,7 @@ export function useHuntPush(filters: PushFilters, active: boolean, requireLogin:
     }
     const stop = new AbortController()
     const options = { signal: stop.signal }
+    window.addEventListener(changed, retry, options)
     window.addEventListener('storage', sync, options)
     window.addEventListener('online', resume, options)
     window.addEventListener('pageshow', resume, options)
@@ -150,122 +203,150 @@ export function useHuntPush(filters: PushFilters, active: boolean, requireLogin:
   useEffect(() => {
     if (action !== null) return
     let stopped = false
-    inspect().then(next => {
+    const request = checking ??= inspect()
+    request.then(next => {
       if (stopped) return
       setDevice(next)
-      setPending(draft => next.filters && next.valid && draft?.id === next.id ? draft : undefined)
+      setPending(draft => {
+        if (!draft || (draft.id && draft.id !== next.id)) return undefined
+        if (next[scope] && next.id) return { ...draft, id: next.id }
+        return !draft.id && preferences(next.login)[scope] ? draft : undefined
+      })
     }).catch(error => {
       if (stopped) return
       if (error instanceof Response && error.status === 401) return requireLogin()
-      // An offline status check must not switch a working push subscription to local delivery.
       setDevice(previous => previous ?? null)
-    })
+    }).finally(() => { if (checking === request) checking = undefined })
     return () => { stopped = true }
-  }, [active, local.access, revision, action, requireLogin])
+  }, [active, local.access, revision, action, requireLogin, scope])
 
-  // Loading a tab, resolving the default world or receiving another tab's changes is not an edit.
-  const previous = useRef(filters)
-  const edit = useEffectEvent(() => {
-    if (live && device?.id && previous.current.world_ids.length && filters.world_ids.length) {
-      setPending({ id: device.id, filters })
+  // Neither resolving default worlds nor navigating between clocks is a filter edit.
+  const key = useMemo(() => signature(filters), [filters])
+  const previous = useRef({ key, ready: !!filters.world_ids.length })
+  useEffect(() => {
+    latest.current = filters
+    const edited = previous.current.key !== key && previous.current.ready && filters.world_ids.length
+    previous.current = { key, ready: !!filters.world_ids.length }
+    if (active && edited) setPending({ id: device?.[scope] ? device.id ?? undefined : undefined, filters })
+  }, [scope, key, filters, device, active])
+
+  useEffect(() => {
+    if (!pending || pending.id || !device || busy) return
+    setPending(undefined)
+    if (localRange) {
+      const prefs = preferences(device.login)
+      if (prefs[scope]) {
+        saveLocal(device.login, { ...prefs, [scope]: { filters: pending.filters, since: serverNow(device) } })
+        announce(device.id)
+      }
     }
-    previous.current = filters
-  })
-  useEffect(() => { edit() }, [filters])
+  }, [pending, device, busy, localRange, scope])
 
-  const sync = useEffectEvent(() => { void run('sync', false) })
+  const sync = useEffectEvent(() => { void run('sync', pending?.filters) })
   useEffect(() => {
     if (!pending || busy || !live || pending.id !== device?.id) return
     const timer = window.setTimeout(sync, 400)
     return () => window.clearTimeout(timer)
   }, [pending, busy, live, device?.id])
 
-  async function run(next: Action, admin: boolean) {
-    if (busy) return
+  async function run(next: Action, range = filters) {
+    if (busy || !device) return
     setMessage('')
     local.clearMessage()
     setAction(next)
-    const id = device?.id
-    const key = device?.publicKey
-    const manager = device?.manager
+    const { id, login, manager, publicKey, worker } = device
     const enable = next === 'subscribe' || next === 'test-only'
     try {
       if (enable || next === 'local') {
-        // Request permission directly in the click handler, before any network or lock wait.
-        if (local.access !== 'granted') local.setLocal(false)
         const access = await local.requestAccess()
         if (access === 'denied') return
         if (access !== 'granted') return setMessage('尚未允许通知，请重新点击开启。')
       }
-      if ((next === 'local' || next === 'off') && !device?.filters) {
-        local.setLocal(next === 'local')
-        return
-      }
       async function write() {
+        if (next === 'sync') setPending(undefined)
+        const current = await session()
+        if (!mounted.current || current.id !== id || current.login !== login || current.publicKey !== publicKey) {
+          return setMessage('登录或订阅已变更，请确认当前状态后重试。')
+        }
         if (next === 'sync') {
-          setPending(draft => draft?.filters === filters ? undefined : draft)
-          if (!id || !device || !live || !filters.world_ids.length) return
-          // An admin may have stopped real notifications but kept this ID for tests.
-          const current = await session()
-          if (!mounted.current || current.login !== device.login || current.id !== id || !current.filters) return setMessage('后台订阅已变更，未同步本页筛选。')
-          await api('filters', { id, filters })
-          setDevice({ ...device, filters })
+          if (!id || !live || !current[scope] || !range.world_ids.length) return
+          await api('filters', { id, [scope]: range, if_active: true })
           announce(id)
           return
         }
         if (typeof next === 'number') {
-          const current = await manager?.getSubscription()
-          if (!id || !key || Notification.permission !== 'granted' || !current || !valid(current, key)) {
+          const sub = await manager?.getSubscription()
+          if (!id || !publicKey || Notification.permission !== 'granted' || !sub || !valid(sub, publicKey)) {
             return setMessage('订阅已失效，请重新订阅。')
           }
           const result = await api('test', { id, delay: next })
           if (result.status !== 202) throw result
           return setMessage(next ? `已提交测试，将在 ${next} 秒后发送。` : '已提交即时测试，请查看系统通知。')
         }
-        // Logout or a second tab can replace a subscription while a permission prompt is open.
-        const current = await session()
-        if (!mounted.current || current.login !== device?.login || current.id !== id || current.publicKey !== key) return setMessage('订阅已变更，请确认当前状态后重试。')
+        const prefs = preferences(login)
+        const bg = !!(current.filters || current.fate_filters)
+        if (bg !== background || !!current[scope] !== !!device?.[scope] || !!current[other] !== !!device?.[other] ||
+            (!bg && (!!prefs[scope] !== selected || !!prefs[other] !== shared))) {
+          return setMessage('通知方式已变更，请重新确认。')
+        }
         if (enable) {
-          if (!manager || !key || !device?.worker || (next === 'subscribe' && !filters.world_ids.length)) return
+          if (!manager || !publicKey || !worker || (next === 'subscribe' && !filters.world_ids.length)) return
+          const scopes: Partial<Record<Scope, PushFilters>> = {}
+          if (next === 'subscribe') {
+            scopes[scope] = filters
+            if (!bg && shared) {
+              const range = prefs[other]?.filters
+              if (!selected || !range?.world_ids.length || !device?.fateWorker) return setMessage('另一页的通知范围尚未就绪，请稍后重试。')
+              scopes[other] = range
+            }
+          }
           const existing = await manager.getSubscription()
-          if (existing && !valid(existing, key)) await existing.unsubscribe()
-          const sub = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+          if (existing && !valid(existing, publicKey)) await existing.unsubscribe()
+          const sub = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey })
           if (!mounted.current) return
           const { endpoint, keys } = sub.toJSON()
-          const result = await api('subscribe', { login: current.login, endpoint, keys, filters: next === 'subscribe' ? filters : undefined })
+          const result = await api('subscribe', { login, endpoint, keys, ...scopes })
           const registered = (await result.json()).id
-          setDevice({ ...device, id: registered, valid: true, filters: next === 'subscribe' ? filters : current.filters })
           if (next === 'subscribe') {
-            local.setLocal(false)
-            if (previous.current !== filters) setPending({ id: registered, filters: previous.current })
+            saveLocal(login, {})
+            if (signature(latest.current) !== key) setPending({ id: registered, filters: latest.current })
           } else setMessage('已订阅此设备。延时测试时可切到后台或锁屏。')
           announce(registered)
           return
         }
-        if (!id || !device) return
         setPending(undefined)
-        if (admin && next !== 'unsubscribe') {
-          await api('filters', { id, filters: null })
-          setDevice({ ...device, filters: null })
-          announce(id)
-        } else {
+        if (next === 'unsubscribe') {
+          if (!id || bg) return
           await api('unsubscribe', { id })
-          setDevice({ ...device, id: null, filters: null, valid: false })
-          announce(null)
+          setMessage('已撤销测试订阅。')
+        } else if (!bg) {
+          saveLocal(login, { ...prefs, [scope]: next === 'local' ? { filters: latest.current, since: current.now } : undefined })
+          announce(id)
+          return
+        } else {
+          if (!id || !current[scope]) return
+          // A mode switch affects both opted-in scopes in one transaction; disabling affects only this one.
+          const both = next === 'local' && shared
+          await api('filters', { id, [scope]: null, ...(both && { [other]: null }), remove_if_idle: true, if_active: true })
+          if (next === 'local') {
+            const ranges: Local = { [scope]: { filters: latest.current, since: current.now } }
+            if (both && current[other]) ranges[other] = { filters: current[other], since: current.now }
+            saveLocal(login, ranges)
+          }
         }
-        if (next !== 'unsubscribe' || current.filters) local.setLocal(next === 'local')
-        if (!admin || next === 'unsubscribe') {
+        const after = await session()
+        announce(after.id)
+        if (!after.id && after.login === login) {
           const sub = await manager?.getSubscription()
           if (sub) await sub.unsubscribe()
         }
-        if (next === 'unsubscribe') setMessage('已撤销后台推送。')
       }
       if (navigator.locks) await navigator.locks.request('hunt-push', write)
       else await write()
     } catch (error) {
       const status = error instanceof Response ? error.status : 0
       if (status === 401) return requireLogin()
-      if (status === 403) refresh()
+      if (status === 403) refresh?.()
       if (status === 404 || status === 410 || status === 409) setMessage('订阅已变更或失效，请重新确认。')
       else if (status === 429) setMessage('操作过于频繁，请稍后再试。')
       else if (next === 'sync') setMessage('筛选未能同步，请重试。')
@@ -275,37 +356,62 @@ export function useHuntPush(filters: PushFilters, active: boolean, requireLogin:
     } finally { setAction(null) }
   }
 
-  const different = useMemo(() => !!device?.filters && signature(device.filters) !== signature(filters),
-    [device?.filters, filters])
-  return { ...local, open, setOpen, device, live, denied, busy, retry, run, different,
-    ready: subscribed && local.access === 'granted', filters,
-    message: local.message || (action === 'sync' || pending ? '正在同步通知范围…' : busy ? '处理中…' : message) }
+  const saved = device?.[scope] ?? localRange?.filters
+  const different = useMemo(() => !!saved && signature(saved) !== key, [saved, key])
+  return { ...local, localRange, open, setOpen, device, live, denied, busy, retry, run, different, selected, shared, background,
+    ready: subscribed && local.access === 'granted', filters, saved, scope,
+    message: local.message || (action === 'sync' || (pending && live) ? '正在同步通知范围…' : busy ? '处理中…' : message) }
 }
 
-export function HuntPush({ push, admin, describe }: {
-  push: PushControls; admin: boolean; describe: (filters: PushFilters) => string
+export function ClockActions({ push, busy, refresh, children }: {
+  push: ReturnType<typeof usePush>; busy: boolean; refresh: () => void; children: React.ReactNode
 }) {
-  const { open, enabled, device, denied, live, ready, busy, message, different, filters } = push
+  const fate = push.scope === 'fate_filters'
+  const on = push.enabled || push.live
+  return <div className="hunt-sync">
+    {children}
+    <button type="button" className="hunt-alerts" aria-pressed={on} aria-expanded={push.open}
+      aria-controls={fate ? 'fate-notifications' : 'hunt-notifications'} onClick={() => push.setOpen(!push.open)}
+      title={`设置前台或后台${fate ? '特殊 FATE' : '狩猎'}通知`}>
+      {on ? <BellRing size={16}/> : <Bell size={16}/>}通知
+    </button>
+    <button type="button" disabled={busy} onClick={refresh} title="立即刷新" aria-label="立即刷新">
+      <RefreshCw size={15}/>{busy ? '刷新中…' : '立即刷新'}
+    </button>
+  </div>
+}
+
+export function PushPanel({ push, admin = false, describe }: {
+  push: PushControls; admin?: boolean; describe: (filters: PushFilters) => string
+}) {
+  const { open, enabled, device, denied, live, ready, busy, message, different, filters, saved, scope,
+    selected, shared, background } = push
+  const fate = scope === 'fate_filters'
+  const label = fate ? '特殊 FATE ' : '狩猎'
+  const other = fate ? '狩猎' : '特殊 FATE '
   const permission = { granted: '已允许', denied: '已拒绝', default: '尚未授权', unsupported: '当前浏览器不支持' }[push.access]
-  const canNotify = push.supported && !denied
-  const issue = denied ? recoveryGuide()
-    : device === undefined ? '正在检查后台通知…'
-    : device === null ? '无法读取后台订阅，请重试。' : device.issue
+  const canNotify = push.supported && !denied && (!fate || device?.fateWorker ||
+    (!device?.worker && platform() === 'desktop'))
+  const issue = device === undefined ? '正在检查后台通知…'
+    : device === null ? '无法读取后台订阅，请重试。'
+    : denied ? recoveryGuide()
+    : fate && device.worker && !device.fateWorker ? '请刷新更新后开启特殊 FATE 通知。' : device.issue
   const canSubscribe = !issue && !!device?.worker
-  const run = (action: Action) => void push.run(action, admin)
-  const status = live && device?.filters ? `后台通知 · ${describe(device.filters)}`
-    : enabled ? '仅前台通知' : device === undefined ? '检查中…'
-    : device === null && canNotify ? '后台状态未知' : device?.filters ? '后台通知不可用' : '仅刷新列表，不发送通知'
+  const run = (action: Action) => void push.run(action)
+  const status = live && saved ? `后台通知 · ${describe(saved)}`
+    : enabled && saved ? `前台通知 · ${describe(saved)}` : device === undefined ? '检查中…'
+    : device === null ? '后台状态未知' : selected ? '通知不可用' : '仅刷新列表，不发送通知'
+  const switchLabel = shared && selected ? '两类一起改为' : selected ? '改为' : '开启'
   return <>
-    <div className="hunt-push" id="hunt-notifications">
+    <div className="hunt-push" id={fate ? 'fate-notifications' : 'hunt-notifications'}>
       {open && <div className="hunt-settings">
         <div role="status">
           <strong>系统通知权限：{permission}</strong>
-          <p>当前方式：{status}{live && different && '（与本页筛选不同）'}</p>
+          <p>当前方式：{status}{(live || enabled) && different && '（与本页筛选不同）'}</p>
           <p><strong>前台通知</strong>：仅在页面打开时接收。</p>
           <p><strong>后台通知</strong>：关闭页面后仍可接收。</p>
-          <p>通知范围随当前筛选条件自动更新。</p>
-          <p>两种通知均需系统授权。</p>
+          <p>通知范围随本页实时筛选更新。</p>
+          {shared && <p>{other}已开启{background ? '后台' : '前台'}通知。两类共用通知方式，可单独关闭。</p>}
           {!!filters.world_ids.length && (!live || different) && <p>本页范围：{describe(filters)}</p>}
           {issue && <p>{issue}</p>}
           {device !== undefined && (!device?.worker || !device.publicKey) && <p>可尝试安装此网站，再从应用图标打开并开启后台通知。{' '}
@@ -313,13 +419,17 @@ export function HuntPush({ push, admin, describe }: {
           </p>}
           {message && <p>{message}</p>}
         </div>
-        <fieldset disabled={busy} aria-label="狩猎通知">
-          {canSubscribe && !live && <button disabled={!filters.world_ids.length} onClick={() => run('subscribe')}>开启后台通知</button>}
+        <fieldset disabled={busy} aria-label={`${label}通知`}>
+          {canSubscribe && !live && (selected || !shared || background) &&
+            <button disabled={!filters.world_ids.length} onClick={() => run('subscribe')}>{saved ? '重新开启' : switchLabel}后台通知</button>}
+          {enabled && different && <button disabled={!filters.world_ids.length} onClick={() => run('local')}>同步当前筛选</button>
+          }
           {live && different && <button disabled={!filters.world_ids.length} onClick={() => run('sync')}>同步当前筛选</button>}
           {denied && <button onClick={() => push.checkPermission(true)}>重新检查权限</button>}
-          {canNotify && !enabled && <button onClick={() => run('local')}>仅开启前台通知</button>}
+          {device && canNotify && !enabled && (selected || !shared || !background) &&
+            <button disabled={!filters.world_ids.length} onClick={() => run('local')}>{switchLabel}前台通知</button>}
           {issue && !denied && push.supported && device !== undefined && <button onClick={push.retry}>重试</button>}
-          {(enabled || device?.filters) && <button className="hunt-revoke" onClick={() => run('off')}>关闭通知</button>}
+          {selected && <button className="hunt-revoke" onClick={() => run('off')}>关闭{label}通知</button>}
         </fieldset>
       </div>}
     </div>
@@ -337,16 +447,16 @@ export function HuntPush({ push, admin, describe }: {
       </div>
       <div className="hunt-test">
         <span role="status"><strong>后台通知</strong> · {denied ? '需要允许系统通知。' : issue || (ready
-          ? live ? '撤销订阅也会关闭后台通知。' : '此设备仅订阅了测试通知。'
+          ? background ? '测试与后台通知共用设备。关闭两类后台通知后可撤销测试订阅。' : '此设备仅订阅了测试通知。'
           : device?.id ? '订阅已失效，请重新订阅。' : '请先订阅测试通知。')}</span>
         <fieldset disabled={busy} aria-label="后台通知测试">
           {canSubscribe && (ready ? <>
             <button onClick={() => run(0)}>立即测试</button>
             <button onClick={() => run(15)}>15 秒后</button>
             <button onClick={() => run(60)}>60 秒后</button>
-          </> : <button onClick={() => run('test-only')}>{device?.id ? '重新订阅' : '订阅后台推送'}</button>)}
+          </> : !background && <button onClick={() => run('test-only')}>{device?.id ? '重新订阅' : '订阅后台推送'}</button>)}
           {issue && !denied && push.supported && <button onClick={push.retry}>重试</button>}
-          {device?.id && <button className="hunt-revoke" onClick={() => run('unsubscribe')}>撤销订阅</button>}
+          {device?.id && !background && <button className="hunt-revoke" onClick={() => run('unsubscribe')}>撤销测试订阅</button>}
         </fieldset>
       </div>
       {message && <p role="status">{message}</p>}

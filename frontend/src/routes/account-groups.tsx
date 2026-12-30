@@ -2,26 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { LoginRequired } from '../components/login-required'
 import { Choice } from '../components/ui/select'
-import { HuntWorlds, type World } from './huntWorlds'
+import { GroupSubscriptions, type Batch, type Catalog, type OptIns } from './group-subscriptions'
 import './account-groups.css'
 
-type Subscription = { world_id: number; rank: string }
-type SubscriptionChange = { world_ids: number[]; rank: string; enabled: boolean }
-type Group = {
+type Group = OptIns & {
   id: string
   role: 'owner'
-  subscriptions: Subscription[]
   group_name: string | null
   group_member_num: number | null
   group_finger_memo: string | null
   group_class_text: string | null
   group_tags: string[] | null
 }
-type Directory = {
+type Directory = Catalog & {
   groups: Group[]
-  worlds: World[]
-  ranks: string[]
-  versions?: Record<string, string>
   partial?: boolean
 }
 const api = '/api/account/groups'
@@ -47,60 +41,17 @@ function GroupCard({ group }: { group: Group }) {
   </section>
 }
 
-function Settings({ group, directory, busy, save }: {
-  group: Group; directory: Directory; busy: boolean
-  save: (id: string, change: SubscriptionChange) => Promise<string>
-}) {
-  const { worlds, ranks } = directory
-  function rankName(rank: string) {
-    if (rank === 'S') return '全部 S 级'
-    const version = directory.versions?.[rank.slice(0, -1)]
-    return version ? `${version} 版本 S 级` : rank
+function updated(group: Group, request: Batch): Group {
+  if (request.kind === 'fate') {
+    const changed = new Set(request.changes.map(c => c.target_id))
+    const kept = group.fate_subscriptions.filter(s => !changed.has(s.target_id))
+    return { ...group, fate_subscriptions: kept.concat(request.changes.flatMap(({ target_id, world_ids }) =>
+      world_ids.map(world_id => ({ target_id, world_id })))) }
   }
-  const [ids, setIds] = useState(() => worlds.length ? [worlds[0].id] : [])
-  const [rank, setRank] = useState(ranks[0] ?? '')
-  const [notice, setNotice] = useState('')
-  const active = new Set<number>()
-  for (const s of group.subscriptions) if (s.rank === rank) active.add(s.world_id)
-  const pending = ids.filter(id => !active.has(id))
-  const multiple = ids.length > 1
-  const canSelect = worlds.length > 0 && ranks.length > 0
-  const summary = multiple
-    ? `所选 ${ids.length} 服中，${ids.length - pending.length} 服已开启此等级订阅。可在下方逐项关闭。`
-    : '可多选服务器，一次开启同一狩猎等级的订阅。'
-
-  async function change(request: SubscriptionChange) {
-    setNotice('')
-    setNotice(await save(group.id, request))
-  }
-
-  return <>
-    <h3>狩猎消息订阅</h3>
-    <p role="status">{notice || (canSelect ? summary : '暂无可新增的订阅选项。')}</p>
-    {canSelect && <div className="group-settings">
-      <div className="group-field">服务器<HuntWorlds variant="field" worlds={worlds} ids={ids} busy={busy} disabled={busy}
-        onChange={next => { setIds(next); setNotice('') }}/></div>
-      <label className="group-field">狩猎等级<Choice label="狩猎等级" value={rank} disabled={busy}
-        onChange={next => { setRank(next); setNotice('') }}
-        options={ranks.map(r => ({ value: r, label: rankName(r) }))}/></label>
-      <button className="group-action" disabled={busy || (multiple && !pending.length)} onClick={event => {
-        // A fast response can flip the action before the second click lands.
-        if (event.detail > 1) return
-        if (pending.length) change({ world_ids: pending, rank, enabled: true })
-        else if (!multiple) change({ world_ids: ids, rank, enabled: false })
-      }}>
-        {multiple ? (pending.length ? `开启 ${pending.length} 服订阅` : '所选均已开启')
-          : (pending.length ? '开启订阅' : '关闭所选订阅')}
-      </button>
-    </div>}
-    {group.subscriptions.length ? group.subscriptions.map(s => {
-      const label = `${worlds.find(w => w.id === s.world_id)?.name ?? `服务器 #${s.world_id}`} · ${rankName(s.rank)}`
-      return <div key={`${s.world_id}:${s.rank}`} className="group-sub"><strong>{label}</strong>
-        <button className="group-action" aria-label={`关闭订阅：${label}`} disabled={busy}
-          onClick={() => change({ world_ids: [s.world_id], rank: s.rank, enabled: false })}>关闭订阅</button>
-      </div>
-    }) : <p>这个群尚未开启狩猎订阅。</p>}
-  </>
+  const changed = new Set(request.changes.map(c => c.rank))
+  const kept = group.subscriptions.filter(s => !changed.has(s.rank))
+  return { ...group, subscriptions: kept.concat(request.changes.flatMap(({ rank, world_ids }) =>
+    world_ids.map(world_id => ({ rank, world_id })))) }
 }
 
 export default function GroupPage() {
@@ -118,7 +69,7 @@ export default function GroupPage() {
     if (writing.current) recheck.current = true
     else setRevision(n => n + 1)
   }
-  async function save(id: string, request: SubscriptionChange) {
+  async function save(id: string, request: Batch) {
     if (writing.current) return ''
     writing.current = true
     setBusy(true)
@@ -133,17 +84,15 @@ export default function GroupPage() {
         setError(response.status === 401 ? 401 : denied[response.status])
         return ''
       }
+      if (response.status === 409) {
+        setDirectory(undefined)
+        setError('群订阅已在其他页面修改，请重新检查后再保存。')
+        return ''
+      }
       if (response.status !== 204) return '未能保存，请核对权限和订阅选项。'
-      const { world_ids, rank, enabled } = request
       setDirectory(current => current && {
         ...current,
-        groups: current.groups.map(group => {
-          if (group.id !== id) return group
-          const subscriptions = enabled
-            ? group.subscriptions.concat(world_ids.map(world_id => ({ world_id, rank })))
-            : group.subscriptions.filter(s => s.rank !== rank || !world_ids.includes(s.world_id))
-          return { ...group, subscriptions }
-        }),
+        groups: current.groups.map(group => group.id === id ? updated(group, request) : group),
       })
       return ''
     } catch {
@@ -185,10 +134,11 @@ export default function GroupPage() {
       !directory ? <p role="status">正在核验群管理权限…</p> : !group ?
         <p role="status">当前账号没有已核验的群主记录。仅加入群聊或绑定机器人身份不能获得管理权限。</p> : <>
           {directory.partial && <p role="status">部分群聊暂时无法核验，仅显示核验通过的群聊。请稍后刷新重试。</p>}
-          <div className="group-bar"><Choice label="选择群聊" value={group.id} onChange={setSelected}
+          <div className="group-bar"><Choice label="选择群聊" value={group.id} onChange={setSelected} disabled={busy}
             options={directory.groups.map(g => ({ value: g.id, label: `${g.group_name?.trim() || '群记录'} #${g.id} · 群主` }))}/></div>
           <GroupCard group={group}/>
-          <Settings key={group.id} group={group} directory={directory} busy={busy} save={save}/>
+          <GroupSubscriptions key={group.id} group={group} directory={directory} busy={busy}
+            save={request => save(group.id, request)}/>
         </>}
   </section>
 }

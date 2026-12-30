@@ -2,13 +2,13 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -16,6 +16,8 @@ from starlette.concurrency import run_in_threadpool
 from backend.catalog import Monster, World
 from backend.config import group_union_issuer, qq_connect_app_id, qq_group_settings
 from backend.database import session_scope
+from backend.fate_catalog import CATALOG
+from backend.fate_groups import FateGroupSubscription
 from backend.hunt_catalog import VERSIONS, delivery_worlds
 from backend.identity import HuntSubscription, OfficialGroup, QQIdentity, group_owner_binding
 from backend.qq_group_info import GroupUnavailable, WebGroupClient, qq_http_client
@@ -151,24 +153,77 @@ def _settings(engine, query, verified, partial):
         for row in rows:
             if row.rank == 'S' or accepts_rank(row.rank):
                 owned[row.official_group_id].append({'world_id': row.world_id, 'rank': row.rank})
-        worlds = db.execute(select(World.id, World.name, World.area_id.label('area')).where(
-            World.id.in_(delivery_worlds())).order_by(World.id))
+        fate: dict[int, list[dict]] = {key: [] for key in owned}
+        for sub in db.scalars(select(FateGroupSubscription).where(
+                FateGroupSubscription.official_group_id.in_(owned)
+        ).order_by(FateGroupSubscription.world_id, FateGroupSubscription.target_id)):
+            fate[sub.official_group_id].append({'world_id': sub.world_id, 'target_id': sub.target_id})
+        worlds = db.execute(select(World.id, World.world_id, World.name, World.area_id).where(
+            World.id.in_(delivery_worlds())).order_by(World.id)).all()
         ranks = db.scalars(select(Monster.rank).distinct().order_by(Monster.rank))
         return {'groups': [{'id': str(row.id), 'role': 'owner', 'subscriptions': owned[row.id],
+                            'fate_subscriptions': fate[row.id],
                             'group_name': info.name, 'group_member_num': info.members,
                             'group_finger_memo': info.memo, 'group_class_text': info.category,
                             'group_tags': info.tags}
                            for row, info in verified.items() if row in current],
-                'worlds': [dict(w) for w in worlds.mappings()],
+                'worlds': [dict(id=w.id, name=w.name, area=w.area_id) for w in worlds],
+                'fate_worlds': [dict(id=w.world_id, name=w.name, area=w.area_id) for w in worlds],
+                'fate_catalog': list(CATALOG.values()),
                 'versions': VERSIONS,
                 'partial': partial,
                 'ranks': ['S', *(r for r in ranks if accepts_rank(r))]}
 
 
+WorldId = Annotated[int, Field(gt=0, le=2**63 - 1)]
+Rank = Annotated[str, Field(pattern=r'^[0-9]{0,15}S$')]
+
+
+class _Change(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+    previous_world_ids: list[WorldId]
+    world_ids: list[WorldId]
+
+    @field_validator('world_ids', 'previous_world_ids')
+    @classmethod
+    def unique(cls, ids: list[int]) -> list[int]:
+        if len(set(ids)) != len(ids):
+            raise ValueError('服务器编号重复')
+        return ids
+
+
+class _HuntChange(_Change):
+    rank: Rank
+
+
+class _FateChange(_Change):
+    target_id: int = Field(gt=0, le=2**31 - 1)
+
+
+class _Batch(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+    kind: Literal['hunt', 'fate']
+    changes: list[_HuntChange | _FateChange] = Field(min_length=1, max_length=64)
+
+    @model_validator(mode='after')
+    def targets(self):
+        seen = set()
+        for change in self.changes:
+            if len(change.world_ids) > 64 and not set(change.world_ids).issubset(change.previous_world_ids):
+                raise ValueError('新增后每项最多 64 服')
+            if isinstance(change, _FateChange) != (self.kind == 'fate'):
+                raise ValueError('订阅类别不匹配')
+            key = change.target_id if isinstance(change, _FateChange) else change.rank
+            if key in seen:
+                raise ValueError('订阅目标重复')
+            seen.add(key)
+        return self
+
+
 class Subscription(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid')
-    world_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1)]] = Field(min_length=1, max_length=64)
-    rank: str = Field(pattern=r'^[0-9]{0,15}S$')
+    world_ids: list[WorldId] = Field(min_length=1, max_length=64)
+    rank: Rank
     enabled: bool
 
     @model_validator(mode='before')
@@ -189,36 +244,86 @@ class Subscription(BaseModel):
 
 @router.put('/{group_id}/subscriptions', dependencies=[Depends(require_origin)])
 async def configure(request: Request, group_id: Annotated[int, Path(gt=0, le=2**63 - 1)],
-                    body: Subscription, user_id: UUID = Depends(require_user)):
+                    body: Subscription | _Batch, user_id: UUID = Depends(require_user)):
     query = _candidates(user_id).where(OfficialGroup.id == group_id)
     verified, _ = await _verify(request.app, query)
     return await run_in_threadpool(_write, request.app.state.engine, query, verified, group_id, body)
 
 
-def _write(engine, query, verified, group_id, body: Subscription):
+def _write(engine, query, verified, group_id, body: Subscription | _Batch):
     with session_scope(engine) as db:
         if not verified or db.execute(query.with_for_update()).one_or_none() not in verified:
             raise HTTPException(404, '无法管理此群', headers=HEADERS)
-        worlds = select(func.count(World.id)).where(World.id.in_(body.world_ids))
-        if body.enabled:
-            worlds = worlds.where(World.id.in_(delivery_worlds()))
-        if db.scalar(worlds) != len(body.world_ids):
-            raise HTTPException(422, '服务器不可用', headers=HEADERS)
-        if body.enabled and body.rank != 'S' and db.scalar(select(Monster.id).where(
-                Monster.rank == body.rank).limit(1)) is None:
-            raise HTTPException(422, '狩猎等级不可用', headers=HEADERS)
-        if body.enabled:
-            subscriptions = insert(HuntSubscription).values([
-                dict(official_group_id=group_id, world_id=world_id, rank=body.rank, enabled=True)
-                for world_id in body.world_ids
-            ])
-            db.execute(subscriptions.on_conflict_do_update(
-                index_elements=[HuntSubscription.official_group_id, HuntSubscription.world_id, HuntSubscription.rank],
-                set_={'enabled': True}, where=~HuntSubscription.enabled,
-            ))
+        if isinstance(body, _Batch):
+            _batch(db, group_id, body)
         else:
-            db.execute(update(HuntSubscription).where(
-                HuntSubscription.official_group_id == group_id, HuntSubscription.world_id.in_(body.world_ids),
-                HuntSubscription.rank == body.rank, HuntSubscription.enabled,
-            ).values(enabled=False))
+            pairs = {(world, body.rank) for world in body.world_ids}
+            if body.enabled:
+                _save_hunts(db, group_id, pairs, set())
+            else:
+                if db.scalar(select(func.count(World.id)).where(World.id.in_(body.world_ids))) != len(pairs):
+                    raise HTTPException(422, '服务器不可用', headers=HEADERS)
+                _save_hunts(db, group_id, set(), pairs)
     return Response(status_code=204, headers=HEADERS)
+
+
+def _batch(db: Session, group_id: int, body: _Batch):
+    # Compare only the edited targets under the group's lock. A stale tab must
+    # not silently replace another edit, nor reset the age of unchanged opt-ins.
+    fate = body.kind == 'fate'
+    if fate:
+        sub = FateGroupSubscription
+        rows = select(sub.target_id, sub.world_id).where(sub.official_group_id == group_id)
+    else:
+        hunt = HuntSubscription
+        rows = select(hunt.rank, hunt.world_id).where(hunt.official_group_id == group_id, hunt.enabled)
+    current: dict[int | str, set[int]] = {}
+    for key, world in db.execute(rows):
+        current.setdefault(key, set()).add(world)
+    added, removed = set(), set()
+    for change in body.changes:
+        key = change.target_id if isinstance(change, _FateChange) else change.rank
+        before = current.get(key, set())
+        after = set(change.world_ids)
+        if before != after and before != set(change.previous_world_ids):
+            raise HTTPException(409, '订阅已变更，请刷新后重试', headers=HEADERS)
+        added.update((world, key) for world in after - before)
+        removed.update((world, key) for world in before - after)
+    if not fate:
+        _save_hunts(db, group_id, added, removed)
+        return
+    if added:
+        targets = {entry['target_id'] for entry in CATALOG.values()}
+        worlds = set(db.scalars(select(World.world_id).where(World.id.in_(delivery_worlds()))))
+        if any(world not in worlds or target not in targets for world, target in added):
+            raise HTTPException(422, '服务器或特殊 FATE 不可用', headers=HEADERS)
+        db.execute(insert(FateGroupSubscription), [
+            dict(official_group_id=group_id, world_id=world, target_id=target) for world, target in added
+        ])
+    if removed:
+        db.execute(delete(FateGroupSubscription).where(
+            FateGroupSubscription.official_group_id == group_id,
+            tuple_(FateGroupSubscription.world_id, FateGroupSubscription.target_id).in_(removed),
+        ))
+
+
+def _save_hunts(db: Session, group_id: int, added, removed):
+    if added:
+        if not {world for world, _ in added} <= set(db.scalars(delivery_worlds())):
+            raise HTTPException(422, '服务器不可用', headers=HEADERS)
+        ranks = {rank for _, rank in added} - {'S'}
+        if ranks and ranks != set(db.scalars(select(Monster.rank).where(Monster.rank.in_(ranks)))):
+            raise HTTPException(422, '狩猎等级不可用', headers=HEADERS)
+        subscriptions = insert(HuntSubscription).values([
+            dict(official_group_id=group_id, world_id=world, rank=rank, enabled=True)
+            for world, rank in added
+        ])
+        db.execute(subscriptions.on_conflict_do_update(
+            index_elements=[HuntSubscription.official_group_id, HuntSubscription.world_id, HuntSubscription.rank],
+            set_={'enabled': True}, where=~HuntSubscription.enabled,
+        ))
+    if removed:
+        db.execute(update(HuntSubscription).where(
+            HuntSubscription.official_group_id == group_id, HuntSubscription.enabled,
+            tuple_(HuntSubscription.world_id, HuntSubscription.rank).in_(removed),
+        ).values(enabled=False))

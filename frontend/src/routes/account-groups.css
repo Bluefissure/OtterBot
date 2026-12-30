@@ -5,7 +5,7 @@
 .group-bar, .group-settings, .group-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .group-bar, .group-sub { justify-content: space-between; }
 .group-bar { margin-bottom: 22px; }
-.group-settings { margin: 22px 0; padding: 20px; border-radius: 16px; background: color-mix(in srgb, var(--accent) 7%, transparent); align-items: end; }
+.group-settings { margin: 14px 0; align-items: end; }
 .group-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; flex: 1 1 220px; font-size: 14px; min-width: 0; }
 .group-field > [data-slot=select-trigger], .group-field > .hunt-world { width: 100%; min-height: 44px; }
 .group-field > button:enabled:hover { border-color: var(--accent); }
@@ -24,10 +24,58 @@
 .group-card ul { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
 .group-card li { max-width: 100%; padding: 3px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 10%, transparent); font-size: 14px; }
 .group-action { padding: 9px 16px; border: 1px solid var(--line); color: var(--accent); border-radius: 12px; font-weight: 600; }
-.group-settings .group-action { background: var(--accent); color: white; }
-[data-theme=dark] .group-settings .group-action { color: #111c29; }
+.group-action:enabled:hover { border-color: var(--accent); }
+.group-section + .group-section { margin-top: 28px; }
+.group-section .group-bar { margin-bottom: 10px; }
+.group-summary { flex: 1 1 260px; }
+.group-summary p { margin: 3px 0 0; }
+.group-editor {
+  --editor-bg: white;
+  --editor-pad: clamp(16px, 3vw, 26px);
+  background: var(--editor-bg);
+  padding: var(--editor-pad) var(--editor-pad) 0;
+  color: inherit;
+  width: min(760px, var(--safe-width));
+  max-width: var(--safe-width);
+  max-height: var(--safe-height);
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+.group-editor::backdrop { background: #0a1d3270; }
+[data-theme=dark] .group-editor { --editor-bg: #1c2b3c; }
+.group-editor h3:focus { outline: none; }
+.group-editor p, .group-editor small { font-size: 14px; }
+.group-editor .primary-save { background: var(--accent); color: white; }
+[data-theme=dark] .group-editor .primary-save { color: #111c29; }
+.group-editor > footer, .group-filter, .group-select-all {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+}
+.group-filter { margin-top: 16px; }
+.group-filter input { flex: 1 1 185px; min-width: 0; padding: 8px 12px; border: 1px solid var(--field-line); border-radius: 10px; }
+.group-select-all { margin: 8px 0; font-size: 14px; }
+.group-select-all span { margin-left: auto; }
+.group-select-all button { min-height: 42px; color: var(--accent); font-weight: 600; }
+.group-targets { overflow-y: auto; max-height: 38dvh; padding-inline: 4px; }
+.group-target, .group-review > div { border-top: 1px solid var(--line); padding: 12px 0; }
+.group-target { display: grid; align-items: center; grid-template-columns: 22px 1fr; gap: 6px 12px; cursor: pointer; }
+.group-target:has(.group-version) { grid-template-columns: 22px 3ch 1fr 2fr; }
+.group-target:has(:checked), .group-target:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.group-target input { width: 18px; height: 18px; margin: 0 2px; accent-color: var(--accent); }
+.group-target small, .group-stages span { display: block; }
+.group-target small, .group-version { color: var(--muted); }
+.group-stages { font-size: 15px; }
+.group-editor > footer {
+  position: sticky; bottom: 0; background: var(--editor-bg); padding: 14px 0;
+  border-top: 1px solid var(--line); margin-top: 10px; justify-content: end;
+}
+.group-editor > footer > :first-child { margin-right: auto; }
 .group-center button:disabled { opacity: .6; cursor: not-allowed; }
 @media (max-width: 600px) {
-  .group-settings { padding: 14px; }
-  .group-field, .group-settings .group-action { flex-basis: 100%; }
+  .group-field { flex-basis: 135px; }
+  .group-target:has(.group-version) { grid-template-columns: 22px 3ch 1fr; }
+  .group-stages { grid-column: 2 / -1; }
+  .group-editor > footer { gap: 6px; }
+  .group-editor .group-action { padding-inline: 10px; font-size: 14px; }
+  .group-summary { flex-basis: 100%; }
 }

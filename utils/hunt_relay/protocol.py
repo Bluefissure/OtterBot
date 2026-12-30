@@ -30,6 +30,19 @@ class HuntEvent:
         return f"{self.world_id}_{self.target_id}_{self.instance_id}"
 
 
+@dataclass(frozen=True)
+class FateEvent(HuntEvent):
+    kind: str = "fate"
+    progress: Optional[int] = None
+
+
+def _progress(value) -> int:
+    percent = _integer(value, "progress")
+    if percent > 100:
+        raise ValueError("Invalid progress")
+    return percent
+
+
 def _integer(value, name: str, minimum: int = 0) -> int:
     if isinstance(value, bool) or not _ID.fullmatch(str(value)):
         raise ValueError(f"Invalid {name}")
@@ -74,8 +87,10 @@ def parse_message(topic: str, payload: bytes) -> Optional[HuntEvent]:
     if is_fate and (world_id == 0 or target_id not in SPECIAL_FATES):
         return None
     data = _hunt_object(payload)
-    if _integer(data.get("hp", 0 if is_fate else 100), "HP") == 0:
-        return None  # Hunt kills and completed FATEs are not new sightings.
+    if is_fate and "hp" not in data:
+        return None
+    if not is_fate and _integer(data.get("hp", 100), "HP") == 0:
+        return None
     coordinates = data.get("c")
     if coordinates is None and not is_fate:
         return None  # HP-only updates do not locate a hunt.
@@ -83,13 +98,11 @@ def parse_message(topic: str, payload: bytes) -> Optional[HuntEvent]:
         not isinstance(coordinates, dict) or not {"x", "y"} <= coordinates.keys()
     ):
         raise ValueError("Expected c.x and c.y")
-    return HuntEvent(
-        world_id=world_id,
-        target_id=target_id,
-        instance_id=_integer(data.get("i", 0), "instance"),
-        map_x=_coordinate(coordinates["x"]) / 100.0 if coordinates is not None else None,
-        map_y=_coordinate(coordinates["y"]) / 100.0 if coordinates is not None else None,
-        kind="fate" if is_fate else "hunt",
-        datacenter_id=datacenter_id,
-        zone_id=_integer(data.get("m", 0), "territory") or None,
-    )
+    instance = _integer(data.get("i", 0), "instance")
+    x = _coordinate(coordinates["x"]) / 100.0 if coordinates is not None else None
+    y = _coordinate(coordinates["y"]) / 100.0 if coordinates is not None else None
+    zone = _integer(data.get("m", 0), "territory") or None
+    if is_fate:
+        return FateEvent(world_id, target_id, instance, x, y, datacenter_id=datacenter_id,
+                         zone_id=zone, progress=100 - _progress(data["hp"]))
+    return HuntEvent(world_id, target_id, instance, x, y, datacenter_id=datacenter_id, zone_id=zone)

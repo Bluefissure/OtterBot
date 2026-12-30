@@ -3,6 +3,7 @@ import unittest
 
 from utils.hunt_relay.protocol import HuntEvent, parse_message
 from utils.hunt_relay.sonar import parse_sonar_message
+from utils.hunt_relay.protocol import FateEvent
 from utils.hunt_relay.special_fates import FATE_NAMES
 
 
@@ -34,15 +35,18 @@ class ProtocolTests(unittest.TestCase):
         for data in (b'{"hp":20}', b'{"hp":0,"c":null}'):
             self.assertIsNone(parse_message("h/101/1044/13150", data))
 
-    def test_kills_or_completed_fates_with_coordinates_do_not_notify(self):
-        for topic in ("h/101/1044/13150", "f/101/1044/1432"):
-            with self.subTest(topic=topic):
-                self.assertIsNone(parse_message(topic, payload(hp=0)))
+    def test_bird_distinguishes_completion_from_kill_and_missing_hp(self):
+        self.assertIsNone(parse_message("h/101/1044/13150", payload(hp=0)))
+        topic = "f/101/1044/1432"
+        self.assertEqual(parse_message(topic, payload(hp=0)).progress, 100)
+        self.assertEqual(parse_message(topic, payload(hp=1)).progress, 99)
+        with self.assertRaises(ValueError):
+            parse_message(topic, payload(hp=101))
 
     def test_active_special_fate_does_not_require_coordinates(self):
         topic = "f/101/1044/1432"
         self.assertEqual(parse_message(topic, b'{"hp":50,"m":814,"i":2}'),
-                         HuntEvent(1044, 1432, 2, None, None, kind="fate",
+                         FateEvent(1044, 1432, 2, None, None, progress=50,
                                    datacenter_id=101, zone_id=814))
         self.assertIsNone(parse_message(topic, b'{"m":814}'))
         self.assertIsNone(parse_message("f/101/0/1432", b'{"hp":50}'))
@@ -104,8 +108,10 @@ class SonarProtocolTests(unittest.TestCase):
     def test_fate_retains_zone_and_legacy_label_without_qualifying_as_hunt(self):
         raw = sonar_payload(Type="Fate", Id=1432, ZoneId=814, CurrentHp=500, MaxHp=500)
         event = parse_sonar_message(raw.encode())
-        self.assertEqual(event, HuntEvent(1044, 1432, 2, 16.5, 33.5, source="sonar",
-                                          kind="fate", zone_id=814))
+        self.assertEqual(event, FateEvent(1044, 1432, 2, 16.5, 33.5, source="sonar", zone_id=814))
+        for pct in (0, 99, 100):
+            self.assertEqual(parse_sonar_message(sonar_payload(
+                Type="Fate", Id=1432, ZoneId=814, Progress=pct)).progress, pct)
         self.assertEqual(FATE_NAMES[event.target_id], "灾厄的古塔尼亚之深海讨伐战")
 
     def test_unsupported_messages_and_catalog_ids_are_ignored(self):

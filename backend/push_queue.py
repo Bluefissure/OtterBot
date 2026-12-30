@@ -54,10 +54,14 @@ def deliver(engine: Engine, job_id: int, *, tests: bool, pool: ThreadPoolExecuto
     if tests:
         from . import push_test
         push_test.dispatch(engine, job_id)
+    elif job.kind in ('hunt', 'fate') and job.world_id is not None:
+        if job.kind == 'hunt':
+            from .hunt_push import dispatch
+        else:
+            from .fate_push import dispatch
+        dispatch(engine, job.world_id, pool)
     else:
-        from . import hunt_push
-        assert job.world_id is not None
-        hunt_push.dispatch(engine, job.world_id, pool)
+        raise ValueError('Unknown Web Push job')
     # This is a completion receipt, not a send claim: partial fan-out must remain retryable.
     with engine.begin() as db:
         db.execute(update(PushJob).where(PushJob.id == job_id, PushJob.finished_at.is_(None))

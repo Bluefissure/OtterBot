@@ -6,6 +6,7 @@ import './login-required.css'
 const pages = {
   '/image/': { icon: Camera, title: '登录后浏览獭之图库' },
   '/hunt/': { icon: Telescope, title: '登录后查看狩猎时钟' },
+  '/fate/': { icon: Telescope, title: '登录后查看特殊 FATE' },
   '/developer/': { icon: CodeXml, title: '登录后管理开发者应用' },
   '/account/groups/': { icon: Users, title: '登录后管理我的群聊' },
 }
