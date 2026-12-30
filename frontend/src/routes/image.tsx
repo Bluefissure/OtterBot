@@ -142,7 +142,7 @@ export default function ImageGallery() {
   const [revision, reload] = useState(0)
   const [cursor, setCursor] = useState<Cursor>()
   const request = useRef<AbortController>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(false)
   const [locked, setLocked] = useState(false)
   const [error, setError] = useState('')
   const [modalError, setModalError] = useState('')
@@ -150,6 +150,8 @@ export default function ImageGallery() {
   const [index, setIndex] = useState<number | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const photo = index === null ? undefined : page?.items[index]
+  const idle = revision === 0
+  const canUpload = idle || page?.upload
 
   function reset() {
     request.current?.abort()
@@ -163,7 +165,7 @@ export default function ImageGallery() {
   function chooseSort(value: Sort) {
     if (value === sort) return
     setSort(value)
-    reset()
+    if (!idle) reset()
   }
   function lock() {
     request.current?.abort()
@@ -178,7 +180,7 @@ export default function ImageGallery() {
     setModalError('')
   }
   useEffect(() => {
-    if (locked) return
+    if (locked || revision === 0) return
     const controller = new AbortController()
     request.current = controller
     const params = new URLSearchParams({ category, mine: String(mine) })
@@ -211,10 +213,10 @@ export default function ImageGallery() {
     return () => controller.abort()
   }, [category, keyword, mine, sort, cursor, revision, locked])
 
-  function search(value: string, matchExactly = exact) {
+  function search(value: string, matchExactly = exact, submitted = false) {
     setDraft(value)
     setExact(matchExactly)
-    if (value === term && (!term || matchExactly === exact)) return
+    if (!submitted && value === term && (!term || matchExactly === exact)) return
     setTerm(value)
     reset()
   }
@@ -261,14 +263,15 @@ export default function ImageGallery() {
     <div className="ig-toolbar">
       <h2><Images size={20} />水獭相册</h2>
       <Button aria-pressed={mine} onClick={() => { setMine(!mine); reset() }}>我的上传</Button>
-      {page?.upload && <Button variant="primary" onClick={() => open(null)}><Upload size={16} />上传图片</Button>}
+      {canUpload && <Button variant="primary" onClick={() => open(null)}><Upload size={16} />上传图片</Button>}
     </div>
-    <form className="ig-search" role="search" onSubmit={event => { event.preventDefault(); search(draft.trim()) }}>
+    <form className="ig-search" role="search" onSubmit={event => { event.preventDefault(); search(draft.trim(), exact, true) }}>
       <div className="ig-order">
         <ToggleGroup label="图片排序" options={sorts} value={sort} onChange={chooseSort}>
           {value => value === 'random' ? <><Shuffle size={16} />随机</> : <><Clock size={16} />最新</>}
         </ToggleGroup>
-        <Button variant="ghost" title={sort === 'random' ? '换一轮随机图片' : '刷新最新图片'} onClick={reset}>
+        <Button variant="ghost" title={sort === 'random' ? '换一轮随机图片' : '刷新最新图片'}
+          onClick={idle ? () => search(draft.trim(), exact, true) : reset}>
           <RefreshCw size={16} />刷新
         </Button>
       </div>
@@ -278,7 +281,7 @@ export default function ImageGallery() {
           if (!value && term) search('')
           else setDraft(value)
         }} />
-      <Checkbox checked={exact} onChange={e => search(draft.trim(), e.target.checked)}>精确分类</Checkbox>
+      <Checkbox checked={exact} onChange={e => idle ? setExact(e.target.checked) : search(draft.trim(), e.target.checked)}>精确分类</Checkbox>
       <Button type="submit" variant="primary">搜索</Button>
     </form>
     {page && <>
@@ -286,7 +289,7 @@ export default function ImageGallery() {
       {page.items.length ? <PhotoGrid items={page.items} open={open} /> :
         <div className="ig-empty"><Camera size={42} /><p>{term ? '没有匹配的图片' : mine ? '还没有符合条件的上传' : '这里还没有图片'}</p></div>}
     </>}
-    <div className="ig-foot" role="status">{loading ? '正在加载…' : error ? <>
+    <div className="ig-foot" role="status">{idle ? '点击搜索查看图片，关键词可留空。' : loading ? '正在加载…' : error ? <>
       <span>{error}</span><Button onClick={() => reload(n => n + 1)}>重试</Button>
     </> : page && page.next !== null ? <Button onClick={() => setCursor(page.next!)}>加载更多</Button> : !!page?.items.length && '已全部加载'}</div>
     <dialog className="ig-dialog" ref={dialog} aria-label={photo ? '图片预览' : '上传图片'} onCancel={e => { if (busy) e.preventDefault() }}
@@ -321,7 +324,7 @@ export default function ImageGallery() {
           placeholder="输入已有分类或新建分类" /></label>
         <p id="ig-privacy">图片会去除元数据并转换为 WebP 上传至 S.EE。任何人都可通过公开外链访问，移出图库也不会删除外链。请勿上传私人资料。</p>
         <Checkbox name="public" required aria-describedby="ig-privacy">我有权分享并同意公开此图片</Checkbox>
-        <Button type="submit" variant="primary" disabled={busy || !page?.upload}>{busy ? '正在上传…' : '确认上传'}</Button>
+        <Button type="submit" variant="primary" disabled={busy || !canUpload}>{busy ? '正在上传…' : '确认上传'}</Button>
       </form>}
       {modalError && <p role="alert">{modalError}</p>}
     </dialog>
