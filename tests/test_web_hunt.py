@@ -1,10 +1,12 @@
 import asyncio
+import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from importlib import import_module
+from threading import Event
 from time import time
 from unittest.mock import patch
 from uuid import uuid4
@@ -20,7 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 from starlette.requests import ClientDisconnect, Request
 
-from backend import hunt_push, push_guard, web_hunt
+from backend import hunt_push, push_guard, traffic, web_hunt
 from backend.catalog import HISTORY_WINDOW_SECONDS, HuntHistory, Monster, Territory, World
 from backend.config import Settings
 from backend.database import Base, make_engine
@@ -31,10 +33,19 @@ from backend.web_hunt import router
 from backend.web_session import PushSubscription, WebSession
 
 NOW = 1_800_000_000
+V2 = {"X-Otter-Stream": "2"}
+
+
+async def event(output, name):
+    message = await output.get()
+    prefix = f"event: {name}\ndata: ".encode()
+    body = message["body"]
+    assert body.startswith(prefix) and body.endswith(b"\n\n") and body.count(b"\n") == 3, body
+    return json.loads(body[len(prefix):])
 
 
 @asynccontextmanager
-async def stream(app, world_id=1044):
+async def stream(app, world_id=1044, *, v2=False, blocked=None):
     """Drive actual ASGI disconnects without buffering a never-ending HTTP response."""
     output = asyncio.Queue()
     disconnected = asyncio.Event()
@@ -43,20 +54,32 @@ async def stream(app, world_id=1044):
         await disconnected.wait()
         return {"type": "http.disconnect"}
 
+    async def send(message):
+        await output.put(message)
+        if blocked and message.get("body", b"").startswith(b"event: delta"):
+            await blocked.wait()
+
+    headers = [(b"cookie", f"{SESSION}=valid".encode())]
+    if v2:
+        headers.extend([(b"x-otter-stream", b"2"), (b"x-otter-login", digest("push-login:valid").encode())])
     scope = {
         "type": "http", "method": "GET", "scheme": "https", "path": "/api/hunt/events",
-        "query_string": f"world_id={world_id}".encode(), "headers": [(b"cookie", f"{SESSION}=valid".encode())],
+        "query_string": f"world_id={world_id}".encode(), "headers": headers,
+        "asgi": {"spec_version": "2.4" if v2 else "2.0"},
     }
     async with asyncio.timeout(6):
-        task = asyncio.create_task(app(scope, receive, output.put))
+        task = asyncio.create_task(app(scope, receive, send))
         try:
             start = await output.get()
             assert start["status"] == 200
             headers = dict(start["headers"])
             assert headers[b"cache-control"] == b"private, no-store"
             assert headers[b"content-type"].startswith(b"text/event-stream")
-            assert (await output.get())["body"] == b"event: ready\ndata: 1\n\n"
-            yield output
+            if v2:
+                yield await event(output, "ready"), output
+            else:
+                assert (await output.get())["body"] == b"event: ready\ndata: 1\n\n"
+                yield output
         finally:
             disconnected.set()
             await task
@@ -370,6 +393,7 @@ class WebHuntTests(unittest.TestCase):
                     await asyncio.Event().wait()
 
             async def receive():
+                await asyncio.Event().wait()
                 return {"type": "http.disconnect"}
 
             async with asyncio.timeout(1):
@@ -428,6 +452,181 @@ class WebHuntTests(unittest.TestCase):
 
         asyncio.run(exercise())
 
+    def test_v2_snapshot_checks_optional_login_before_catalog_lookup(self):
+        login = digest("push-login:valid")
+        with patch("backend.web_hunt._worlds", side_effect=AssertionError("unexpected catalog lookup")):
+            for values in (["stale"], [login, login], [login, "stale"]):
+                headers = [*V2.items(), *(("X-Otter-Login", value) for value in values)]
+                response = self.client.post("/api/hunt", json={}, headers=headers)
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.headers["cache-control"], "private, no-store")
+        for headers in (V2, {**V2, "X-Otter-Login": login}, {"X-Otter-Login": "stale"}):
+            response = self.client.post("/api/hunt", json={}, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual("revisions" in response.json(), "X-Otter-Stream" in headers)
+
+    def test_v2_snapshot_and_shared_delta_follow_external_worlds(self):
+        self.history((7, 2, 0, "sonar", 20), (1044, 1, 2, "manual", 90))
+        self.app.state.hunt = service = web_hunt._Hunt()
+        service.events.ready.set()
+        body = {"world_ids": [1044, 1042], "favorites": []}
+        legacy = self.client.post("/api/hunt", json=body).json()
+        self.assertEqual(legacy["targets"], [])
+        self.assertNotIn("epoch", legacy)
+        self.assertNotIn("id", self.client.get("/api/hunt").json()["targets"][0])
+        initial = self.client.post("/api/hunt", json=body, headers=V2).json()
+        first, second = initial["targets"]
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual([first["world_id"], second["world_id"]], [1044, 1042])
+
+        async def exercise():
+            async with stream(self.app, "1044,1042", v2=True) as (ready, output), \
+                    stream(self.app, v2=True) as (_, other):
+                self.assertEqual(ready, dict(protocol=2, epoch=initial["epoch"], revisions=initial["revisions"]))
+                with self.engine.begin() as db:
+                    db.execute(update(HuntHistory).where(HuntHistory.id == 1).values(
+                        monster_id=1, instance_id=2, source="bird", time=NOW - 5))
+                with patch("backend.web_hunt._load", wraps=web_hunt._load) as load:
+                    for _ in range(100):
+                        service.events.notify("7")
+                    change = await event(output, "delta")
+                    self.assertEqual(change, await event(other, "delta"))
+                    self.assertEqual(load.call_count, 1)
+                target, = change["upsert"]
+                self.assertEqual(target["id"], first["id"])  # Legacy line alias replaced by explicit instance.
+                self.assertEqual(target["reports"]["bird"]["killed"], NOW - 5)
+                self.assertEqual(change, dict(epoch=initial["epoch"], world_id=1044,
+                    from_revision=initial["revisions"]["1044"], revision=change["revision"],
+                    now_ms=NOW * 1000, upsert=[target], remove=[], next_expiry=NOW - 5 + HISTORY_WINDOW_SECONDS,
+                    maintenance=None, versions=["6.0"]))
+                self.assertGreater(change["revision"], change["from_revision"])
+                with self.engine.begin() as db:
+                    db.execute(delete(HuntHistory).where(HuntHistory.id == 2))
+                service.events.notify("1044")
+                removed = await event(output, "delta")
+                self.assertEqual((removed["world_id"], removed["remove"], removed["upsert"]),
+                                 (1042, [second["id"]], []))
+                self.assertTrue(other.empty())
+                service.events.notify("*")
+                await event(output, "reset")
+                self.assertFalse((await output.get())["more_body"])
+                self.assertNotEqual(service.epoch, initial["epoch"])
+            self.assertFalse(service.events.clients)
+
+        asyncio.run(exercise())
+
+    def test_v2_invalidation_during_load_never_publishes_stale_data(self):
+        self.app.state.hunt = service = web_hunt._Hunt()
+        service.events.ready.set()
+
+        async def exercise():
+            loop = asyncio.get_running_loop()
+            loaded = asyncio.Event()
+            release = Event()
+            original = web_hunt._load
+
+            def pause(*args):
+                result = original(*args)
+                loop.call_soon_threadsafe(loaded.set)
+                if not release.wait(3):
+                    raise TimeoutError
+                return result
+
+            async with stream(self.app, v2=True) as (ready, output):
+                with patch("backend.web_hunt._load", side_effect=pause):
+                    service.events.notify("7")
+                    await loaded.wait()
+                    try:
+                        self.history((7, 1, 0, "manual", 2))
+                        service.events.notify("7")
+                    finally:
+                        release.set()
+                    delta = await event(output, "delta")
+                    self.assertEqual(delta["from_revision"], ready["revisions"]["1044"])
+                    self.assertEqual(delta["upsert"][0]["reports"]["manual"]["killed"], NOW - 2)
+
+        asyncio.run(exercise())
+
+    def test_v2_expiry_without_notification_and_session_revalidation(self):
+        self.history((7, 1, 0, "bird", HISTORY_WINDOW_SECONDS - 1), (7, 1, 2, "manual", -2))
+        self.app.state.hunt = service = web_hunt._Hunt()
+        service.events.ready.set()
+        first, = self.client.post("/api/hunt", json={}, headers=V2).json()["targets"]
+
+        async def exercise():
+            with patch("backend.web_hunt.time", return_value=NOW + .95) as clock:
+                async with stream(self.app, v2=True) as (_, output):
+                    clock.return_value = NOW + 1.95
+                    expired = await event(output, "delta")
+                    self.assertEqual((expired["remove"], expired["next_expiry"]), ([first["id"]], NOW + 2))
+                    clock.return_value = NOW + 2
+                    future = await event(output, "delta")
+                    self.assertEqual(future["upsert"][0]["instance"], 2)
+                    self.assertEqual(future["from_revision"], expired["revision"])
+            with patch("backend.hunt_events._HEARTBEAT", .05):
+                async with stream(self.app, v2=True) as (_, output):
+                    self.assertEqual((await output.get())["body"], b": keep-alive\n\n")
+                    with self.engine.begin() as db:
+                        db.execute(delete(WebSession))
+                    await event(output, "unauthorized")
+                    self.assertFalse((await output.get())["more_body"])
+
+        asyncio.run(exercise())
+
+    def test_v2_backpressure_gap_large_change_and_eviction_reset(self):
+        self.app.state.hunt = service = web_hunt._Hunt()
+        service.events.ready.set()
+
+        async def exercise():
+            blocked = asyncio.Event()
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="https://test.invalid",
+                                         cookies={SESSION: "valid"}, headers=V2) as client:
+                async with stream(self.app, v2=True, blocked=blocked) as (_, output):
+                    self.history((7, 1, 0, "manual", 3))
+                    service.events.notify("7")
+                    await event(output, "delta")
+                    for age in (2, 1):
+                        with self.engine.begin() as db:
+                            db.execute(update(HuntHistory).values(time=NOW - age))
+                        service.events.notify("7")
+                        response = await client.post("/api/hunt", json={})
+                        self.assertEqual(response.json()["targets"][0]["reports"]["manual"]["killed"], NOW - age)
+                    blocked.set()
+                    await event(output, "reset")
+                    self.assertFalse((await output.get())["more_body"])
+                with patch("backend.web_hunt._MAX_CHANGES", 1):
+                    async with stream(self.app, v2=True) as (_, output):
+                        with self.engine.begin() as db:
+                            db.execute(update(HuntHistory).values(instance_id=2))
+                        service.events.notify("7")
+                        await event(output, "reset")
+                with patch("backend.web_hunt._MAX_CACHED_WORLDS", 1):
+                    async with stream(self.app, v2=True) as (ready, output):
+                        await client.post("/api/hunt", json={"world_ids": [1042]})
+                        fresh = (await client.post("/api/hunt", json={})).json()
+                        self.assertGreater(fresh["revisions"]["1044"], ready["revisions"]["1044"])
+                        await event(output, "reset")
+
+        asyncio.run(exercise())
+
+    def test_v2_idle_asgi_disconnect_releases_traffic_and_client_counts(self):
+        self.app.state.hunt = service = web_hunt._Hunt()
+        service.events.ready.set()
+        app = traffic.TrafficMiddleware(self.app)
+        state = traffic._Traffic("enforce")
+        self.enterContext(patch.object(traffic, "_traffic", state))
+        self.assertEqual(self.client.get("/api/hunt/events?world_id=1044",
+                         headers={**V2, "X-Otter-Login": "stale"}).status_code, 401)
+
+        async def exercise():
+            for _ in range(2):
+                async with stream(app, v2=True):
+                    self.assertEqual((state.connections, len(service.events.clients)), (1, 1))
+                self.assertEqual((state.connections, len(service.events.clients)), (0, 0))
+                self.assertFalse(state.active)
+
+        asyncio.run(exercise())
+
     def test_missing_catalog_is_not_an_empty_clock(self):
         with self.engine.begin() as db:
             db.execute(delete(World))
@@ -469,7 +668,7 @@ class WebHuntPostgresTests(WebHuntTests):
         async def exercise():
             async with asyncio.timeout(8), web_hunt.hunt_lifespan(self.app):
                 await self.app.state.hunt.events.ready.wait()
-                async with stream(self.app) as events:
+                async with stream(self.app) as events, stream(self.app, v2=True) as (ready, output):
                     with self.engine.begin() as db:
                         db.execute(insert(HuntHistory), [
                             dict(id=1, world_id=7, monster_id=1, instance_id=0, source="bird", time=now),
@@ -477,9 +676,13 @@ class WebHuntPostgresTests(WebHuntTests):
                             dict(id=3, world_id=7, monster_id=3, instance_id=1, source="bird", time=now),
                         ])
                     self.assertEqual((await events.get())['body'], b'event: update\ndata: 1\n\n')
+                    change = await event(output, "delta")
+                    self.assertEqual(change["from_revision"], ready["revisions"]["1044"])
+                    self.assertEqual(set(change["upsert"][0]["reports"]), {"bird", "sonar"})
 
         now = int(time())
-        with patch("backend.push_sender.send_hunt", return_value=201) as send, \
+        with patch("backend.web_hunt.time", return_value=now), \
+                patch("backend.push_sender.send_hunt", return_value=201) as send, \
                 patch.object(push_guard, 'acquire', return_value=True), patch.object(push_guard, 'result'), \
                 ThreadPoolExecutor(max_workers=2) as pool:
             asyncio.run(exercise())

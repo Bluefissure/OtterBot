@@ -68,10 +68,12 @@ test('one connection per login and world set, update fanout and automatic owner 
   const notified = Promise.withResolvers()
   const transferred = Promise.withResolvers()
   let ready = 0
-  watch('first', event => {
+  const tab = await import('../frontend/src/routes/clockStream.ts?legacy-tab')
+  const leave = tab.watchClock('1,4', 'first', event => {
     if (event === 'live') (++ready === 1 ? joined : transferred).resolve()
     if (event === 'update') notified.resolve()
-  }, '1,4')
+  })
+  t.after(leave)
   await joined.promise
   const other = Promise.withResolvers()
   const otherEvents = []
@@ -85,6 +87,7 @@ test('one connection per login and world set, update fanout and automatic owner 
   await notified.promise
   stop()
   await transferred.promise
+  leave()
   assert.deepEqual(connections.map(c => c.login), ['first', 'second', 'first'])
   assert.deepEqual(otherEvents, ['connecting', 'live'])
 })
@@ -114,10 +117,94 @@ test('without channel support, authenticated tabs still open their own streams a
     logins.push(req.headers['x-otter-login'])
     res.writeHead(401).end()
   })
-  await Promise.all([1, 2].map(() => {
+  const tab = await import('../frontend/src/routes/clockStream.ts?fallback-tab')
+  await Promise.all([watch, (login, receive) => tab.watchClock('4,1', login, receive)].map(subscribe => {
     const denied = Promise.withResolvers()
-    watch('generation', value => { if (value === 'unauthorized') denied.resolve() })
+    subscribe('generation', value => { if (value === 'unauthorized') denied.resolve() })
     return denied.promise
   }))
   assert.deepEqual(logins, ['generation', 'generation'])
+})
+
+const ready = { protocol: 2, epoch: 'a', revisions: { 1: 2, 4: 3 } }
+const delta = {
+  epoch: 'a', world_id: 4, from_revision: 3, revision: 5, now_ms: 123,
+  upsert: [], remove: ['9:1'], next_expiry: null, maintenance: null, versions: ['7'],
+}
+function frame(name, data) {
+  return `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
+}
+
+test('shared page and late tab receive current revisions and queued deltas', { timeout: 3000 }, async t => {
+  const { server, watch } = await fixture(t)
+  Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
+  t.after(() => { delete navigator.locks })
+  const connections = []
+  server.on('request', (req, res) => {
+    assert.equal(req.headers['x-otter-stream'], '2')
+    connections.push(res)
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.write(frame('ready', ready) + frame('delta', delta))
+  })
+  const first = Promise.withResolvers()
+  const events = []
+  const stop = watch('one', value => {
+    events.push(value)
+    if (value.type === 'delta') first.resolve()
+  })
+  await first.promise
+  assert.deepEqual(events, ['connecting', { type: 'ready', ...ready }, { type: 'delta', ...delta }])
+  const local = []
+  const leave = watch('one', value => local.push(value), '1,4')
+  stop()
+  const latest = { ...ready, type: 'ready', revisions: { 1: 2, 4: 5 } }
+  assert.deepEqual(local, [latest])
+  const tab = await import('../frontend/src/routes/clockStream.ts?v2-tab')
+  const joined = Promise.withResolvers()
+  const received = Promise.withResolvers()
+  const remote = []
+  const end = tab.watchClock('1,4', 'one', value => {
+    remote.push(value)
+    if (value.type === 'ready') joined.resolve()
+    if (value === 'reset') received.resolve()
+  })
+  t.after(end)
+  await joined.promise
+  const next = { ...delta, from_revision: 5, revision: 6, versions: ['长'.repeat(5000)] }
+  const payload = frame('delta', next)
+  connections[0].write(payload.slice(0, 4500))
+  setImmediate(() => connections[0].write(payload.slice(4500) + frame('delta', { ...delta, from_revision: 7, revision: 8 })))
+  await received.promise
+  assert.deepEqual(local, [latest, { type: 'delta', ...next }, 'reset'])
+  assert.deepEqual(remote, ['connecting', ...local])
+  assert.equal(connections.length, 1)
+  end()
+  leave()
+})
+
+test('corrupt delta resets, retries with backoff and stops on account switch', { timeout: 5000 }, async t => {
+  const { server, watch } = await fixture(t)
+  const retried = Promise.withResolvers()
+  const switched = Promise.withResolvers()
+  const closed = Promise.withResolvers()
+  const events = []
+  let count = 0
+  const started = Date.now()
+  server.on('request', (req, res) => {
+    if (req.headers['x-otter-login'] === 'new') return res.writeHead(401).end()
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    if (++count === 1) return res.write(frame('ready', ready) + 'event: delta\ndata: {\n\n')
+    res.once('close', closed.resolve)
+    res.write('event: ready\ndata: 1\n\n')
+  })
+  const stop = watch('old', value => {
+    events.push(value)
+    if (value === 'live') retried.resolve()
+  })
+  await retried.promise
+  assert.ok(Date.now() - started >= 1490)
+  stop()
+  watch('new', value => { if (value === 'unauthorized') switched.resolve() })
+  await Promise.all([closed.promise, switched.promise])
+  assert.deepEqual(events, ['connecting', { type: 'ready', ...ready }, 'reset', 'retrying', 'live'])
 })

@@ -138,12 +138,22 @@ def _load_worlds(engine: Engine, worlds: list[int], now: int) -> dict[int, _Worl
         .subquery()
     )
     latest = history.c
+    # Legacy line aliases and explicit instances fold into the same clock.
+    # Pick its ID from the catalog, not whichever source reported most recently.
+    name = func.coalesce(func.nullif(Monster.cn_name, ""), Monster.name)
+    base = case((func.substr(name, func.length(name), 1).in_(("2", "3")), func.substr(name, 1, func.length(name) - 1)),
+                else_=name)
+    identities = select(
+        Monster.id, func.min(Monster.id).over(partition_by=(Monster.territory_id, base)).label("monster_id"),
+    ).subquery()
     reports = (
-        select(Monster.territory_id, Monster.rank, Monster.name, Monster.cn_name, Monster.info,
+        select(identities.c.monster_id, Monster.territory_id, Monster.rank, Monster.name, Monster.cn_name, Monster.info,
                Monster.spawn_cooldown, Monster.pop_cooldown, Monster.first_spawn_cooldown,
                Monster.first_pop_cooldown, Territory.name.label("zone"),
                latest.world_id, latest.instance_id, latest.source, latest.killed)
+        .select_from(Monster)
         .join(history, latest.monster_id == Monster.id)
+        .join(identities, identities.c.id == Monster.id)
         .join(Territory, Territory.id == Monster.territory_id)
         .order_by(latest.world_id, latest.killed.desc(), Monster.id, latest.source, latest.instance_id)
     )
@@ -169,11 +179,11 @@ def _load_worlds(engine: Engine, worlds: list[int], now: int) -> dict[int, _Worl
                     expiry = deadline
             data.next_expiry = expiry
         for world, rows in groupby(db.execute(reports), key=lambda row: row.world_id):
-            _populate(snapshots[world], rows)
+            _populate(snapshots[world], rows, identify=True)
     return snapshots
 
 
-def _populate(data: _WorldData, rows) -> None:
+def _populate(data: _WorldData, rows, *, identify: bool = False) -> None:
     maintenance, expiry = data.maintenance, data.next_expiry
 
     # First valid report determines display order, metadata and the default clock.
@@ -198,6 +208,8 @@ def _populate(data: _WorldData, rows) -> None:
                 data.versions.add(version)
             targets[key] = dict(name=name, instance=instance, zone=row.zone, rank=rank,
                                 info=row.info, version=version, reports={})
+            if identify:
+                targets[key]["id"] = f"{row.monster_id}:{instance if instance is not None else 'null'}"
         details = targets[key]["reports"]
         if row.source not in details:
             details[row.source] = dict(killed=row.killed, base=base, spawn=base + spawn, pop=base + pop)
@@ -208,7 +220,17 @@ def _populate(data: _WorldData, rows) -> None:
     data.targets.extend(targets.values())
 
 
-def _filter(snapshots: dict[int, _WorldData], now: int, filters: HuntFilters, *, offset: int = 0, limit: int | None = None) -> dict:
+def _target(world_id: int, target: dict, identified: bool) -> dict:
+    item = {**target, "world_id": world_id}
+    if identified:
+        item["id"] = f"{world_id}:{target['id']}"
+    else:
+        item.pop("id", None)
+    return item
+
+
+def _filter(snapshots: dict[int, _WorldData], now: int, filters: HuntFilters, *, offset: int = 0,
+            limit: int | None = None, identified: bool = False) -> dict:
     term = filters.query.strip().lower()
     favorites = set(filters.favorites) if filters.favorites is not None else None
     targets = []
@@ -247,7 +269,7 @@ def _filter(snapshots: dict[int, _WorldData], now: int, filters: HuntFilters, *,
                     continue
             matched += 1
             if matched > offset and (limit is None or len(targets) < limit):
-                targets.append({**target, "world_id": world_id})
+                targets.append(_target(world_id, target, identified))
     maintenance = next(iter(snapshots.values())).maintenance if len(snapshots) == 1 else None
     return {**({"matched": matched} if limit is not None else {}), "targets": targets, "versions": sorted(versions, reverse=True), "total": total,
             "counts": [active + cooling, active, cooling], "next_transition": next_transition,

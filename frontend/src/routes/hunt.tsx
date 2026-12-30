@@ -2,9 +2,10 @@ import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState
 import { useMatch } from 'react-router'
 import { ArrowDown, ArrowUp, Bell, BellRing, ChevronDown, RefreshCw, Search, Star, Telescope, X } from 'lucide-react'
 import type { HuntAlerts } from './huntNotifications'
-import { clockThrottle, deferClockQueries, watchClock, type StreamState } from './clockStream'
+import { clockThrottle, deferClockQueries, watchClock, type StreamState, type Ready } from './clockStream'
+import { ClockStore, selection, targetKey, type Snapshot, type Source, type Target, type Report } from './clockStore'
 import { HuntPush, useHuntPush, type PushFilters } from './huntPush'
-import { HuntWorlds, type World } from './huntWorlds'
+import { HuntWorlds } from './huntWorlds'
 import { LoginRequired } from '../components/login-required'
 import { Choice } from '../components/ui/select'
 import './hunt.css'
@@ -15,18 +16,6 @@ const sourceOptions = [
   ...Object.entries(sources).map(([value, label]) => ({ value, label })),
 ]
 const stages = ['全部', '触发期', '冷却中'] as const
-type Source = keyof typeof sources
-type Report = { killed: number; base: number; spawn: number; pop: number }
-type Target = {
-  world_id: number; name: string; zone: string; instance: number | null; version: string | null
-  rank: string; info: string; reports: Partial<Record<Source, Report>>
-}
-type Snapshot = {
-  now: number; now_ms: number; next_expiry: number | null; can_test_notifications: boolean
-  world_ids: number[]; maintenance: number | null; targets: Target[]
-  worlds: World[]
-  versions: string[]; counts: [number, number, number]; total: number; next_transition: number | null
-}
 
 function stored(key: string) {
   try { return localStorage.getItem(`hunt-${key}`) } catch { return null }
@@ -59,27 +48,34 @@ function savedStars(): Set<string> {
   return new Set()
 }
 
-function targetKey(target: Target) {
-  return `${target.world_id}:${target.zone}:${target.name}:${target.instance}`
-}
-
-function useSnapshot(current: string, body: string, term: string, resolveWorlds: (ids: number[]) => void,
-  requireLogin: () => void, alerts: HuntAlerts, login: string | null | undefined,
-  source: Source | '', active: boolean) {
-  const notify = useEffectEvent(alerts.notify)
-  const updates = useRef(0)
-  const generation = useRef(0)
-  const [snapshot, setSnapshot] = useState<{ body: string; data: Snapshot; offset: number }>()
-  const lastTerm = useRef('')
-  const onResolveWorlds = useEffectEvent(resolveWorlds)
+function useSnapshot(filters: PushFilters, resolveWorlds: (ids: number[]) => void,
+  requireLogin: () => void, alerts: HuntAlerts, login: string | null | undefined, active: boolean) {
+  const ids = filters.world_ids
+  const store = useMemo(() => new ClockStore(), [login])
+  const [version, redraw] = useState(0)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
   const [visible, setVisible] = useState(!document.hidden)
+  const [streamState, setStreamState] = useState<StreamState | 'delta'>('connecting')
   const watching = (active && visible) || alerts.enabled
-  const [streamState, setStreamState] = useState<StreamState>('connecting')
-  const connected = streamState === 'live'
+  const match = useMemo(() => selection(filters), [filters])
+  const currentMatch = useEffectEvent((target: Target) => match(target))
+  const onResolveWorlds = useEffectEvent(resolveWorlds)
   const request = useRef<(() => void) | null>(null)
   function refresh() { request.current?.() }
+
+  const publish = useEffectEvent((changes: ReturnType<ClockStore['snapshot']>) => {
+    redraw(n => n + 1)
+    if (!alerts.enabled) return
+    for (const { target: t, killed } of changes) {
+      const line = t.instance === null ? '' : ` · ${t.instance} 线`
+      const server = store.catalog.find(w => w.id === t.world_id)?.name
+      const key = targetKey(t)
+      void alerts.notify(key, killed, `${server ?? t.world_id} · ${t.name} 已触发`, {
+        body: `${t.zone}${line} · ${clock.format(killed * 1000)}`, tag: `hunt:${key}`,
+      })
+    }
+  })
 
   useEffect(() => {
     const change = () => setVisible(!document.hidden)
@@ -88,141 +84,126 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
   }, [])
 
   useEffect(() => {
-    updates.current = 0
-    if (!watching) return
-    let previous: Snapshot | undefined
-    let baseline = -1
+    store.retain(ids)
+    if (!watching || login === undefined) return
     let stopped = false
-    let loading = false
+    let controller: AbortController | undefined
     let pending = false
-    let timer: number
-    let controller: AbortController
+    let timer: number | undefined
+    let expected: Ready | undefined
+    const headers = new Headers({ 'Content-Type': 'application/json', 'X-Otter-Stream': '2' })
+    if (login) headers.set('X-Otter-Login', login)
+    const body = JSON.stringify(ids.length ? { world_ids: ids } : {})
     const throttle = clockThrottle()
-    setBusy(true)
-    setError('')
+    function schedule(delay = 0) {
+      if (stopped) return
+      if (controller) { pending = true; return }
+      window.clearTimeout(timer)
+      timer = window.setTimeout(load, delay)
+    }
     async function load() {
       if (stopped) return
       const wait = throttle()
-      if (wait) {
-        timer = window.setTimeout(load, wait)
-        return
-      }
-      loading = true
-      const revision = updates.current
-      const session = generation.current
-      lastTerm.current = term
+      if (wait) return schedule(wait)
+      const atStart = expected
+      const attempt = controller = new AbortController()
+      const deadline = window.setTimeout(() => attempt.abort(), 12000)
       setBusy(true)
-      controller = new AbortController()
-      const deadline = window.setTimeout(() => controller.abort(), 12000)
-      let delay: number | undefined = 30000 // Retry failed snapshots even on a healthy stream.
+      let retry: number | undefined = 30000
       try {
         const response = await fetch('/api/hunt', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
-          signal: controller.signal, cache: 'no-store', credentials: 'same-origin',
+          method: 'POST', headers, body,
+          signal: attempt.signal, cache: 'no-store', credentials: 'same-origin',
         })
         if (stopped) return
-        if (response.status === 401) {
-          stopped = true
-          requireLogin()
-          return
-        }
+        if (response.status === 401) return requireLogin()
         if (!response.ok) {
-          if (response.status === 429) {
-            deferClockQueries(response)
-            delay = 0
-          }
-          if (response.status === 404 && current) onResolveWorlds([])
+          if (response.status === 429) { deferClockQueries(response); retry = 0 }
+          if (response.status === 404 && ids.length) onResolveWorlds([])
           else setError('狩猎记录暂时不可用。')
           return
         }
         const data: Snapshot = await response.json()
         if (stopped) return
-        if (revision && alerts.enabled && previous && baseline === session && generation.current === session) {
-          const old = new Map(previous.targets.map(t => [targetKey(t), t]))
-          const latest = (item: Target) => source ? item.reports[source]?.killed ?? 0 :
-            Math.max(...Object.values(item.reports).map(r => r.killed))
-          for (const t of data.targets) {
-            const key = targetKey(t)
-            const before = old.get(key)
-            const killed = latest(t)
-            if (killed <= (before ? latest(before) : previous.now) || data.now_ms - killed * 1000 >= 60000) continue
-            const line = t.instance === null ? '' : ` · ${t.instance} 线`
-            const server = data.worlds.find(w => w.id === t.world_id)?.name
-            void notify(key, killed, `${server ?? t.world_id} · ${t.name} 已触发`, {
-              body: `${t.zone}${line} · ${clock.format(killed * 1000)}`, tag: `hunt:${key}`,
-            })
-          }
+        if (expected && expected !== atStart && data.epoch !== expected.epoch) {
+          pending = true
+          return
         }
-        if (generation.current !== session) return
-        baseline = session
-        if (revision === updates.current) updates.current = 0
-        previous = data
-        if (!current) onResolveWorlds(data.world_ids)
-        setSnapshot({ body, data, offset: data.now_ms - performance.now() })
+        publish(store.snapshot(data, currentMatch))
+        if (!ids.length) onResolveWorlds(data.world_ids)
+        if (expected && !store.covers(expected, ids) && expected.epoch === data.epoch) pending = true
         setError('')
-        const boundary = Math.min(data.next_transition ?? Infinity, data.next_expiry ?? Infinity)
-        delay = Number.isFinite(boundary) ? Math.max(1, boundary * 1000 - data.now_ms) : undefined
+        retry = undefined
       } catch {
-        if (!stopped) setError(controller.signal.aborted ? '狩猎时钟请求超时，请稍后重试。' : '无法连接狩猎时钟，请检查网络后重试。')
+        if (!stopped) setError(attempt.signal.aborted ? '狩猎时钟请求超时，请稍后重试。' : '无法连接狩猎时钟，请检查网络后重试。')
       } finally {
         window.clearTimeout(deadline)
-        loading = false
+        controller = undefined
         if (!stopped) {
           setBusy(false)
-          if (pending) delay = 0
+          if (pending || retry !== undefined) schedule(pending ? 0 : retry)
           pending = false
-          if (delay !== undefined) timer = window.setTimeout(load, delay)
         }
       }
     }
-    // Never overlap requests. A ready/update received in flight needs one newer snapshot.
-    request.current = () => {
-      if (loading) pending = true
+    request.current = schedule
+    setStreamState('connecting')
+    setError('')
+    // The default-world response already populated this selection. A v2 ready
+    // will check it; endpoints without a stream still need an immediate query.
+    if (!ids.length || !store.hasWorlds(ids) || !window.ReadableStream) schedule()
+    else setBusy(false)
+    const close = ids.length ? watchClock(ids.join(','), login, signal => {
+      if (stopped) return
+      if (typeof signal === 'object') {
+        if (signal.type === 'ready') {
+          expected = signal
+          setStreamState('delta')
+          if (!controller && !store.covers(signal, ids)) schedule()
+        } else {
+          const changes = store.delta(signal, currentMatch)
+          if (changes === null) schedule()
+          else publish(changes)
+        }
+      } else if (signal === 'unauthorized') requireLogin()
+      else if (signal === 'reset' || signal === 'update') schedule()
       else {
-        window.clearTimeout(timer)
-        timer = window.setTimeout(load, 0)
+        expected = undefined
+        setStreamState(signal)
+        if (signal === 'live') schedule()
       }
-    }
-    timer = window.setTimeout(load, term && term !== lastTerm.current ? 250 : current ? 150 : 0)
+    }) : undefined
     return () => {
       stopped = true
       request.current = null
       window.clearTimeout(timer)
       controller?.abort()
+      close?.()
     }
-  }, [current, body, term, watching, requireLogin, alerts.enabled, source])
+  }, [ids, watching, login, requireLogin, store])
+  const connected = streamState === 'live' || streamState === 'delta'
 
   useEffect(() => {
-    setStreamState('connecting')
-    if (!watching || !current || login === undefined) return
-    return watchClock(current, login, signal => {
-      if (signal === 'unauthorized') return requireLogin()
-      if (signal === 'update') {
-        updates.current++
-        refresh()
-        return
-      }
-      setStreamState(signal)
-      if (signal === 'live') {
-        generation.current++
-        updates.current = 0
-        refresh()
-      }
-    })
-  }, [current, watching, login, requireLogin])
-  useEffect(() => {
-    if (!watching || !current || connected) return
-    const fallback = window.setInterval(refresh, 60000)
+    if (!watching || !ids.length || connected) return
+    const fallback = window.setInterval(refresh, 30000)
     return () => window.clearInterval(fallback)
-  }, [watching, current, connected])
+  }, [watching, ids, connected])
 
-  const match = snapshot?.body === body ? snapshot : undefined
-  const catalog = snapshot?.data.world_ids.join(',') === current ? snapshot.data : undefined
-  return {
-    data: match?.data, offset: match?.offset, visible, streamState: error ? 'failed' : streamState,
-    canTest: snapshot?.data.can_test_notifications ?? false,
-    catalog, worlds: snapshot?.data.worlds ?? [], error, busy, refresh,
-  }
+  const data = useMemo(() => store.view(ids, match), [store, ids, match, version])
+  useEffect(() => {
+    if (!watching || !data) return
+    // A live v2 feed schedules expiry itself, including maintenance changes.
+    const expiry = streamState === 'delta' ? Infinity : data.expiry
+    const boundary = Math.min(data.next, expiry)
+    if (!Number.isFinite(boundary)) return
+    const timer = window.setTimeout(() => {
+      if (boundary === expiry) refresh()
+      else redraw(n => n + 1)
+    }, Math.max(1, boundary * 1000 - data.offset - performance.now()))
+    return () => window.clearTimeout(timer)
+  }, [watching, data, streamState])
+  return { data, offset: data?.offset, visible, streamState: error ? 'failed' : connected ? 'live' : streamState,
+    canTest: store.canTest, catalog: data, worlds: store.catalog, error, busy, refresh }
 }
 
 const calendar = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' })
@@ -304,14 +285,10 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
     return { world_ids: worldIds, version: version || undefined, source: source || undefined,
       query: term || undefined, favorites: keys }
   }, [worldIds, version, source, term, favorites])
-  // Keep one notification baseline across stage tabs, including targets that just entered cooldown.
-  const body = useMemo(() => JSON.stringify({
-    ...filters, world_ids: filters.world_ids.length ? filters.world_ids : undefined,
-  }), [filters])
   const alerts = useHuntPush(filters, active, requireLogin, () => refresh())
   const { data, catalog, worlds, canTest, error, busy, refresh, offset, visible, streamState } =
-    useSnapshot(current, body, term, chooseWorlds, requireLogin, alerts,
-      alerts.device === undefined ? undefined : alerts.device?.login || null, source, active)
+    useSnapshot(filters, chooseWorlds, requireLogin, alerts,
+      alerts.device === undefined ? undefined : alerts.device?.login || null, active)
   function describe(scope: PushFilters) {
     const ids = scope.world_ids
     const first = worlds.find(world => world.id === ids[0])?.name ?? ids[0]

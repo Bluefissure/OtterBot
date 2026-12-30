@@ -493,7 +493,8 @@ route @huntEvents {
 （按真实 WEB_NET 及当前槽填写，以换行结束）。不使用蓝绿也可直接填现有 v2 地址。
 保留 Cookie，凭会话鉴权，禁止参数令牌、额外参数、其他方法或子路径，不把拒绝请求转给旧站。
 Caddy 原生对 `text/event-stream` 逐次刷新；该路径全链路关闭缓存、压缩和响应缓冲，空闲超时须大于心跳间隔，
-不记录请求细节。验收登录后先收到 `ready`，无需等到 `update` 或连接结束；匿名、过期会话不得收到数据。
+不记录请求细节。保留 `X-Otter-Stream`、`X-Otter-Login` 请求头。登录后先收到 `ready`，
+无需等到目标变化或连接结束；匿名、过期会话不得收到数据。按[时钟同步协议](setup.md#新版网站)验收增量。
 只读回环一律拒绝该流。
 
 ### 同 head 单机 API 蓝绿（可选）
@@ -538,7 +539,7 @@ bash deploy/switch-api.sh switch-same-head green "$NET" "$DIR"
   不绕过目标检查。没有就绪兼容槽则保持维护并修复。核实回切后才停绿。
 - 成功保留绿时，等蓝的普通请求排空、回退观察结束再 `prod stop api`；绿槽停用用
   `prod --profile green stop api-green`。旧流可能跨 reload 存活，停止时 API 最多等待 25 秒处理请求，
-  Compose 给 35 秒；断开的 SSE 由客户端重连并在 `ready` 后补查，不重放写入。
+  Compose 给 35 秒；断开的 SSE 由客户端重连并在 `ready` 后核对各服版本，必要时补查，不重放写入。
   记录服务名、镜像、head、静态版本和当前地址。下次反向发布只更新空闲蓝镜像，
   `prod up -d --no-deps --no-build --wait api`，按相同步骤切 `blue`，不要按默认服务名猜活动槽。
 

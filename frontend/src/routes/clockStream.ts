@@ -1,5 +1,45 @@
+import type { Target } from './clockStore'
+
 export type StreamState = 'connecting' | 'live' | 'retrying' | 'failed'
-type Signal = StreamState | 'update' | 'unauthorized'
+export type Ready = { type: 'ready'; protocol: 2; epoch: string; revisions: Record<string, number> }
+export type Delta = {
+  type: 'delta'; epoch: string; world_id: number; from_revision: number; revision: number
+  now_ms: number; upsert: Target[]; remove: string[]; next_expiry: number | null
+  maintenance: number | null; versions: string[]
+}
+export type Signal = StreamState | 'update' | 'unauthorized' | 'reset' | Ready | Delta
+type State = StreamState | Ready
+type Listener = (signal: Signal) => void
+
+function revision(value: unknown) {
+  return Number.isSafeInteger(value) && Number(value) >= 0
+}
+
+function parse(event: string, frame: string, worlds: string): Ready | Delta | 'live' | 'reset' {
+  const data = /^data: *(.*)$/m.exec(frame)?.[1]?.trim()
+  if (event === 'ready' && (!data || data === '1')) return 'live'
+  if (!data) return 'reset'
+  let value
+  try { value = JSON.parse(data) } catch { return 'reset' }
+  if (event === 'ready' && (value?.protocol === 1 || data === '{}')) return 'live'
+  if (typeof value?.epoch !== 'string' || !value.epoch) return 'reset'
+  if (event === 'ready') {
+    const revisions = value.revisions
+    if (value.protocol !== 2 || !revisions || Array.isArray(revisions) ||
+      !worlds.split(',').every(id => revision(revisions[id]))) return 'reset'
+  } else {
+    if (!Number.isSafeInteger(value.world_id) || !revision(value.from_revision) ||
+      !revision(value.revision) || value.revision <= value.from_revision || !Number.isFinite(value.now_ms) ||
+      !Array.isArray(value.upsert) || !value.upsert.every((target: Target) =>
+        typeof target?.id === 'string' && target.id && target.world_id === value.world_id) ||
+      !Array.isArray(value.remove) || !value.remove.every((id: unknown) => typeof id === 'string') ||
+      !Array.isArray(value.versions) || !value.versions.every((v: unknown) => typeof v === 'string') ||
+      !(value.next_expiry === null || Number.isFinite(value.next_expiry)) ||
+      !(value.maintenance === null || Number.isFinite(value.maintenance))) return 'reset'
+  }
+  value.type = event
+  return value
+}
 
 function retryAt(response: Response) {
   const value = response.headers.get('Retry-After')?.trim() ?? ''
@@ -28,15 +68,15 @@ export function clockThrottle() {
 
 let limitedUntil = 0
 
-// EventSource hides HTTP status and Retry-After. Read the server's named SSE frames
-// directly; data lines, comments (15s heartbeats) and partial frames are never relayed.
+// EventSource hides HTTP status and Retry-After and cannot set the login header.
 async function readStream(worlds: string, login: string | null, request: AbortController,
   emit: (signal: Signal) => void) {
-  const headers = new Headers({ Accept: 'text/event-stream' })
+  const headers = new Headers({ Accept: 'text/event-stream', 'X-Otter-Stream': '2' })
   if (login) headers.set('X-Otter-Login', login)
   const response = await fetch(`/api/hunt/events?world_id=${worlds}`, {
     headers, cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: request.signal,
   })
+  if (request.signal.aborted) return
   if (response.status === 401) return emit('unauthorized')
   if (response.status === 429) limitedUntil = retryAt(response)
   if (!response.ok || !response.body || !/^text\/event-stream(?:;|$)/i.test(response.headers.get('Content-Type') ?? '')) return
@@ -57,23 +97,45 @@ async function readStream(worlds: string, login: string | null, request: AbortCo
         buffer = buffer.slice(end.index + end[0].length)
         const event = /^event: *(\w+)\r?$/m.exec(frame)?.[1]
         if (event === 'unauthorized') return emit(event)
-        if (event === 'ready') emit('live')
-        if (event === 'update') emit('update')
+        if (event === 'ready' || event === 'delta') {
+          const value = parse(event, frame, worlds)
+          emit(value)
+          if (value === 'reset') return
+        } else if (event === 'update' || event === 'reset') emit(event)
+        if (request.signal.aborted) return
       }
-      if (buffer.length > 4096) return
+      if (buffer.length > 8 * 1024 * 1024) return emit('reset')
     }
   } finally {
     window.clearTimeout(timeout)
   }
 }
 
-export function watchClock(ids: string, login: string | null, receive: (signal: Signal) => void) {
+const streams = new Map<string, (listener: Listener) => () => void>()
+
+export function watchClock(ids: string, login: string | null, receive: Listener) {
   if (!window.ReadableStream) {
     receive('failed')
-    return
+    return () => {}
   }
   login = login?.trim() || null
-  const worlds = ids.split(',').sort().join(',')
+  const worlds = [...new Set(ids.split(','))].sort().join(',')
+  const key = JSON.stringify([login, worlds])
+  const subscribe = streams.get(key) ?? createStream(key, worlds, login)
+  return subscribe(receive)
+}
+
+function createStream(key: string, worlds: string, login: string | null) {
+  const listeners = new Set<Listener>()
+  let state: State = 'connecting'
+  function subscribe(receive: Listener) {
+    const listener: Listener = value => receive(value)
+    listeners.add(listener)
+    receive(state)
+    return () => {
+      if (listeners.delete(listener) && !listeners.size) close()
+    }
+  }
   let stop: (() => void) | undefined
   let retry = 0
   let failures = 0
@@ -85,12 +147,20 @@ export function watchClock(ids: string, login: string | null, receive: (signal: 
     let request: AbortController | undefined
     let timer: number | undefined
     let leader = false
-    let state: StreamState = 'connecting'
     function apply(value: Signal) {
       if (signal.aborted || state === value) return
-      if (value !== 'update' && value !== 'unauthorized') state = value
-      receive(value)
+      if (typeof value === 'object' && value.type === 'delta') {
+        const id = value.world_id
+        if (typeof state !== 'object' || state.epoch !== value.epoch || !Object.hasOwn(state.revisions, id)) {
+          value = 'reset'
+        } else {
+          const previous = state.revisions[id]
+          state = { ...state, revisions: { ...state.revisions, [id]: value.revision } }
+          if (previous !== value.from_revision) value = 'reset'
+        }
+      } else if (value !== 'update' && value !== 'reset' && value !== 'unauthorized') state = value
       if (value === 'unauthorized') close()
+      for (const listener of listeners) listener(value)
     }
     function publish(value: Signal) {
       if (signal.aborted) return
@@ -118,16 +188,17 @@ export function watchClock(ids: string, login: string | null, receive: (signal: 
       }
       if (signal.aborted) return
       // A proxy that repeatedly drops just after ready must not reset the backoff.
-      if (state === 'live' && Date.now() - started >= 30000) failures = 0
+      if ((state === 'live' || typeof state === 'object') && Date.now() - started >= 30000) failures = 0
       const backoff = Math.min(60000, 2000 * 2 ** Math.min(failures++, 5))
       retry = Math.max(limitedUntil, Date.now() + backoff * (0.75 + Math.random() * 0.25))
       publish(failures >= 3 ? 'failed' : 'retrying')
-      timer = window.setTimeout(connect, Math.min(retry - Date.now(), 2 ** 31 - 1))
+      if (!signal.aborted) timer = window.setTimeout(connect, Math.min(retry - Date.now(), 2 ** 31 - 1))
     }
     function lead() {
       if (signal.aborted) return
       leader = true
       publish('connecting')
+      if (signal.aborted) return
       void connect()
       if (channel) return new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
     }
@@ -135,15 +206,19 @@ export function watchClock(ids: string, login: string | null, receive: (signal: 
       if (login) {
         try {
           if (!navigator.locks || !window.BroadcastChannel || !crypto.subtle) return void lead()
-          const bytes = new TextEncoder().encode(`hunt:${worlds}:${login}`)
+          // A v1 follower cannot understand deltas and would silently stop refreshing.
+          const bytes = new TextEncoder().encode(`hunt:v2:${worlds}:${login}`)
           const digest = await crypto.subtle.digest('SHA-256', bytes)
           if (signal.aborted) return
           const key = `clock:${btoa(String.fromCharCode(...new Uint8Array(digest)))}`
           channel = new BroadcastChannel(key)
           channel.onmessage = ({ data }) => {
+            if (signal.aborted) return
             if (leader) {
-              if (data === 'hello') channel?.postMessage({ value: state, retry })
-            } else if (['live', 'connecting', 'retrying', 'failed', 'update', 'unauthorized'].includes(data?.value)) {
+              if (data === 'hello') channel?.postMessage({ value: state, retry, greeting: true })
+            } else if ((!data?.greeting || state === 'connecting') &&
+              (['live', 'connecting', 'retrying', 'failed', 'update', 'reset', 'unauthorized'].includes(data?.value) ||
+                data?.value?.type === 'ready' || data?.value?.type === 'delta')) {
               if (Number.isFinite(data.retry)) retry = data.retry
               apply(data.value)
             }
@@ -167,11 +242,13 @@ export function watchClock(ids: string, login: string | null, receive: (signal: 
       lifetime.abort()
       stop = undefined
     }
-    receive('connecting')
-    void join()
+    apply('connecting')
+    if (!signal.aborted) void join()
   }
   function suspend() { stop?.() }
   function close() {
+    if (streams.get(key) !== subscribe) return
+    streams.delete(key)
     suspend()
     window.removeEventListener('pagehide', suspend)
     window.removeEventListener('pageshow', start)
@@ -182,6 +259,7 @@ export function watchClock(ids: string, login: string | null, receive: (signal: 
   window.addEventListener('pageshow', start)
   document.addEventListener('freeze', suspend)
   document.addEventListener('resume', start)
+  streams.set(key, subscribe)
   start()
-  return close
+  return subscribe
 }

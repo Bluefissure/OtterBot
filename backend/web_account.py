@@ -58,12 +58,16 @@ def _session(request: Request) -> WebSession:
     raise HTTPException(401, "请先登录", headers=HEADERS)
 
 
+def check_login(request: Request) -> None:
+    login = request.headers.getlist("x-otter-login")
+    if login and login != [_hash("push-login:" + request.cookies[SESSION])]:
+        raise HTTPException(401, "登录状态已变化", headers=HEADERS)
+
+
 def require_user(request: Request) -> UUID:
     user_id = _session(request).user_id
     if traffic.is_stream(request):
-        login = request.headers.getlist("x-otter-login")
-        if login and login != [_hash("push-login:" + request.cookies[SESSION])]:
-            raise HTTPException(401, "登录状态已变化", headers=HEADERS)
+        check_login(request)
     traffic.authenticated(request, user_id)
     return user_id
 
