@@ -704,10 +704,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#升级与回退" class="md-nav__link">
+  <a href="#静态资源与发布" class="md-nav__link">
     <span class="md-ellipsis">
       
-        升级与回退
+        静态资源与发布
       
     </span>
   </a>
@@ -754,10 +754,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#冷启动与恢复" class="md-nav__link">
+  <a href="#首次启动与验收" class="md-nav__link">
     <span class="md-ellipsis">
       
-        冷启动与恢复
+        首次启动与验收
       
     </span>
   </a>
@@ -791,6 +791,17 @@
     <span class="md-ellipsis">
       
         狩猎时钟后台通知
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#数据库初始化与管理" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        数据库初始化与管理
       
     </span>
   </a>
@@ -1903,10 +1914,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#升级与回退" class="md-nav__link">
+  <a href="#静态资源与发布" class="md-nav__link">
     <span class="md-ellipsis">
       
-        升级与回退
+        静态资源与发布
       
     </span>
   </a>
@@ -1953,10 +1964,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#冷启动与恢复" class="md-nav__link">
+  <a href="#首次启动与验收" class="md-nav__link">
     <span class="md-ellipsis">
       
-        冷启动与恢复
+        首次启动与验收
       
     </span>
   </a>
@@ -1990,6 +2001,17 @@
     <span class="md-ellipsis">
       
         狩猎时钟后台通知
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#数据库初始化与管理" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        数据库初始化与管理
       
     </span>
   </a>
@@ -2263,21 +2285,14 @@ location ~ ^/((account|developer|hunt|image|quest)(-scene)?[.]svg|links-scene[.]
 等继续由旧站处理。核对新登录回调 <code>/api/account/callback</code>、会话 Cookie 和流式通知；
 <code>/assets/</code>、<code>/hunt-notify.js</code>（移动通知脚本）、<code>/apple-touch-icon.png</code> 和示例中列出的根图像均由新版独占，
 不能用旧文件或 HTML 兜底。新增页面、根静态文件或 API 前缀需同步分流。任何路径或会话冲突都应改用独立域名。</p>
-<h3 id="升级与回退">升级与回退<a class="headerlink" href="#升级与回退" title="Permanent link">&para;</a></h3>
-<ol>
-<li>备份并演练恢复，记录当前镜像、路由及静态文件。开发库使用新版 API 镜像执行上面的容器内迁移；
-   生产库按<a href="#数据库版本门禁">数据库版本门禁</a>另行审批。核对 <code>alembic current</code> 与 <code>heads</code> 一致，不能仅看数据库连通性。</li>
-<li>先换 MCP、API 和管理 CLI，再开放永久密钥和新版前端。API 容器换址时同步重建前端以刷新上游地址。
-   切换前在隔离入口验收新旧客户端、群核验、回调与限流。</li>
-<li>HTML 使用 <code>no-store</code>，CDN 不得强缓存。切流前将新旧构建的 <code>dist/assets</code> 按哈希合并到受控目录，
-   在所有新旧前端只读挂载为 <code>/srv/previous/assets</code>（Compose <code>frontend.volumes</code>，或由外层统一托管
-   <code>/assets/</code>）。保留至旧标签页和回退窗口结束；缺失文件返回 404，不返回入口 HTML。</li>
-<li>回退先切回兼容旧前端并保留两版资源，保持升级后的库及兼容永久密钥的服务。不能直接降级 0012：
-   会清除备注并令永久密钥失效。必须回退不兼容服务时先停写、保存并核对新增数据，演练恢复和增量回放
-   后再切流；不能无损恢复则修复前进，不重放签发请求。</li>
-</ol>
+<h3 id="静态资源与发布">静态资源与发布<a class="headerlink" href="#静态资源与发布" title="Permanent link">&para;</a></h3>
+<p>HTML 使用 <code>no-store</code>，CDN 不得强缓存。按哈希发布 <code>dist/assets</code>，缺失资源返回 404，不返回入口 HTML。
+发布时保留仍被打开的标签页引用的资源，直到回退窗口结束。可将多次构建的资源合并到受控目录，
+在前端容器只读挂载为 <code>/srv/previous/assets</code>，或由外层统一托管 <code>/assets/</code>。
+切流前验证登录、群核验、回调、限流和<a href="#数据库版本门禁">数据库版本门禁</a>。</p>
 <h2 id="生产宿主-caddy-与独立编排">生产：宿主 Caddy 与独立编排<a class="headerlink" href="#生产宿主-caddy-与独立编排" title="Permanent link">&para;</a></h2>
-<p>只用 <code>docker-compose.prod.yml</code>，<strong>不要叠加开发、edge 或 TLS 文件</strong>。宿主 Caddy 管理证书、静态版本和分流；
+<p>以 <code>docker-compose.prod.yml</code> 为基础，启用 Web Push 时叠加 <code>docker-compose.webpush.yml</code>。
+<strong>不要叠加开发、edge 或 TLS 文件</strong>。宿主 Caddy 管理证书、静态版本和分流；
 编排不发布任何端口，不启动旧站、登录桥、QQ WebSocket、附加时钟进程或前端容器。
 在独立部署环境执行，不继承开发终端的 <code>COMPOSE_*</code>、<code>.env</code> 或应用变量。以下步骤须经批准后执行。</p>
 <h3 id="外部绑定">外部绑定<a class="headerlink" href="#外部绑定" title="Permanent link">&para;</a></h3>
@@ -2286,6 +2301,7 @@ location ~ ^/((account|developer|hunt|image|quest)(-scene)?[.]svg|links-scene[.]
 REDIS_VOLUME=example-redis
 RABBIT_VOLUME=example-rabbit
 PG_SOCKET_DIR=/srv/example/pgsocket
+OTTER_DB_NAME=otterbot
 GROUP_UID=61542
 GROUP_GID=61542
 WEB_NET=10.217.62
@@ -2298,11 +2314,13 @@ OTTERBOT_API_GREEN_IMAGE=otterbot-api:release-2
 OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
 </code></pre>
 <ul>
-<li>前四项必填。核对已备份且演练过恢复的三个外部卷及其内容：PG 18 → <code>/var/lib/postgresql</code>、
-  Redis 8.4 AOF → <code>/data</code>、RabbitMQ 4.2 → <code>/var/lib/rabbitmq</code>。核对原节点名 <code>rabbit@pushmq</code>、
-  cookie、vhost 和队列，不要因节点名变化误启空节点。<code>PG_SOCKET_DIR</code> 是原有专用套接字目录，
-  读写挂到 <code>/var/run/postgresql</code>，不是数据备份。禁止双挂写入、用空卷代替或自动初始化。</li>
-<li><code>GROUP_UID</code>、<code>GROUP_GID</code> 必须与宿主原有 <code>/run/ob-group-registry</code> 的属主、属组相符；
+<li>前四项必填。首次部署先用 <code>docker volume create</code> 分别创建三个具名外部卷，挂载位置为
+  PostgreSQL 18 → <code>/var/lib/postgresql</code>、Redis 8.4 AOF → <code>/data</code>、RabbitMQ 4.2 → <code>/var/lib/rabbitmq</code>。
+  每个卷只供一个服务实例写入。恢复服务时先确认卷名和数据内容，不能用空卷替代。</li>
+<li><code>OTTER_DB_NAME</code> 默认为 <code>otterbot</code>，统一指定数据库探活、网站、MCP、后台任务和发送器连接的库名。
+  <code>PG_SOCKET_DIR</code> 是宿主机预先创建的专用目录，读写挂到 <code>/var/run/postgresql</code>，供本机管理连接使用。
+  套接字目录不包含数据库备份。</li>
+<li><code>GROUP_UID</code>、<code>GROUP_GID</code> 必须与宿主 <code>/run/ob-group-registry</code> 的属主、属组相符；
   宿主启动时先重建专用目录（0700），仅 <code>background</code> 中的 <code>group-worker</code> 同路径读写，创建 <code>events.sock</code>（0600）。
   保留<a href="../official-qq/">旧端唯一事件发送路径</a>，不要停掉仍负责递交事件的机器人或另开第二个。
   停机期间数据报可能丢失，恢复后按<a href="../setup/#群主管理">群主管理</a>补查。</li>
@@ -2335,7 +2353,7 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
 此时 <code>group-worker.env</code> 仅提供数据库配置，不允许重复覆盖。
 不要跨角色复用整份文件、从运行容器导出或把 <code>compose config</code> 展开结果写入日志。
 <strong>PG 客户端</strong>各给 <code>POSTGRES_DB</code>、<code>POSTGRES_USER</code>、<code>POSTGRES_PASSWORD</code>，非默认端口另给 <code>POSTGRES_PORT</code>；
-<code>POSTGRES_HOST=db</code> 由编排设置。各自使用既有最小权限角色，不使用库主或迁移角色。
+<code>POSTGRES_HOST=db</code> 由编排设置，<code>POSTGRES_DB</code> 与 <code>OTTER_DB_NAME</code> 保持一致。按服务创建最小权限角色，不使用库主或迁移角色。
 Bird 和 Sonar 的接收角色除写入历史外还需 <code>SELECT (id) ON hunt_history</code>，用于
 <code>INSERT ... RETURNING id</code>；只授予 <code>INSERT</code> 会导致事件无法落库。不要为此授予整表读取权限。</p>
 <table>
@@ -2348,7 +2366,7 @@ Bird 和 Sonar 的接收角色除写入历史外还需 <code>SELECT (id) ON hunt
 <tbody>
 <tr>
 <td><code>db</code></td>
-<td>原 <code>POSTGRES_DB</code>、<code>POSTGRES_USER</code> 供探活；不要用初始化变量建库或轮换现有口令</td>
+<td><code>POSTGRES_USER=postgres</code>，首次初始化空卷时通过受控凭据配置 <code>POSTGRES_PASSWORD</code>，库名由编排提供。初始化完成后移除容器中的初始化密码，保留管理员凭据的独立托管副本</td>
 </tr>
 <tr>
 <td><code>redis</code></td>
@@ -2356,7 +2374,7 @@ Bird 和 Sonar 的接收角色除写入历史外还需 <code>SELECT (id) ON hunt
 </tr>
 <tr>
 <td><code>rabbit</code></td>
-<td>沿用原卷的节点配置与授权，可为空文件；不靠默认用户变量重置已有用户</td>
+<td>节点名 <code>rabbit@pushmq</code>。创建专用 vhost 和服务账号，分别授予队列声明、发布和消费权限。持久保存节点 cookie，禁止业务使用默认管理员账号</td>
 </tr>
 <tr>
 <td><code>api</code></td>
@@ -2395,21 +2413,22 @@ Bird 和 Sonar 的接收角色除写入历史外还需 <code>SELECT (id) ON hunt
 <p>代理不接收凭据。水位是<a href="../hunt-relay/#切换">推送切换前记录的 outbox ID</a>，首次启用前核准并持久保存；
 仅发送大于此值且未过期的任务。缺失不得启用，重启不重算、不设默认零。换密时核对配对端并重建对应容器，
 单纯重启不会更新创建时的环境变量。</p>
-<h3 id="冷启动与恢复">冷启动与恢复<a class="headerlink" href="#冷启动与恢复" title="Permanent link">&para;</a></h3>
+<h3 id="首次启动与验收">首次启动与验收<a class="headerlink" href="#首次启动与验收" title="Permanent link">&para;</a></h3>
 <ol>
 <li>先在受控构建环境以同一版本的 <code>Dockerfile.api</code>（分别构建 API、<code>ENVIRONMENT=mcp</code>）、<code>Dockerfile.relay</code> 构建并核对镜像；
-   部署机预置上述三个本地镜像及三种基础镜像。核对绑定、备份、数据库授权与迁移版本。以下简写仅用于生产文件：
+   部署机预置上述三个本地镜像及三种基础镜像。核对外部卷、网络和凭据挂载。以下简写仅用于生产文件：
    <code>sh
    prod() { docker compose --env-file /etc/otterbot/production.conf -f docker-compose.prod.yml "$@"; }
    prod --profile push config --quiet</code></li>
-<li>关闭发送和写入口，停旧单例与原卷使用者，保留回退材料。<code>prod up -d --no-build db redis rabbit</code>，
-   确认三者健康、数据及队列正确。用单独获批的迁移身份核对 Alembic head，不由业务容器自动升级。</li>
+<li>执行 <code>prod up -d --no-build db redis rabbit</code>，确认三个服务健康。首次部署时按
+   <a href="#数据库初始化与管理">数据库初始化与管理</a>创建表结构、分配权限并验证管理连接，再导入<a href="../setup/">业务数据</a>。
+   业务容器不会自动建表。恢复已有服务时核对数据库版本、队列和订阅，不重复初始化。</li>
 <li>冷启动默认蓝槽：<code>prod up -d --no-build api mcp</code>。若上次切至绿槽，改用
    <code>prod --profile green up -d --no-build api-green mcp</code>，不要同时启动蓝槽。
    核对出口、MCP 未认证 POST 返回 401 与当前槽的 <code>/health/ready</code>。用宿主 Caddy 验证 HTTPS、登录、回调及访问控制后再切流。</li>
 <li>不需要推送时不要开启 <code>push</code>。其 <code>background</code> 会同时启动双源入队、发布、群登记监听和历史清理，
-   不能拿来单独试跑登记或只收不发。切换前确认被替代的接收器、发布、消费者、登记监听和清理都已停，
-   保留唯一的群事件发送端。确认<a href="../hunt-relay/">目录、订阅和水位</a>、
+   不能拿来单独试跑登记或只收不发。接收器、发布器、消费者、登记监听和清理进程各运行一个实例，
+   群事件也只配置一个发送端。确认<a href="../hunt-relay/">目录、订阅和水位</a>、
    积压年龄、在途、死信、未确认投递与出口。授权后先 <code>prod --profile push up -d --no-build worker</code>，
    确认唯一消费者和五条推送出口就绪，再 <code>prod --profile push up -d --no-build background</code>。
    检查登记套接字、清理日志、双源订阅、入队、发布确认及去重。<code>background</code> 健康仅代表五个进程均存活至少两秒。</li>
@@ -2424,8 +2443,7 @@ Bird 和 Sonar 的接收角色除写入历史外还需 <code>SELECT (id) ON hunt
 <h3 id="网站登录有效期">网站登录有效期<a class="headerlink" href="#网站登录有效期" title="Permanent link">&para;</a></h3>
 <p>网页登录和主屏幕应用共用同一规则：登录后 30 天有效，在前台使用时自动续期，最多每小时刷新一次，
 从本次登录起最长 180 天。后台狩猎上报、SSE 和推送不续期。退出登录和密码重置仍立即撤销相应会话。
-升级到 <code>0017</code> 时保留原会话的到期时间，未到期用户首次使用可续期。迁移身份需要 <code>web_sessions</code>
-表的所有权，网站 API 角色需能读取 <code>issued_at</code> 并更新 <code>expires_at</code>。降级将会话限制为原登录后 7 天。</p>
+网站 API 角色需能读取 <code>web_sessions.issued_at</code> 并更新 <code>expires_at</code>。</p>
 <h3 id="网站管理中心">网站管理中心<a class="headerlink" href="#网站管理中心" title="Permanent link">&para;</a></h3>
 <p>宿主反代需将 <code>/admin/</code> 和 <code>/admin</code> 加入 v2 网站页面列表，<code>/api/admin/*</code> 与其他私有 API
 一样仅走正常网站入口，不列入只读白名单。勿改旧站同名路径。在网站服务配置
@@ -2449,7 +2467,7 @@ iPhone/iPad 需 iOS/iPadOS 16.4 或更高版本，从主屏幕打开网站。
 推送订阅地址和设备密钥不得写入日志。</p>
 <p>生产启用前：</p>
 <ol>
-<li>按下节完成 <code>0018</code> 迁移。迁移账号需能更改 <code>push_subscriptions</code> 表和创建索引。
+<li>按<a href="#数据库初始化与管理">数据库初始化与管理</a>创建表结构。迁移账号需能更改 <code>push_subscriptions</code> 表和创建索引。
    除原有 SELECT、INSERT、DELETE 外，网站 API 角色还需要该表的 UPDATE(filters, tracking_since, recent)。
    准备一个持久、独立的 P-256 VAPID 私钥（PEM），
    仅在首次配置时生成，勿覆盖现有文件。保存在宿主 <code>/etc/otterbot/secrets/webpush.pem</code>，
@@ -2464,24 +2482,74 @@ iPhone/iPad 需 iOS/iPadOS 16.4 或更高版本，从主屏幕打开网站。
    <code>/api/push/</code> 仅由正常网站代理，不加到只读白名单。用测试设备确认锁屏接收、点击返回时钟、
    撤销和退出后的行为。密钥轮换需重新订阅；停用时移除附加编排并重建相关服务。</li>
 </ol>
+<h3 id="数据库初始化与管理">数据库初始化与管理<a class="headerlink" href="#数据库初始化与管理" title="Permanent link">&para;</a></h3>
+<p>生产环境使用 PostgreSQL 18，默认库名 <code>otterbot</code>。数据库不发布宿主端口。管理命令通过本机 Unix
+套接字连接，业务服务通过内网 <code>db:5432</code> 连接。</p>
+<p><strong>初始化空库</strong></p>
+<ol>
+<li>使用 <code>postgres</code> 创建专用迁移角色 <code>otter_migrator</code>，授予目标库 <code>CONNECT</code>、<code>public</code> schema 的
+   <code>USAGE</code> 和 <code>CREATE</code>，以及 <code>plpgsql</code> 的 <code>USAGE</code>。由该角色创建并持有业务表、函数、索引和触发器。</li>
+<li>在数据库内网中用与网站同版本的 API 镜像运行 <code>alembic upgrade head</code>。使用专用迁移环境文件
+   提供 <code>POSTGRES_HOST=db</code>、<code>POSTGRES_DB</code>、<code>POSTGRES_USER</code> 和 <code>POSTGRES_PASSWORD</code>，不要使用网站账号。
+   对照 <code>alembic current</code> 和 <code>alembic heads</code>，确认只有一个版本且两者一致。</li>
+<li>创建日常管理角色 <code>otter_admin</code> 和各服务角色。管理角色需要连接、读取业务表及序列的权限，
+   以便执行备份；不授予超级用户或创建角色权限。业务账号按<a href="#服务变量">服务变量</a>分别授权。
+   完成初始化后撤销迁移角色的常驻 schema <code>CREATE</code> 权限。</li>
+<li>配好管理凭据，验证两套登录并做一次备份恢复演练，再开放业务入口。</li>
+</ol>
+<p><strong>管理凭据</strong></p>
+<p><code>postgres</code> 仅用于首次授权和紧急恢复。日常检查、查询和备份使用 <code>otter_admin</code>。为每个身份设置独立随机密码，
+通过受控密码库保存异机恢复副本，不在命令行、仓库或日志中记录密码。</p>
+<p>在宿主机 <code>/etc/otterbot/secrets/</code> 下分别配置两个 libpq 密码文件。目录权限 <code>0700</code>，文件属主 <code>root:root</code>、
+权限 <code>0600</code>。每个文件仅匹配 <code>localhost:5432</code>、指定的数据库和对应角色，不用通配符。</p>
+<table>
+<thead>
+<tr>
+<th>文件</th>
+<th>角色</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>otter-admin.pgpass</code></td>
+<td><code>otter_admin</code></td>
+<td>日常管理和备份</td>
+</tr>
+<tr>
+<td><code>postgres-admin.pgpass</code></td>
+<td><code>postgres</code></td>
+<td>紧急管理</td>
+</tr>
+</tbody>
+</table>
+<p>只将所需文件只读挂载到临时管理客户端，不挂载给业务服务。轮换后先验证登录，再撤销旧凭据。</p>
+<p><strong>日常操作</strong></p>
+<p>以下命令在宿主机以 root 执行。默认数据库容器为 <code>otterbot-db-1</code>，数据库名为 <code>otterbot</code>。</p>
+<pre><code class="language-bash">install -o root -g root -m 0700 deploy/otter-db /usr/local/sbin/otter-db
+otter-db check-auth
+otter-db status
+otter-db roles
+otter-db connect
+</code></pre>
+<p><code>check-auth</code> 只验证角色和目标库，不显示密码。<code>connect</code> 打开日常管理会话，用 <code>\q</code> 退出。
+只有需要超级管理员权限时才运行 <code>otter-db emergency</code>。<code>otter-db maintenance</code> 连接独立的 <code>postgres</code> 维护库，
+需在 <code>postgres-admin.pgpass</code> 中另配 <code>localhost:5432</code> 上匹配 <code>postgres</code> 库和 <code>postgres</code> 角色的条目。
+维护前单独验证该连接，不能依赖即将断开的业务库会话。</p>
+<p><strong>备份和恢复</strong></p>
+<pre><code class="language-bash">dump=$(otter-db backup)
+otter-db verify &quot;$dump&quot;
+</code></pre>
+<p>备份保存在 <code>/var/backups/otterbot-db</code>。<code>verify</code> 检查校验和，再将对象和数据恢复到断网的临时实例，
+输出数据库版本和推送订阅数，不覆盖生产库。它不恢复角色、所有者、授权或服务配置。
+单独保管这些配置和权限清单，将备份安全转存到异机。实际恢复时先在独立实例核对数据、授权和服务连接，
+再切换入口；不要让两个实例同时写入同一数据卷。</p>
 <h3 id="数据库版本门禁">数据库版本门禁<a class="headerlink" href="#数据库版本门禁" title="Permanent link">&para;</a></h3>
-<p><code>/health/ready</code> 要求库内唯一 revision 与镜像 head <strong>完全相等</strong>。先按各自镜像的 <code>alembic heads</code>
-和获准的只读 <code>alembic current</code> 核对；禁止改版本标记、放宽检查或用 <code>/health/live</code> 代替。</p>
-<ul>
-<li><strong>0014 → 0015</strong> 同样需要维护窗。0015 仅修改 <code>mcp_permissions</code> 的工具名约束，不自动授权。
-  即使不启动 MCP，网站也要使用与 0015 匹配的 API 镜像。先备份、暂停授权操作并排空旧 API，
-  由迁移角色升级；验证新 API 就绪、旧应用权限不变，再恢复入口。降级将删除九项新工具的授权。</li>
-<li><strong>0013 → 0014 不是同 head 蓝绿</strong>。0014 仅增加触发器及函数，表、列不变，旧 SQL 可用不等于旧 API 就绪。
-  即使新旧容器都在运行，升级后 0013 的 readiness 也会返回 503。先在隔离恢复副本验收，
-  备妥可在 0014 就绪的修复镜像和兼容的旧静态；安排维护窗，暂关入口、排空在途并协调所有写方。
-  迁移由独立流程单独审批执行，发布命令不操作库。核对实际 head，在原槽启动匹配的新 API，
-  验收 readiness、历史和目录通知、登录与旧客户端后再恢复入口和原单例。失败时按实际 head 选已验收版本；
-  已到 0014 而没有兼容镜像就保持维护、修复前进，不切回 0013，不自动降级、恢复卷或重放写入。</li>
-<li><code>hunt_history</code>、<code>worlds</code>、<code>territories</code>、<code>monsters</code> 的写入和 TRUNCATE 在提交后通知。
-  迁移身份需表所有权或 TRIGGER 权限、schema CREATE 和 plpgsql USAGE；确认写入角色可执行
-  <code>pg_catalog.pg_notify</code>，不为通知扩大读权。触发通知的事务不能做两阶段 PREPARE。
-  每个 API 进程另需一个会话级直连用于 <code>LISTEN otterbot_hunt</code>，不能走事务级连接池。</li>
-</ul>
+<p><code>/health/live</code> 仅表示进程存活。<code>/health/ready</code> 要求数据库可用且唯一的 Alembic 版本与镜像 head 完全一致。
+不一致时保持入口关闭，核对目标数据库和镜像；不要手工改写版本标记或自动降级数据库。</p>
+<p><code>hunt_history</code>、<code>worlds</code>、<code>territories</code>、<code>monsters</code> 的写入和 TRUNCATE 在事务提交后触发通知。
+写入角色需能执行 <code>pg_catalog.pg_notify</code>。这些事务不能做两阶段 PREPARE。每个 API 进程另需一个
+会话级直连用于 <code>LISTEN otterbot_hunt</code>，不能走事务级连接池。</p>
 <h3 id="宿主入口与流式通知">宿主入口与流式通知<a class="headerlink" href="#宿主入口与流式通知" title="Permanent link">&para;</a></h3>
 <p>不要用开发 <code>frontend/Caddyfile</code> 替换宿主配置。保留既有站点、TLS、回调（共享模式旧域仍到已验收的外部桥）、
 只读回环、原始路径防歧义、鉴权和其他分流。只在原生产站点 <code>/api/hunt(?:/.*)?</code> 分支内，

@@ -782,10 +782,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#从-mysql-57-迁移到-postgresql-18" class="md-nav__link">
+  <a href="#导入狩猎目录和历史" class="md-nav__link">
     <span class="md-ellipsis">
       
-        从 MySQL 5.7 迁移到 PostgreSQL 18
+        导入狩猎目录和历史
       
     </span>
   </a>
@@ -2080,10 +2080,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#从-mysql-57-迁移到-postgresql-18" class="md-nav__link">
+  <a href="#导入狩猎目录和历史" class="md-nav__link">
     <span class="md-ellipsis">
       
-        从 MySQL 5.7 迁移到 PostgreSQL 18
+        导入狩猎目录和历史
       
     </span>
   </a>
@@ -2143,7 +2143,7 @@ hatch run api:uvicorn backend.main:app --port 8001 --no-access-log
 <code>127.0.0.1:8001</code>，不会启动后端。登录与写入请使用配置好的同源 HTTPS 入口；不要把服务密钥放进前端。</p>
 <h3 id="数据准备">数据准备<a class="headerlink" href="#数据准备" title="Permanent link">&para;</a></h3>
 <p>迁移只建表。任务和天气用 <a href="#导入新版任务和天气">import_game</a>，图库可按授权<a href="#恢复旧图库索引">恢复旧索引</a>。
-狩猎另需世界、区域和怪物目录，按<a href="#从-mysql-57-迁移到-postgresql-18">离线迁移</a>对账并验收；
+狩猎另需世界、区域和怪物目录，按<a href="#导入狩猎目录和历史">导入狩猎目录和历史</a>对账并验收；
 <code>import_game</code> 不能替代它。中继会跳过未知世界或怪物。不要直接把已有业务数据的库当作空目标库。</p>
 <h2 id="注册机器人使用-mcp">注册机器人使用 MCP<a class="headerlink" href="#注册机器人使用-mcp" title="Permanent link">&para;</a></h2>
 <h3 id="服务入口">服务入口<a class="headerlink" href="#服务入口" title="Permanent link">&para;</a></h3>
@@ -2191,7 +2191,6 @@ admin list-keys &quot;$CLIENT_ID&quot;
 <p><code>issue</code> 和 <code>admin rotate "$KEY_ID"</code> 仅输出一次完整密钥，不记录终端输出。默认 90 天，
 可用 <code>--ttl-days</code> 指定 1–3650 天或用 <code>--no-expiry</code> 选择无上限。轮换默认重叠一小时，
 可用 <code>--overlap-seconds</code> 调整。泄露时立即 <code>admin revoke-key "$KEY_ID"</code>。
-从 0012 降级到 0011 会清除备注并让永久密钥立即过期，已有有限期限不变。
 <code>admin revoke "$CLIENT_ID" hunt_history</code> 撤销工具权限，<code>admin disable "$CLIENT_ID"</code> 停用整个应用。</p>
 <h3 id="mcp-鉴权和错误处理">MCP 鉴权和错误处理<a class="headerlink" href="#mcp-鉴权和错误处理" title="Permanent link">&para;</a></h3>
 <p>包括 <code>initialize</code>、<code>tools/list</code>、<code>tools/call</code> 在内，每个 HTTP 请求都必须带且只带一个
@@ -2247,8 +2246,7 @@ admin list-keys &quot;$CLIENT_ID&quot;
 权限检查后先申请配额再校验参数，不要反复重试错误输入。</p>
 <h3 id="工具与配额">工具与配额<a class="headerlink" href="#工具与配额" title="Permanent link">&para;</a></h3>
 <p>同一应用所有密钥共享 Redis 配额。
-除市场价格每次 5 点外，所有工具每次 1 点。升级到 0015 不会自动扩权，
-需在管理中心勾选或分别 <code>admin grant "$CLIENT_ID" 工具名</code>。降级到 0014 会删除下表后九项工具的授权。</p>
+除市场价格每次 5 点外，所有工具每次 1 点。每个工具需在管理中心勾选授权，或执行 <code>admin grant "$CLIENT_ID" 工具名</code>。</p>
 <table>
 <thead>
 <tr>
@@ -2350,7 +2348,7 @@ WebP，最长边缩至 1280 像素以内。预览失败不表示原图安全。<
 移动端需通过 HTTPS 提供站点根目录下的 <code>/hunt-notify.js</code>，无需配置 Web Push 服务。
 代理须传递会话、允许流式响应，禁止缓存或缓冲。事件不携带筛选内容或用户标识；首次连接、恢复和收到更新后
 客户端按当前筛选条件重新查询，断线期间仍能低频同步。不要把这一路由接到 QQ 推送队列。
-数据库升级到 0014 前，迁移账号须有建函数、建触发器的权限。历史与目录写入者须能调用 <code>pg_notify</code>；
+迁移账号须有建函数、建触发器的权限。历史与目录写入者须能调用 <code>pg_notify</code>；
 这些写事务不能使用两阶段提交。每个 API 进程另需一个支持 <code>LISTEN</code> 的 PostgreSQL 会话连接；
 不要把它接到事务级连接池。</p>
 <h3 id="网站性能与容量">网站性能与容量<a class="headerlink" href="#网站性能与容量" title="Permanent link">&para;</a></h3>
@@ -2421,7 +2419,7 @@ WebP，最长边缩至 1280 像素以内。预览失败不表示原图安全。<
 <ul>
 <li>在 API 环境设置 <code>OTTERBOT_WEB_ORIGIN</code>（HTTPS 站点源，无尾斜杠）。未启用任何登录方式时仍可访问公开页面。
   反向代理应覆盖客户端提供的转发头，API 仅信任受控代理的来源地址，以便按客户端限速。不要记录认证请求正文。</li>
-<li>邮箱登录和人工重置：数据库升级至 0011 或更新版本。已有的已验证邮箱账号可直接用密码登录，不依赖发信服务。
+<li>邮箱登录和人工重置：已验证邮箱的账号可直接用密码登录，不依赖发信服务。
   未配置 SMTP 时不开放邮箱注册或绑定。不会自动导入旧站账号，也不能用重置码注册。</li>
 <li>邮箱接口为 <code>/api/account/email/</code> 下的 <code>POST request</code>、<code>verify</code>、<code>login</code>、<code>reset</code>，要求可信同源请求。
   只有已提供并验收安全的兑换客户端，才可受理人工重置。管理员须通过已验证邮箱、已关联身份等独立渠道核实账号归属和私聊对象；
@@ -2545,7 +2543,7 @@ hatch run api:python -m backend.import_gallery sample.jsonl --database gallery_t
 删除索引不会删除外链文件。</p>
 <h2 id="导入新版任务和天气">导入新版任务和天气<a class="headerlink" href="#导入新版任务和天气" title="Permanent link">&para;</a></h2>
 <p>网站任务、MCP 和 QQ 助手共用 PostgreSQL 的 <code>game_*</code> 目录，和下文的 MySQL 镜像相互独立。
-迁移只建表，不填数据。空库查询不可用；升级时先备份，迁移并完成首次发布，再切换服务。
+初始化数据库只创建表结构。首次导入并发布数据后，任务和天气查询才可用。
 源码命令使用 <code>POSTGRES_HOST</code>、<code>POSTGRES_PORT</code>、<code>POSTGRES_DB</code>、<code>POSTGRES_USER</code>、<code>POSTGRES_PASSWORD</code>，
 不需要 Django、MySQL 或访问 Wiki。</p>
 <pre><code class="language-sh">hatch run api:alembic upgrade head
@@ -2590,9 +2588,9 @@ hatch run api:python -m backend.import_game sheets-v2 --version &quot;$REVISION&
 pg_restore --single-transaction --data-only --no-owner --no-privileges -d &quot;$RESTORE_DB&quot; game-before.dump
 </code></pre>
 <p>对恢复库用备份时的版本和输入只读复查，抽查任务、Wiki 跳转、别名和天气。不要仅恢复版本行，
-也不要把只有游戏目录的恢复库当成整个应用库切换。正式回退要停写并恢复一致的应用备份，重启读服务；
-降级到 <code>0012</code> 会删除整个游戏目录，不是数据回滚。</p>
-<h2 id="从-mysql-57-迁移到-postgresql-18">从 MySQL 5.7 迁移到 PostgreSQL 18<a class="headerlink" href="#从-mysql-57-迁移到-postgresql-18" title="Permanent link">&para;</a></h2>
+也不要把只有游戏目录的恢复库当成整个应用库切换。正式回退要停写并恢复一致的应用备份，重启读服务。</p>
+<h2 id="导入狩猎目录和历史">导入狩猎目录和历史<a class="headerlink" href="#导入狩猎目录和历史" title="Permanent link">&para;</a></h2>
+<p>狩猎时钟需要世界、区域和怪物目录。以下步骤适用于持有授权 MySQL 5.7 离线副本、使用 PostgreSQL 18 作为目标库的部署。</p>
 <p>只在隔离的备份库和空的目标库演练。源库表须使用 InnoDB，迁移时不要做 DDL。
 使用只读 MySQL 账号，通过环境变量提供 <code>MYSQL_HOST</code>、<code>MYSQL_PORT</code>、<code>MYSQL_DATABASE</code>、
 <code>MYSQL_USER</code>、<code>MYSQL_PASSWORD</code>。目标库使用 <code>POSTGRES_HOST</code>、<code>POSTGRES_PORT</code>、
