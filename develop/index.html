@@ -482,6 +482,56 @@
     <ul class="md-nav__list" data-md-component="toc">
       
         <li class="md-nav__item">
+  <a href="#网页设计系统" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        网页设计系统
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="网页设计系统">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#样式与主题" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        样式与主题
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#如何选择组件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        如何选择组件
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#共用控件约定" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        共用控件约定
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#选择开发入口" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1614,6 +1664,56 @@
     <ul class="md-nav__list" data-md-component="toc">
       
         <li class="md-nav__item">
+  <a href="#网页设计系统" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        网页设计系统
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="网页设计系统">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#样式与主题" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        样式与主题
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#如何选择组件" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        如何选择组件
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#共用控件约定" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        共用控件约定
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#选择开发入口" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1668,6 +1768,57 @@
 
 <h1 id="开发指南">开发指南<a class="headerlink" href="#开发指南" title="Permanent link">&para;</a></h1>
 <p>使用仓库的 <code>v2</code> 分支。只想使用机器人或接入智能体，不必搭建整套服务，见<a href="../use/">使用指南</a>和 <a href="../webapi/">API 与 MCP</a>。</p>
+<h2 id="网页设计系统">网页设计系统<a class="headerlink" href="#网页设计系统" title="Permanent link">&para;</a></h2>
+<p>保留 OtterBot 的插画、指南针与英文副标题、宋体中文标题和青绿色导航。页面以阅读和操作为主，优先让玩家快速定位目标、时间与提醒范围。不要把每一行数据拆成卡片。</p>
+<h3 id="样式与主题">样式与主题<a class="headerlink" href="#样式与主题" title="Permanent link">&para;</a></h3>
+<p>各页保留与插画呼应的颜色。獭獭列表用海蓝，任务用松绿，狩猎和特殊 FATE 共用琥珀色，图库用鸢尾紫，个人中心用浅紫，开发者中心用靛蓝。公共导航、友情链接和群管理沿用青绿。新页面在 <code>frontend/src/styles/palettes.css</code> 为主内容区指定明暗两套强调色和选中底色，不要在公共按钮内判断路由。下拉菜单和确认框需继承当前页面主题；状态色与危险操作色不随页面变化。</p>
+<ul>
+<li>从 <code>frontend/src/styles/tokens.css</code> 取语义变量。页面用 <code>--ui-page</code>，内容和浮层用 <code>--ui-surface</code>，文字用 <code>--ui-text</code>、<code>--muted</code>。分隔线用 <code>--line</code>，需要能辨认的表单边界用 <code>--field-line</code>。</li>
+<li>主操作用 <code>--accent</code> 搭配 <code>--ui-on-accent</code>；轻量分组、已选项分别用 <code>--ui-subtle</code>、<code>--ui-selected</code>。成功、警告、危险用 <code>--ui-success</code>、<code>--ui-warning</code>、<code>--ui-danger</code>，配文字或图标，不只靠颜色。怪物等级、触发期、冷却和 FATE 进度属于业务语义，不覆盖全站变量。</li>
+<li>正文 16px、行高 1.6；常规控件 14px，辅助文字 13px，一级页签比筛选项醒目。表格计时用等宽数字。间距以 4px 为单位，控件内留 8–12px，操作组间留 16–24px。</li>
+<li>小型、常规、大型控件高度为 32、38、44px，圆角为 6、8、10px，图标一般为 14、16、18px。触屏操作区至少 44px，可通过内边距扩展。小屏先换行、收紧组间距，不挤压触控区域。给长名称留出换行或查看全文的方式。</li>
+<li>沿用 <code>style.css</code> 的安全区域与内容容器。阴影用于区分面板或浮层，不层层叠加。优先用原生对话框顶层或组件的浮层容器，避免页面各自抬高层级。反馈用 <code>--ui-fast</code> 过渡颜色或透明度，减少动态效果时立即切换。</li>
+</ul>
+<h3 id="如何选择组件">如何选择组件<a class="headerlink" href="#如何选择组件" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>意图</th>
+<th>交互约定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>切换网址</td>
+<td>用导航链接，当前页靠下划线和 <code>aria-current</code> 标识。保留地址、历史与新标签页操作。</td>
+</tr>
+<tr>
+<td>切换同页内容</td>
+<td>互斥内容面板使用带方向键操作的 Tabs。只筛选当前列表时使用按钮组和 <code>aria-pressed</code>，不要伪装成页面导航。</td>
+</tr>
+<tr>
+<td>执行操作</td>
+<td>用按钮。普通操作描边，次要操作弱化；主要提交才使用实心强调。图标按钮提供可访问名称，提交中防止重复执行。</td>
+</tr>
+<tr>
+<td>设置值</td>
+<td>单项枚举选择用 Select，互斥选项用单选，多选及部分选中用复选框，即时开关需要能读出状态。搜索框提供标签与清空操作，清空后焦点回到输入框。</td>
+</tr>
+<tr>
+<td>提示与确认</td>
+<td>错误就近说明如何恢复；轻量成功提示不抢焦点。危险操作明确说明对象和后果。弹窗关闭后把焦点交还给触发控件。</td>
+</tr>
+</tbody>
+</table>
+<p>在 <code>frontend/src/components/ui/</code> 按真实用例增补通用组件，以原生 HTML 和 CSS 为主，复杂交互可参考 shadcn/ui 并使用 Radix，保留来源和许可。组件自带局部样式，不绑定接口、选服、账号或订阅规则；路由负责数据和布局。新增变体前先确认现有组件不能表达，避免为单页复制一套控件或引入全局选择器。</p>
+<h3 id="共用控件约定">共用控件约定<a class="headerlink" href="#共用控件约定" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>Button</code> 默认不提交表单，提交操作要写 <code>type="submit"</code>。纯图标操作用 <code>IconButton</code> 并提供可访问名称。邀请、登录等需要跳转的操作仍是链接，用 <code>data-slot="button"</code> 和 <code>data-variant</code> 共享按钮外观，不把链接放进按钮。</li>
+<li><code>Input</code>、<code>Textarea</code> 和 <code>Checkbox</code> 保留原生表单属性。单个页面只让一个 <code>SearchField</code> 监听 <code>/</code>；弹窗和并排搜索框可传 <code>shortcut={false}</code>。<code>onClear</code> 会替代默认清空行为，适合还要重置搜索范围的场景。</li>
+<li><code>NavigationTabs</code> 按路径判断当前页；仅查询参数不同的入口要明确传入 <code>current</code>。<code>ToggleGroup</code> 用于当前列表的互斥筛选。<code>Pagination</code> 从第 1 页开始计数，接口的偏移量在路由中换算；游标列表仍用「加载更多」。</li>
+<li>使用 <code>useConfirm</code> 时在操作所在的组件中渲染返回的确认框。文案写清对象与不可撤销的后果，不展示完整密钥。仅确认后执行操作；等待期间若目标或权限变化，不能把原来的确认套用到新对象。</li>
+</ul>
+<p>每次迁移用键盘和触摸验证默认、悬停、按下、焦点、选中、禁用、等待和错误状态。检查明暗两套主题、小屏和长文本、空数据、返回与刷新。时钟还要验证多窗口下导航不会更改订阅、打断监听或重复通知。</p>
 <h2 id="选择开发入口">选择开发入口<a class="headerlink" href="#选择开发入口" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
