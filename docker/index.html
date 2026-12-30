@@ -787,6 +787,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#图库审核" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        图库审核
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#私有暂存与动图" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        私有暂存与动图
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#特殊-fate" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2030,6 +2052,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#图库审核" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        图库审核
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#私有暂存与动图" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        私有暂存与动图
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#特殊-fate" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2395,6 +2439,7 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
   或 <code>WEB_NET.6:8001</code>（可选绿，各自独占地址），
   仅信任 <code>WEB_NET.1</code>。宿主必须隔离非受信进程，确认 Caddy 来源确为该网关，覆盖来访转发头；
   按原站点保留旧回调和受保护路由，核对登录门禁、图库 GET 与写操作的分流，禁止匿名回退。</li>
+<li>图库使用独立的固定出口：<code>GROUP_NET</code> 下 <code>.2/.6</code>（蓝/绿 API）经 <code>gallery-egress</code> 的 <code>.5:443</code> 到 <code>s.ee:443</code> 发布，经 <code>gallery-cdn</code> 的 <code>.7:443</code> 到 <code>i.see.you:443</code> 校验动图。TLS 由 API 直接校验。两个出口都只接 <code>graph</code> 和 <code>egress-out</code>，不接数据库、不传入图床密钥。更新时先启动出口，再重建 API 使主机映射生效。</li>
 <li><code>egress</code> 仅连接九个内部目的网和独立外联网，不接数据库。<code>GROUP_NET</code> 下 <code>.2/.6</code>（蓝/绿）经 <code>.4</code> 到
   <code>graph.qq.com</code>；<code>.18/.22</code>（蓝/绿）及 <code>.19</code>（登记）经 <code>.21</code> 到 <code>api.bot.qq.com</code>。
   <code>PUSH_NET</code> 下发送器经 <code>.3/.20/.37/.54/.71</code> 分别到 <code>bots.qq.com</code>、<code>api.sgroup.qq.com</code>、
@@ -2520,6 +2565,13 @@ Bird 和 Sonar 的接收角色除写入历史外还需 <code>SELECT (id) ON hunt
 更新 <code>status, approved_at, updated_at</code>，读取 <code>mcp_usage_logs</code>，并对 <code>mcp_permissions</code>
 拥有 SELECT、INSERT、DELETE 和 UPDATE(tool)（用于行锁）。不要给 MCP 查询进程这些管理权限。
 在开放入口前用隔离申请验证审核、撤权和普通账号拒绝访问。</p>
+<h3 id="图库审核">图库审核<a class="headerlink" href="#图库审核" title="Permanent link">&para;</a></h3>
+<p>升级前备份数据库，暂停投稿、批量导入及旧版网站和 MCP 的图库访问。迁移至 <code>0024</code> 时，已有图片标记为历史免审，之后写入的图片默认待审。同步更新 API、MCP 和前端后再开放访问；旧版查询不识别审核状态，不能混用或单独回退到旧版。降级会丢失审核状态和审核记录。</p>
+<p>分权部署时，网站数据库角色需读取及更新 <code>gallery_images</code> 的审核字段、锁定投稿人对应的 <code>users</code> 行、读写 <code>gallery_upload_bans</code>，并能读取审核记录、写入 <code>gallery_review_logs</code> 和 <code>gallery_ban_logs</code>、使用对应 ID 序列。MCP 只需增加对 <code>gallery_images.review_status</code> 的读取权限，不授予审核日志或禁投列表访问权。请先确认至少有一个可登录的管理员，再开放投稿。</p>
+<h3 id="私有暂存与动图">私有暂存与动图<a class="headerlink" href="#私有暂存与动图" title="Permanent link">&para;</a></h3>
+<p>从 <code>0024</code> 升级到 <code>0025</code> 前暂停投稿和审核，备份数据库并验证恢复。原有外链保持不变，不会变为私有。新投稿的静态原图和 GIF 动图私有存入 PostgreSQL。全站限 100 张、100 MiB，两者先到为准，另需为 WAL、备份和数据库维护预留空间。备份含未公开文件，请限制访问并按保留策略清理。已产生私有数据后不要直接降级。</p>
+<p>网站数据库角色需能读写 <code>gallery_pending_files</code>、写入和清理 <code>gallery_upload_attempts</code>、使用其 ID 序列，且可更新 <code>gallery_images.url</code>、读取并写入图片尺寸、帧数和时长。MCP 仅额外读取 <code>gallery_images.frame_count</code>。私有预览 <code>/api/image/{id}/preview</code> 仅走登录站点，禁止 CDN 和代理缓存。</p>
+<p>发布由 API 后台任务处理，审核通过后最多并发发布三张。过期清理每小时运行；发布失败仍占用容量，请在管理中心核对失败原因后重试或驳回。升级时用隔离账号验证私有预览、审核队列、发布和图片检索，确保未审核图片不出站。</p>
 <h3 id="特殊-fate">特殊 FATE<a class="headerlink" href="#特殊-fate" title="Permanent link">&para;</a></h3>
 <p>登录后从狩猎时钟切换到「特殊 FATE」。首次打开时自动沿用狩猎选服，之后两页分别保存选服和筛选。
 特殊 FATE 默认不通知。两类通知共用设备和通知方式，单独开关。查看历史或切换排序不改变订阅。
