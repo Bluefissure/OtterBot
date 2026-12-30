@@ -98,10 +98,10 @@ class GalleryTools(unittest.IsolatedAsyncioTestCase):
         engine = self.engine
         with engine.begin() as db:
             db.execute(insert(GalleryImage).values(
-                id=5, category='动画', url='https://i.see.you/clip.webp', review_status='approved', frame_count=2))
+                id=5, category='动画', url='https://i.see.you/clip.gif', review_status='approved', frame_count=2))
         body = BytesIO()
         first, second = (Image.new('RGB', (10, 8), color) for color in ('red', 'blue'))
-        first.save(body, 'WEBP', save_all=True, append_images=[second], duration=100, lossless=True)
+        first.save(body, 'GIF', save_all=True, append_images=[second], duration=100)
         self.send.return_value = httpx.Response(200, stream=httpx.ByteStream(body.getvalue()))
         result = await self.call('gallery_image', {'image_id': 5, 'include_image': True})
         self.assertTrue(result.structured_content['is_animated'])

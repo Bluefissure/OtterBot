@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from backend.config import see_api_key
 from backend.database import session_scope
 from backend.gallery import GalleryImage, GalleryPendingFile, GalleryUploadAttempt
+from backend.gallery_media import media_type
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 2
@@ -35,9 +36,6 @@ class _Job:
     animated: bool
     retry: bool
 
-    @property
-    def filename(self) -> str:
-        return self.sha256[:24] + '.webp'
 
 
 class _PublishError(Exception):
@@ -62,7 +60,7 @@ def _accepted(data: dict, *, legacy: bool = False) -> bool:
     return type(data['code']) is int and data['code'] in (200, 0) and data.get('success') is not False
 
 
-async def _lookup(client: httpx.AsyncClient, headers: dict[str, str], job: _Job) -> str | None:
+async def _lookup(client: httpx.AsyncClient, headers: dict[str, str], filename: str) -> str | None:
     result = await client.get('https://s.ee/api/v1/files', headers=headers, params={'page': 1})
     try:
         data = result.json()
@@ -71,7 +69,7 @@ async def _lookup(client: httpx.AsyncClient, headers: dict[str, str], job: _Job)
     if not (result.is_success and isinstance(data, dict) and _accepted(data) and isinstance(data.get('data'), list)):
         raise _PublishError(UNCERTAIN)
     for item in data['data']:
-        if isinstance(item, dict) and item.get('filename') == job.filename:
+        if isinstance(item, dict) and item.get('filename') == filename:
             return _url(item.get('url'))
     return None
 
@@ -126,20 +124,22 @@ async def _publish(engine: Engine, client: httpx.AsyncClient, job: _Job) -> str:
     if not key:
         raise _PublishError('尚未配置图床密钥，请联系管理员。')
     headers = {'Authorization': key.get_secret_value()}
-    url = await _lookup(client, headers, job) if job.retry else None
+    content = await asyncio.to_thread(_content, engine, job)
+    if content is None:
+        raise _PublishError('发布任务已失效。')
+    mime = media_type(content)
+    filename = job.sha256[:24] + '.' + mime.split('/')[1]
+    url = await _lookup(client, headers, filename) if job.retry else None
     if url is None:
-        content = await asyncio.to_thread(_content, engine, job)
-        if content is None:
-            raise _PublishError('发布任务已失效。')
         try:
             result = await client.post('https://s.ee/api/v1/file/upload', headers=headers,
-                                       files={'file': (job.filename, content, 'image/webp')})
+                                       files={'file': (filename, content, mime)})
         except httpx.HTTPError:
             url = None
         else:
             url = _uploaded(result)
         if url is None:
-            url = await _lookup(client, headers, job)
+            url = await _lookup(client, headers, filename)
             if url is None:
                 raise _PublishError(UNCERTAIN)
     if job.animated:

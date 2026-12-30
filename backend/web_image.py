@@ -16,7 +16,7 @@ from backend.gallery import (
     MAX_OWNER_PENDING, MAX_PENDING, MAX_PENDING_BYTES, GalleryImage, GalleryPendingFile,
     GalleryUploadAttempt, GalleryUploadBan, ReviewStatus,
 )
-from backend.gallery_media import LIMIT, MAX_FRAMES, convert, frame
+from backend.gallery_media import LIMIT, MAX_FRAMES, convert, frame, media_type
 from backend.gallery_query import Shuffle, gallery_page, shuffled_page, storage_usage
 from backend.identity import User
 from backend.web_account import require_origin, require_user
@@ -165,7 +165,9 @@ def _preview(request: Request, image_id: int, index: int | None, user_id: UUID):
         content = session.scalar(query)
     if content is None:
         raise HTTPException(404, "图片不存在或无权访问。", headers=PRIVATE)
-    return Response(content if index is None else frame(content, index), media_type="image/webp", headers=PRIVATE)
+    if index is not None:
+        content = frame(content, index)
+    return Response(content, media_type=media_type(content), headers=PRIVATE)
 
 
 @router.delete("/{image_id}", dependencies=[Depends(require_origin)], status_code=204)

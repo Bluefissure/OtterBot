@@ -69,7 +69,7 @@ function Animation({ photo, url }: MediaProps & { url: string }) {
       if (!response.ok) throw new Error('预览不可用')
       const data = await response.arrayBuffer()
       if (controller.signal.aborted) return
-      source = new ImageDecoder({ type: 'image/webp', data })
+      source = new ImageDecoder({ type: 'image/gif', data })
       await source.tracks.ready
       if (!controller.signal.aborted) setDecoder(source)
     }

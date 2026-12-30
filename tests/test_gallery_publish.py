@@ -89,7 +89,13 @@ class GalleryWorkerTests(unittest.IsolatedAsyncioTestCase):
             db.execute(DropSchema(schema, cascade=True))
 
     def enqueue(self, image_id, *, status='publishing', expired=False, frames=1):
-        content = f'private media {image_id}'.encode()
+        out = BytesIO()
+        first = Image.new('RGB', (4, 4), (image_id, 0, 0))
+        if frames > 1:
+            first.save(out, 'GIF', save_all=True, append_images=[Image.new('RGB', (4, 4), 'blue')], duration=100)
+        else:
+            first.save(out, 'WEBP', lossless=True)
+        content = out.getvalue()
         with self.engine.begin() as db:
             db.execute(insert(GalleryImage).values(id=image_id, category='sky', review_status=status,
                                                    frame_count=frames, reviewed_by=uuid4()))
@@ -195,7 +201,7 @@ class GalleryWorkerTests(unittest.IsolatedAsyncioTestCase):
             files = []
             await worker._deliver(self.engine, client, first)
             self.assertEqual(calls, ['s.ee', 's.ee'])
-            files.append({'filename': second.filename, 'url': URL})
+            files.append({'filename': second.sha256[:24] + '.gif', 'url': URL})
             await worker._deliver(self.engine, client, second)
             self.assertEqual(calls[-1], 'i.see.you')
         for i, content in enumerate(contents, 1):

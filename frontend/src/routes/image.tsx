@@ -392,13 +392,14 @@ export default function ImageGallery() {
             remove={() => void change(`${api}/${photo.id}`, { method: 'DELETE' })} />}
         </div>
       </> : <form className="ig-upload" key={`${revision}:${category}`} onSubmit={upload}>
-        <label>选择图片<Input name="file" type="file" required accept="image/jpeg,image/png,image/apng,image/gif,image/webp,.apng" aria-describedby="ig-formats" /></label>
-        <small id="ig-formats">JPG、PNG、GIF、WebP 或 APNG，原图和转换后的 WebP 均不能超过 8 MiB。</small>
-        <small>静图最多 1600 万像素。动图每帧画布最多 100 万像素，最多 150 帧，合计不超过 2000 万像素，单次播放不超过 15 秒。</small>
+        <label>选择图片<Input name="file" type="file" required accept="image/jpeg,image/png,image/gif,image/webp" aria-describedby="ig-formats" /></label>
+        <small id="ig-formats">静图支持 JPG、PNG、WebP 和 GIF，保留原格式。动图仅支持 GIF。文件大小不能超过 8 MiB。</small>
+        <small>静图最多 1600 万像素。GIF 单轮最多 20 秒。超过每帧 250 万像素、合计 1 亿像素或 300 帧时，自动等比缩小或降帧，保留时长。</small>
+        <small>自动压缩支持最多 600 帧、每帧 500 万像素、合计 2 亿像素。超过这些限制请先自行压缩。</small>
         <label>分类名称<Input name="category" type="text" required maxLength={32} defaultValue={category}
           placeholder="输入已有分类或新建分类" /></label>
         <p>每人每分钟最多上传 5 次，本站最多为每人暂存 10 张图片。全站暂存上限为 100 张、100 MiB，请勿重复上传。</p>
-        <p id="ig-privacy">本站会去除元数据并转为 WebP，审核前仅你和管理员可见。驳回、撤回或待审核满 7 天后，本站会清理文件。审核通过后才会上传至 S.EE 并公开，移出图库不会删除图床外链。</p>
+        <p id="ig-privacy">暂存前会清除拍摄地点、设备等常见元数据，请自行遮挡画面中的隐私信息。审核前仅你和管理员可见。驳回、撤回或待审核满 7 天后，本站会清理文件。审核通过后才会上传至 S.EE 并公开，移出图库不会删除图床外链。</p>
         <Checkbox name="public" required aria-describedby="ig-privacy">我有权分享并同意审核通过后公开此图片</Checkbox>
         <Button type="submit" variant="primary" disabled={busy || !canUpload}>{busy ? '正在上传…' : '确认上传'}</Button>
       </form>}

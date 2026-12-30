@@ -22,7 +22,7 @@ MAX_BYTES = 8 * 1024 * 1024
 
 
 def _preview(body: BytesIO) -> types.ImageContent:
-    with Image.open(body, formats=('JPEG', 'PNG', 'WEBP')) as image:
+    with Image.open(body, formats=('JPEG', 'PNG', 'WEBP', 'GIF')) as image:
         if image.width * image.height > 16_000_000:
             raise ValueError
         image.thumbnail((1280, 1280))

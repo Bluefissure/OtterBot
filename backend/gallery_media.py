@@ -1,15 +1,16 @@
+import re
 import struct
-from collections.abc import Iterator
 from dataclasses import dataclass
-from fractions import Fraction
 from io import BytesIO
 from zlib import crc32
 
 from fastapi import HTTPException
-from PIL import Image, ImageOps, PngImagePlugin, WebPImagePlugin
+from PIL import GifImagePlugin, Image, WebPImagePlugin
 
 LIMIT = 8 * 1024 * 1024
-MAX_FRAMES = 150
+MAX_FRAMES = 300
+MAX_PIXELS = 2_500_000
+TOTAL_PIXELS = 100_000_000
 INVALID = "图片损坏或格式不支持，请使用 JPG、PNG、GIF 或 WebP。"
 
 
@@ -26,29 +27,36 @@ def _check_size(width: int, height: int, count: int = 1) -> None:
     pixels = width * height
     if not pixels or max(width, height) > 16383:
         raise HTTPException(422, "图片宽高须为 1 至 16383 像素。")
-    if count > MAX_FRAMES:
-        raise HTTPException(422, "动图不能超过 150 帧。")
+    # Even discarded frames must be decoded to apply disposal and partial updates.
     if count > 1:
-        if pixels > 1_000_000 or pixels * count > 20_000_000:
-            raise HTTPException(422, "动图每帧不能超过 100 万像素，总计不能超过 2000 万像素。")
+        if count > 600 or pixels > 5_000_000 or pixels * count > 200_000_000:
+            raise HTTPException(422, "动图超出自动压缩范围（600 帧、每帧 500 万像素、总计 2 亿像素），请先压缩。")
     elif pixels > 16_000_000:
         raise HTTPException(422, "静态图片不能超过 1600 万像素。")
 
 
 # Inspect animation headers before Pillow allocates canvases or decodes any frames.
 # GIF can enlarge its logical screen (and allocate disposal buffers) even on open.
-def _gif(data: memoryview) -> list[int]:
+def _gif(data: memoryview) -> tuple[list[int], bytes | None]:
     width, height, flags = struct.unpack_from("<HHB", data, 6)
     _check_size(width, height)
     pos = 13 + (3 << ((flags & 7) + 1) if flags & 128 else 0)
     delays = []
-    delay = 100  # No graphic control extension: use the browser playback default.
+    delay = 100
+    clean = BytesIO()
+    keep = 0
     while data[pos] != 0x3B:
-        if data[pos] == 0x21:  # Extension
+        start = pos
+        strip = False
+        if data[pos] == 0x21:
             if data[pos + 1] == 0xF9:
                 if data[pos + 2] != 4 or data[pos + 7] != 0:
                     raise ValueError
                 delay = struct.unpack_from("<H", data, pos + 4)[0] * 10
+            else:
+                # Preserve only standard looping instructions, not comments or application metadata.
+                strip = not (data[pos:pos + 16] == b"\x21\xff\x0bNETSCAPE2.0\x03\x01"
+                             and data[pos + 18] == 0)
             pos += 2
         elif data[pos] == 0x2C:  # Image descriptor, optional palette, LZW code size
             x, y, w, h, flags = struct.unpack_from("<HHHHB", data, pos + 1)
@@ -63,187 +71,220 @@ def _gif(data: memoryview) -> list[int]:
         while length := data[pos]:
             pos += 1 + length
         pos += 1
+        if strip:
+            clean.write(data[keep:start])
+            keep = pos
     if not delays:
         raise ValueError
-    return delays
+    if keep or pos + 1 != len(data):
+        clean.write(data[keep:pos + 1])
+        return delays, clean.getvalue()
+    return delays, None
 
 
-def _png(data: memoryview) -> list[Fraction]:
-    width, height = struct.unpack_from(">II", data, 16)
-    _check_size(width, height)
-    count = 0
-    delays = []
-    pos = 8
-    while True:
-        length, kind = struct.unpack_from(">I4s", data, pos)
-        start = pos + 8
-        end = start + length
-        if struct.unpack_from(">I", data, end)[0] != crc32(data[pos + 4:end]):
-            raise ValueError
-        if kind == b"IHDR":
-            if pos != 8 or length != 13:
-                raise ValueError
-        elif kind == b"acTL":
-            if count or length != 8:
-                raise ValueError
-            count = struct.unpack_from(">I", data, start)[0]
-            if not count:
-                raise ValueError
-            _check_size(width, height, count)
-        elif kind == b"fcTL":
-            if length != 26 or len(delays) >= count:
-                raise ValueError
-            w, h, x, y, num, den, dispose, blend = struct.unpack_from(">IIIIHHBB", data, start + 4)
-            if not w or not h or x + w > width or y + h > height:
-                raise ValueError
-            if dispose > 2 or blend > 1:
-                raise ValueError
-            delays.append(Fraction(1000 * num, den or 100))
-        elif kind == b"IEND":
-            if len(delays) != count:
-                raise ValueError
-            return delays
-        pos = end + 4
+def media_type(content: bytes) -> str:
+    if content.startswith(b"GIF"):
+        return "image/gif"
+    if content.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if content.startswith(b"\x89PNG"):
+        return "image/png"
+    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        return "image/webp"
+    raise ValueError("Unknown gallery file format")
 
 
-def _webp(data: memoryview) -> list[int]:
-    # Pillow 13's WebP decoder allocates the canvas inside Image.open().
-    size = WebPImagePlugin._get_size(bytes(data[:30]))
-    if not size or struct.unpack_from("<I", data, 4)[0] + 8 != len(data):
-        raise ValueError
-    _check_size(*size)
-    delays = []
-    pos = 12
-    while pos < len(data):
-        kind, length = struct.unpack_from("<4sI", data, pos)
-        if kind == b"ANMF":
-            if length < 16:
-                raise ValueError
-            delays.append(int.from_bytes(data[pos + 20:pos + 23], "little"))
-            _check_size(*size, len(delays))
-        pos += 8 + length + (length & 1)
-    if pos != len(data):
-        raise ValueError
-    return delays
-
-
-def _timing(body: BytesIO) -> list[int]:
-    with body.getbuffer() as data:
-        if len(data) > LIMIT:
-            raise HTTPException(413, "图片大小不能超过 8 MiB。")
-        if data[:6] in (b"GIF87a", b"GIF89a"):
-            delays = _gif(data)
-        elif data[:8] == b"\x89PNG\r\n\x1a\n":
-            delays = _png(data)
-        elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-            delays = _webp(data)
-        else:
-            return []
-    if len(delays) <= 1:
-        return []
-    # APNG delays can be rational. Round timestamps, not individual delays.
-    total = 0
-    times = [0]
-    for delay in delays:
-        total += delay
-        if total > 15_000:
-            raise HTTPException(422, "动图每轮播放不能超过 15 秒。")
-        times.append(round(total))
-    return times
-
-
-def _frames(source: Image.Image, first: int, count: int) -> Iterator[Image.Image]:
-    if not isinstance(source, PngImagePlugin.PngImageFile) or not source.is_animated:
+def _animation(source: Image.Image, delays: list[int], body: BytesIO) -> Media:
+    duration = sum(delays)
+    if duration > 20_000:
+        raise HTTPException(422, "动图每轮播放不能超过 20 秒。")
+    scale = min(1.0, (MAX_PIXELS / (source.width * source.height)) ** 0.5)
+    width, height = max(1, int(source.width * scale)), max(1, int(source.height * scale))
+    count = min(len(delays), MAX_FRAMES, TOTAL_PIXELS // (width * height))
+    if count == len(delays) and scale == 1:
+        # Validate every frame, but keep original palettes, disposal and compressed pixels.
         for index in range(count):
             source.seek(index)
-            source.load()  # GIF and WebP decoders apply disposal before the next frame.
-            yield source
-        return
+            source.load()
+        return Media(body.getvalue(), width, height, count, duration)
 
-    # The APNG poster isn't a playback frame or a background. Decode each patch
-    # without Pillow's masked paste (which also multiplies partial alpha).
-    canvas = Image.new("RGBA", source.size)
-    for index in range(first, first + count):
+    # Decode intervening frames for disposal. Only encode selected full canvases.
+    indices = [i * (len(delays) - 1) // (count - 1) for i in range(count)] + [len(delays)]
+    out = BytesIO()
+    for n, index in enumerate(indices[:-1]):
         source.seek(index)
-        blend = source.blend_op
-        source.blend_op = PngImagePlugin.Blend.OP_SOURCE
-        source.load()
-        box = source.info["bbox"]
-        patch = source.crop(box).convert("RGBA")
-        previous = canvas.crop(box) if source.dispose_op == PngImagePlugin.Disposal.OP_PREVIOUS else None
-        if blend == PngImagePlugin.Blend.OP_OVER:
-            canvas.alpha_composite(patch, box[:2])
+        rgba = source.convert("RGBA")
+        if rgba.size != (width, height):
+            rgba = rgba.resize((width, height), Image.Resampling.BILINEAR)
+        tile = rgba.convert("RGB").quantize(colors=255, method=Image.Quantize.FASTOCTREE)
+        tile.putpalette((tile.getpalette() or [])[:765] + [0, 0, 0])
+        tile.paste(255, mask=rgba.getchannel("A").point(lambda a: 255 if a < 128 else 0))
+        if not n:
+            header = {"background": 255, "transparency": 255}
+            if "loop" in source.info:
+                header["loop"] = source.info["loop"]
+            out.writelines(GifImagePlugin._get_global_header(tile, header))
+        GifImagePlugin._write_frame_data(out, tile, (0, 0), {
+            "duration": sum(delays[index:indices[n + 1]]), "disposal": 2,
+            "transparency": 255, "include_color_table": n > 0,
+        })
+        if out.tell() >= LIMIT:
+            raise HTTPException(413, "GIF 自动压缩后仍超过 8 MiB，请缩小尺寸或缩短时长。")
+    out.write(b";")
+    return Media(out.getvalue(), width, height, count, duration)
+
+
+# Skip escaped bytes and restart markers inside each JPEG scan, including progressive scans.
+_SCAN_END = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]")
+
+
+def _jpeg(data: bytes, orientation: bytes) -> bytes:
+    out = BytesIO()
+    pos = keep = 2
+    while True:
+        start = pos
+        if data[pos] != 255:
+            raise ValueError
+        while data[pos] == 255:
+            pos += 1
+        marker = data[pos]
+        pos += 1
+        if marker == 0xD9:
+            if keep == 2 and pos == len(data):
+                return data
+            out.write(memoryview(data)[keep:pos])
+            return b"\xff\xd8" + out.getvalue()
+        length = struct.unpack_from(">H", data, pos)[0]
+        end = pos + length
+        if length < 2 or end > len(data):
+            raise ValueError
+        # Keep ICC and decoder hints, but discard APP metadata, thumbnails and comments.
+        if marker == 0xFE or 0xE0 <= marker <= 0xEF:
+            payload = pos + 2
+            if marker == 0xE2 and data.startswith(b"ICC_PROFILE\0", payload, end):
+                pass
+            elif marker == 0xEE and length == 14 and data.startswith(b"Adobe", payload, end):
+                pass
+            elif marker == 0xE0 and length == 16 and data.startswith(b"JFIF\0", payload, end):
+                pass
+            else:
+                out.write(memoryview(data)[keep:start])
+                if orientation and marker == 0xE1 and data.startswith(b"Exif\0\0", payload, end):
+                    out.write(b"\xff\xe1" + struct.pack(">H", len(orientation) + 2) + orientation)
+                    orientation = b""
+                keep = end
+        pos = end
+        if marker == 0xDA:
+            match = _SCAN_END.search(data, pos)
+            if not match:
+                raise ValueError
+            pos = match.start()
+
+
+def _chunks(data: bytes, orientation: bytes, *, png: bool) -> bytes:
+    pos = 8 if png else 12
+    keep = 0
+    out = BytesIO()
+    while pos < len(data):
+        if png:
+            size, kind = struct.unpack_from(">I4s", data, pos)
+            end = pos + 12 + size
         else:
-            canvas.paste(patch, box)
-        yield canvas
-        if previous is not None:
-            canvas.paste(previous, box)
-        elif source.dispose_op == PngImagePlugin.Disposal.OP_BACKGROUND:
-            canvas.paste((0, 0, 0, 0), box)
-
-
-def _still(image: Image.Image, *, lossless: bool) -> bytes:
-    if image.mode not in ("RGB", "RGBA"):
-        image = image.convert("RGBA" if image.has_transparency_data else "RGB")
-    out = BytesIO()
-    image.save(out, "WEBP", lossless=lossless, quality=90, method=1 if lossless else 4,
-               exif=b"", icc_profile=b"", xmp=b"")
+            kind, size = struct.unpack_from("<4sI", data, pos)
+            end = pos + 8 + size + (size & 1)
+        if end > len(data):
+            raise ValueError
+        if png and kind == b"IEND":
+            pos = end
+            break
+        if kind in (b"eXIf", b"EXIF", b"XMP ", b"tEXt", b"zTXt", b"iTXt", b"tIME"):
+            out.write(memoryview(data)[keep:pos])
+            keep = end
+        pos = end
+    if not keep and pos == len(data) and not orientation:
+        return data
+    if png:
+        if data[pos - 8:pos - 4] != b"IEND":
+            raise ValueError
+        out.write(memoryview(data)[keep:pos])
+        if not orientation:
+            return out.getvalue()
+        # Put the replacement eXIf immediately after IHDR, before compressed pixels.
+        tiff = orientation[6:]
+        chunk = struct.pack(">I", len(tiff)) + b"eXIf" + tiff
+        content = out.getvalue()
+        return content[:33] + chunk + struct.pack(">I", crc32(chunk[4:])) + content[33:]
+    out.write(memoryview(data)[keep:pos])
+    if orientation:
+        out.write(struct.pack("<4sI", b"EXIF", len(orientation)) + orientation)
+    if data[12:16] == b"VP8X":
+        out.seek(20)
+        out.write(bytes([(data[20] & ~0x0C) | (8 if orientation else 0)]))
+    with out.getbuffer() as buf:
+        struct.pack_into("<I", buf, 4, len(buf) - 8)
     return out.getvalue()
 
 
-def _animate(source: Image.Image, first: int, times: list[int]) -> bytes:
-    loop = source.info.get("loop", 1)
-    # Netscape GIF counts repeats after the initial play. WebP counts plays.
-    if source.format == "GIF" and source.info.get("loop"):
-        loop += 1
-    if loop > 65535:
-        raise HTTPException(422, "动图循环次数不能超过 65535。")
-    # Mux independent full-canvas VP8L frames. Pillow's save_all encoder can
-    # merge identical frames, invalidating the reviewer's frame indices.
-    size = (source.width - 1).to_bytes(3, "little") + (source.height - 1).to_bytes(3, "little")
-    out = BytesIO()
-    out.write(b"RIFF\0\0\0\0WEBP")
-    out.write(struct.pack("<4sII", b"VP8X", 10, 0x12) + size)  # alpha + animation
-    out.write(struct.pack("<4sIIH", b"ANIM", 6, 0, loop))
-    for i, image in enumerate(_frames(source, first, len(times) - 1)):
-        payload = memoryview(_still(image, lossless=True))[12:]
-        duration = times[i + 1] - times[i]
-        out.write(struct.pack("<4sI", b"ANMF", 16 + len(payload)))
-        out.write(bytes(6) + size + duration.to_bytes(3, "little") + b"\x02")  # replace, no blend
-        out.write(payload)
-        if out.tell() > LIMIT:
-            raise HTTPException(413, "转换后的图片不能超过 8 MiB。")
-    riff_size = out.tell() - 8
-    out.seek(4)
-    out.write(struct.pack("<I", riff_size))
-    return out.getvalue()
+def _private_static(source: Image.Image, data: bytes) -> Media:
+    width, height = source.size
+    direction = source.getexif().get(274)
+    orientation = b""
+    if isinstance(direction, int) and 2 <= direction <= 8:
+        exif = Image.Exif()
+        exif[274] = direction
+        orientation = exif.tobytes()
+        if direction >= 5:
+            width, height = height, width
+    if source.format == "JPEG":
+        data = _jpeg(data, orientation)
+    elif source.format in ("PNG", "WEBP"):
+        data = _chunks(data, orientation, png=source.format == "PNG")
+    if len(data) > LIMIT:
+        raise HTTPException(413, "处理后的图片不能超过 8 MiB。")
+    return Media(data, width, height, 1, 0)
 
 
 def convert(body: BytesIO) -> Media:
     try:
-        times = _timing(body)
-        count = len(times) - 1 if times else 1
+        delays = []
+        cleaned = None
+        with body.getbuffer() as data:
+            if len(data) > LIMIT:
+                raise HTTPException(413, "图片大小不能超过 8 MiB。")
+            if data[:6] in (b"GIF87a", b"GIF89a"):
+                delays, cleaned = _gif(data)
+            elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+                size = WebPImagePlugin._get_size(bytes(data[:30]))
+                if not size or struct.unpack_from("<I", data, 4)[0] + 8 != len(data):
+                    raise ValueError
+                _check_size(*size)
+                if data[12:16] == b"VP8X" and data[20] & 2:
+                    raise HTTPException(422, "动图仅支持 GIF，不支持动态 WebP。")
+        if cleaned is not None:
+            body = BytesIO(cleaned)
         with Image.open(body, formats=("JPEG", "PNG", "GIF", "WEBP")) as source:
-            first = int(getattr(source, "default_image", False))
-            _check_size(*source.size, count)
-            if getattr(source, "n_frames", 1) != count + first:
+            if source.format == "PNG" and getattr(source, "custom_mimetype", None) == "image/apng":
+                raise HTTPException(422, "动图仅支持 GIF，不支持 APNG。")
+            if getattr(source, "n_frames", 1) != (len(delays) or 1):
                 raise ValueError
-            if times:
-                return Media(_animate(source, first, times), *source.size, count, times[-1])
-            image = next(_frames(source, first, 1))
-            ImageOps.exif_transpose(image, in_place=True)
-            content = _still(image, lossless=False)
-            if len(content) > LIMIT:
-                raise HTTPException(413, "转换后的图片不能超过 8 MiB。")
-            return Media(content, *image.size, 1, 0)
+            _check_size(*source.size, len(delays) or 1)
+            if len(delays) > 1:
+                return _animation(source, delays, body)
+            source.load()
+            return _private_static(source, body.getvalue())
     except (OSError, ValueError, SyntaxError, EOFError, IndexError, KeyError, OverflowError,
             struct.error, Image.DecompressionBombError):
         raise HTTPException(422, INVALID) from None
 
 
 def frame(content: bytes, index: int) -> bytes:
-    with Image.open(BytesIO(content), formats=("WEBP",)) as source:
-        if not 0 <= index < getattr(source, "n_frames", 1):
+    with Image.open(BytesIO(content), formats=("GIF", "WEBP", "JPEG", "PNG")) as source:
+        count = getattr(source, "n_frames", 1)
+        if not 0 <= index < count:
             raise HTTPException(404, "图片帧不存在。")
+        if count == 1:
+            return content
         source.seek(index)
-        return _still(source, lossless=True)
+        out = BytesIO()
+        source.convert("RGBA").save(out, "PNG", compress_level=1)
+        return out.getvalue()

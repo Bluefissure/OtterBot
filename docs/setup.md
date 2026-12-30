@@ -166,7 +166,7 @@ admin list-keys "$CLIENT_ID"
 搜索、随机和按 ID 查询均只返回历史免审或审核通过的图片。待审核和驳回的图片按 ID 查询时与不存在的图片相同。
 预览需 HTTPS 直连 `i.see.you`、`cdn.sa.net`、`s2.loli.net` 或 `i`、`vip1`、`vip2` 的
 `loli.io` / `loli.net` 图床，不跟随跳转。只解码不超过 8 MiB、1600 万像素的 JPEG、PNG、
-WebP，最长边缩至 1280 像素以内。动图投稿带 `is_animated` 和 `frame_count`，MCP 只预览首帧，不能据此判断整段内容是否安全。
+WebP 和 GIF，最长边缩至 1280 像素以内。动图投稿带 `is_animated` 和 `frame_count`，MCP 只预览首帧，不能据此判断整段内容是否安全。
 
 标准、合作、内部应用每分钟分别 30、120、600 点，每个 UTC 日分别 2000、20000、100000 点，
 并发分别 3、10、30。Redis 不可用时拒绝工具调用。审计只记录应用、工具、状态、时间与耗时。

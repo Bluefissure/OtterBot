@@ -258,13 +258,11 @@ class GalleryTests(unittest.TestCase):
         self.assertIsNone(item['publish_error'])
         preview = self.client.get(item['url'])
         self.assertEqual(preview.status_code, 200)
-        self.assertEqual(preview.headers['Content-Type'], 'image/webp')
+        self.assertEqual(preview.headers['Content-Type'], 'image/jpeg')
+        self.assertNotIn(b'private name', preview.content)
         self.assertIn('private', preview.headers['Cache-Control'])
         self.assertIn('no-store', preview.headers['Cache-Control'])
         self.assertEqual(item['size_bytes'], len(preview.content))
-        with Image.open(BytesIO(preview.content)) as photo:
-            self.assertEqual(photo.format, 'WEBP')
-            self.assertFalse(photo.getexif())
         with self.engine.connect() as db:
             self.assertIsNone(db.execute(select(GalleryImage.url)).scalar_one())
             file = db.execute(select(GalleryPendingFile, GalleryPendingFile.content)).one()
@@ -286,18 +284,21 @@ class GalleryTests(unittest.TestCase):
         self.assertTrue(item['is_animated'])
         self.assertEqual((item['frame_count'], item['duration_ms']), (2, 300))
         url = item['url']
-        with Image.open(BytesIO(self.client.get(url).content)) as animation:
+        preview = self.client.get(url)
+        self.assertEqual(preview.headers['Content-Type'], 'image/gif')
+        self.assertEqual(preview.content, source.getvalue())
+        with Image.open(BytesIO(preview.content)) as animation:
             self.assertEqual(getattr(animation, 'n_frames', 1), 2)
             for index in range(2):
                 frame = self.client.get(url, params={'frame': index})
                 self.assertEqual(frame.status_code, 200)
                 self.assertIn('no-store', frame.headers['Cache-Control'])
                 with Image.open(BytesIO(frame.content)) as still:
-                    self.assertEqual((still.format, getattr(still, 'n_frames', 1)), ('WEBP', 1))
+                    self.assertEqual((still.format, getattr(still, 'n_frames', 1)), ('PNG', 1))
                     animation.seek(index)
                     self.assertEqual(still.convert('RGBA').tobytes(), animation.convert('RGBA').tobytes())
         self.assertEqual(self.client.get(url + '?frame=2').status_code, 404)
-        for index in (-1, 150):
+        for index in (-1, 300):
             self.assertEqual(self.client.get(url, params={'frame': index}).status_code, 422)
         self.app.dependency_overrides.clear()
         self.assertEqual(self.client.get(url).status_code, 401)
@@ -315,12 +316,9 @@ class GalleryTests(unittest.TestCase):
             self.assertIsNone(db.scalar(select(GalleryPendingFile.image_id)))
         self.assertEqual(self.client.post(self.path, content=source.getvalue()).status_code, 201)
 
-    def test_duplicate_is_based_on_converted_bytes(self):
+    def test_duplicate_is_based_on_stored_bytes(self):
         self.assertEqual(self.client.post(self.path, content=png()).status_code, 201)
-        # Different encoding and category, same pixels.
-        source = BytesIO()
-        Image.new('RGB', (10, 8)).save(source, 'PNG', compress_level=0)
-        self.assertEqual(self.client.post(self.path.replace('sky', 'sea'), content=source.getvalue()).status_code, 409)
+        self.assertEqual(self.client.post(self.path.replace('sky', 'sea'), content=png()).status_code, 409)
         mine = self.client.get('/api/image?mine=true').json()['items']
         self.assertEqual([i['category'] for i in mine], ['sky'])
 
