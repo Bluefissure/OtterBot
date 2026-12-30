@@ -70,6 +70,11 @@ class PushGroupTests(unittest.TestCase):
             with self.assertRaises(push_group.PushError) as rejected:
                 push.send(push.group_id("test"), text="test")
             self.assertNotIsInstance(rejected.exception, TimeoutError)
+            send.return_value = _response(429, {})
+            send.return_value.headers["Retry-After"] = "27"
+            with self.assertRaises(push_group.PushError) as limited:
+                push.send(push.group_id("test"), text="test")
+            self.assertEqual((limited.exception.status, limited.exception.retry_after), (429, 27))
             send.side_effect = requests.Timeout()
             with self.assertRaises(TimeoutError):
                 push.send(push.group_id("test"), text="test")

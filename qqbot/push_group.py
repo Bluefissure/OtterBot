@@ -3,6 +3,8 @@ import os
 import re
 import sys
 from base64 import b64encode
+from email.utils import parsedate_to_datetime
+from time import time
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -23,7 +25,19 @@ _CACHE_FILE = re.compile(r"[0-9a-f]{64}\.(?:png|jpe?g)")
 
 
 class PushError(Exception):
-    pass
+    status: int | None = None
+    retry_after: float | None = None
+
+
+def _retry_after(value):
+    if not value:
+        return None
+    try:
+        if value.isascii() and value.isdigit():
+            return float(int(value))
+        return max(0, parsedate_to_datetime(value).timestamp() - time())
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
 
 
 class UncertainPushError(PushError, TimeoutError):
@@ -168,6 +182,8 @@ class GroupPush:
             return _response_field(response, "id", "QQ 群推送")
         except PushError as exc:
             if 400 <= response.status_code < 500 and response.status_code != 408:
+                exc.status = response.status_code
+                exc.retry_after = _retry_after(response.headers.get("Retry-After"))
                 raise
             raise UncertainPushError(str(exc)) from None
 

@@ -1,5 +1,6 @@
 import os
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -7,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event, insert
 
-from backend import identity, web_admin
+from backend import identity, push_guard, push_jobs, traffic, web_admin
 from backend.config import Settings
 from backend.database import Base, make_engine
 from backend.mcp_registry import (
@@ -47,6 +48,39 @@ class AdminTests(unittest.TestCase):
                 self.assertEqual(self.client.post(self.path + action, json=body).status_code, code)
             self.app.dependency_overrides.clear()
 
+    def test_protection_access_and_scope(self):
+        path = '/api/admin/protection'
+        change = {'scope': 'web', 'paused': True}
+        self.assertEqual(self.client.post(path, json=change, headers={'Origin': 'https://other.test'}).status_code, 403)
+        for invalid in ({'scope': 'test'}, {'scope': 'apple'}, {'paused': 'false'}, {'actor': str(self.owner)}):
+            self.assertEqual(self.client.post(path, json=change | invalid).status_code, 422)
+        self.roles.return_value = []
+        for status in (403, 401):
+            self.assertEqual(self.client.get(path).status_code, status)
+            self.assertEqual(self.client.post(path, json=change).status_code, status)
+            self.app.dependency_overrides.clear()
+
+    def test_release_cooldown(self):
+        self.enterContext(patch.object(traffic, '_traffic', traffic._Traffic('observe')))
+        self.enterContext(patch.object(traffic, 'monotonic', return_value=90.0))
+        for _ in range(17):
+            traffic._Visit('group', 1).authenticate(self.owner)
+        cooldown = traffic.snapshot()['cooldowns'][0]
+        path = '/api/admin/protection/release'
+        body = {'id': cooldown['id']}
+        self.assertEqual(self.client.post(path, json=body, headers={'Origin': 'https://other.test'}).status_code, 403)
+        self.assertEqual(self.client.post(path, json={'id': str(self.owner)}).status_code, 422)
+        self.roles.return_value = []
+        self.assertEqual(self.client.post(path, json=body).status_code, 403)
+        self.roles.return_value = [str(self.admin)]
+        self.assertEqual(self.client.post(path, json=body).status_code, 204)
+        self.assertEqual(self.client.post(path, json=body).status_code, 409)
+        snapshot = traffic.snapshot()
+        self.assertEqual(snapshot['cooldown_count'], 0)
+        self.assertEqual([row['id'] for row in snapshot['releases']], [cooldown['id']])
+        self.assertNotIn(str(self.admin), str(snapshot))
+        self.assertNotIn(str(self.owner), str(snapshot))
+
     def test_validation(self):
         for query in ('?page=0', '?status=rejected', '?page=999999999999999999999'):
             self.assertEqual(self.client.get(self.apps + query).status_code, 422)
@@ -83,6 +117,45 @@ class AdminTests(unittest.TestCase):
             db.execute(insert(MCPClient).values(id=self.client_id, owner_id=self.owner, name='Review', client_type='agent'))
         self.app.state.engine = engine
         return engine
+
+    def test_protection_audit_and_snapshot(self):
+        engine = self.database()
+        Base.metadata.create_all(engine, tables=[*push_guard.tables, Base.metadata.tables[push_jobs.PushJob.__tablename__]])
+        path = '/api/admin/protection'
+        for paused in (True, False):
+            change = {'scope': 'web', 'paused': paused}
+            self.assertEqual(self.client.post(path, json=change).status_code, 204)
+            response = self.client.get(path)
+            self.assertIn('no-store', response.headers['Cache-Control'])
+            data = response.json()
+            guard = data['guard']
+            self.assertEqual(next(s['paused'] for s in guard['scopes'] if s['scope'] == 'web'), paused)
+            latest = guard['audit'][0]
+            self.assertEqual((latest['scope'], latest['paused'], latest['actor']), ('web', paused, self.admin.hex[:8] + '…'))
+            self.assertNotIn(str(self.admin), response.text)
+            self.assertEqual(data['queue'], {'pending': 0, 'expired': 0, 'oldest_seconds': 0,
+                                             'in_flight': 0, 'in_flight_seconds': 0})
+            self.assertIn('connections', data['traffic'])
+
+    def test_published_jobs_include_processing_until_finished_or_expired(self):
+        engine = self.database()
+        Base.metadata.create_all(engine, tables=[*push_guard.tables, Base.metadata.tables[push_jobs.PushJob.__tablename__]])
+        now = datetime.now(UTC)
+        with engine.begin() as db:
+            for age, claimed, finished, expired in (
+                (5, False, False, False), (15, True, False, False),
+                (30, True, True, False), (40, True, False, True),
+            ):
+                db.execute(insert(push_jobs.PushJob).values(
+                    kind='test', subscription_id=uuid4(), available_at=now - timedelta(seconds=50),
+                    published_at=now - timedelta(seconds=age), claimed_at=now if claimed else None,
+                    finished_at=now if finished else None, expires_at=now + timedelta(seconds=-1 if expired else 60),
+                ))
+        queue = self.client.get('/api/admin/protection').json()['queue']
+        self.assertEqual(queue['pending'], 0)
+        self.assertEqual(queue['in_flight'], 2)
+        self.assertGreaterEqual(queue['in_flight_seconds'], 15)
+        self.assertLessEqual(queue['in_flight_seconds'], 15 + int((datetime.now(UTC) - now).total_seconds()))
 
     def test_review_and_revocation(self):
         engine = self.database()

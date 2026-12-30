@@ -1,4 +1,4 @@
-"""Deliver encrypted hunt reports and administrator tests to browser push services."""
+"""Deliver encrypted reports and administrator tests to browser push services."""
 
 import json
 import os
@@ -6,6 +6,7 @@ import re
 import time
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from contextlib import closing
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 
@@ -41,6 +42,9 @@ def _config() -> tuple[ec.EllipticCurvePrivateKey, str] | None:
         return None
     if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP256R1):
         return None
+    point = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    if _encode(point) != os.getenv('VAPID_PUBLIC_KEY'):
+        return None
     return key, subject
 
 
@@ -49,11 +53,43 @@ def _encode(value: bytes) -> str:
 
 
 def public_key() -> str | None:
-    config = _config()
-    if config is None:
+    value = os.getenv('VAPID_PUBLIC_KEY', '')
+    if len(value) != 87:
         return None
-    key, _ = config
-    return _encode(key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+    try:
+        point = urlsafe_b64decode(value + '=')
+        if _encode(point) != value:
+            return None
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), point)
+    except ValueError:
+        return None
+    return value
+
+
+def check_worker_key() -> None:
+    if public_key() is None:
+        raise ValueError('VAPID_PUBLIC_KEY must be an unpadded base64url P-256 public key')
+    if _config() is None:
+        raise ValueError('Check VAPID_SUBJECT (mailto:) and VAPID_PRIVATE_KEY_FILE matching VAPID_PUBLIC_KEY')
+
+
+class _RateLimited(int):
+    retry_after: int | None = None
+
+
+def _rate_limited(value: str | None) -> _RateLimited:
+    status = _RateLimited(429)
+    if value:
+        if re.fullmatch(r'[0-9]{1,10}', value):
+            status.retry_after = int(value)
+        else:
+            try:
+                date = parsedate_to_datetime(value)
+                if date.tzinfo is not None:
+                    status.retry_after = max(0, int(date.timestamp()) - int(time.time()))
+            except (ValueError, OverflowError, OSError):
+                pass
+    return status
 
 
 def validate_subscription(endpoint: str, p256dh: str, auth: str) -> bool:
@@ -70,8 +106,8 @@ def validate_subscription(endpoint: str, p256dh: str, auth: str) -> bool:
     return True
 
 
-def send_test(endpoint: str, p256dh: str, auth: str) -> int:
-    return _send(endpoint, p256dh, auth, {'type': 'hunt-test'})
+def send_test(endpoint: str, p256dh: str, auth: str, *, deadline: float | None = None) -> int:
+    return _send(endpoint, p256dh, auth, {'type': 'hunt-test'}, ends_at=deadline)
 
 
 def send_hunt(endpoint: str, p256dh: str, auth: str, *, key: str, killed: int, title: str, body: str) -> int:
@@ -80,12 +116,17 @@ def send_hunt(endpoint: str, p256dh: str, auth: str, *, key: str, killed: int, t
     }, killed)
 
 
-def _send(endpoint: str, p256dh: str, auth: str, payload: dict, reported_at: int | None = None) -> int:
+def _send(endpoint: str, p256dh: str, auth: str, payload: dict, reported_at: int | None = None,
+          ends_at: float | None = None) -> int:
     now = time.time()
     # Queuing and slow deliveries spend the report's original 60-second budget.
     if reported_at is not None and not 0 <= now - reported_at < _TTL:
         return 0
     expires = (reported_at if reported_at is not None else now) + _TTL
+    if ends_at is not None:
+        expires = min(expires, ends_at)
+        if now >= expires:
+            return 0
     payload['expiresAt'] = int(expires * 1000)
     # Revalidate stored subscriptions at the network boundary, not just at intake.
     if not validate_subscription(endpoint, p256dh, auth):
@@ -109,6 +150,8 @@ def _send(endpoint: str, p256dh: str, auth: str, payload: dict, reported_at: int
             headers['TTL'] = str(min(_TTL, int(remaining)))
             connection.request('POST', '/' + token_path, body, headers)
             with connection.getresponse() as response:
+                if response.status == 429:
+                    return _rate_limited(response.getheader('Retry-After'))
                 return response.status
     except (OSError, HTTPException, ValueError, UnsupportedAlgorithm, VapidException, WebPushException, ECEException):
         # Exceptions and provider responses may contain capability URLs or credentials.

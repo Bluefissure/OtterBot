@@ -349,20 +349,54 @@ iPhone/iPad 需 iOS/iPadOS 16.4 或更高版本，从主屏幕打开网站。
 
 生产启用前：
 
-1. 按[数据库初始化与管理](#数据库初始化与管理)创建表结构。迁移账号需能更改 `push_subscriptions` 表和创建索引。
-   除原有 SELECT、INSERT、DELETE 外，网站 API 角色还需要该表的 UPDATE(filters, tracking_since, recent)。
-   准备一个持久、独立的 P-256 VAPID 私钥（PEM），
-   仅在首次配置时生成，勿覆盖现有文件。保存在宿主 `/etc/otterbot/secrets/webpush.pem`，
-   仅宿主管理员和 API 容器的 UID 65534 可读。两个槽位共用同一把钥匙，不放入镜像或仓库。
-   设置 Compose 变量 `VAPID_SUBJECT=mailto:运维联系邮箱`，使用可联系的实际地址。
-2. 仅生产编排附加 `-f docker-compose.prod.yml -f docker-compose.webpush.yml`（替换原单文件参数）。
-   `GROUP_NET` 下预留 `.32/28`、`.48/28`、`.64/28` 三个内部网络，分别对应 Apple、FCM、Mozilla。
-   防火墙仅放行蓝/绿 API 的 `.34/.38 → .36`、`.50/.54 → .52`、`.66/.70 → .68` TCP 443。
-   出口仅转发至 `web.push.apple.com`、`fcm.googleapis.com`、`updates.push.services.mozilla.com`；
-   不要给 API 增加公网直连。其他推送域名暂不支持。
-3. 在维护窗口更新 `egress` 和 API 镜像及网络，核对原 QQ、狩猎数据源出口仍可用。
-   `/api/push/` 仅由正常网站代理，不加到只读白名单。用测试设备确认锁屏接收、点击返回时钟、
-   撤销和退出后的行为。密钥轮换需重新订阅；停用时移除附加编排并重建相关服务。
+1. 按[推送角色权限](#推送角色权限)授权。狩猎历史和待发送任务在同一事务中写入，
+   即使不启用 Web Push，历史写入角色也必须有创建任务的权限。不要清空限速和开关状态表。
+2. 为站点生成一对 P-256 VAPID 密钥并安全备份，保持密钥稳定以便设备续用已有订阅。
+   `VAPID_PUBLIC_KEY` 是未压缩公钥点的无填充 base64url，
+   `VAPID_SUBJECT` 为 `mailto:` 加实际运维邮箱。私钥 `/etc/otterbot/secrets/webpush.pem` 只读挂载到两个发送器，
+   需容器 UID 65534 可读。API 只用公钥，不接 RabbitMQ 或推送出口；发布器没有签名密钥。
+   API 环境文件不得包含私钥或 AMQP 凭据。
+3. 生产编排叠加 `-f docker-compose.prod.yml -f docker-compose.webpush.yml --profile push`。
+   `/etc/otterbot/secrets/` 下分别配置 `webpush-publisher.env`、`webpush-worker.env`、`webpush-test-worker.env`
+   的独立 PostgreSQL 账号和 `AMQP_URL`。测试发送器还需与网站一致的 `OTTERBOT_ADMIN_USER_IDS`。
+   正式与测试队列分别为 `otterbot.webpush`、`otterbot.webpush.test`，各带 `.dead`，不复用 QQ 队列。
+   发布器可声明两组队列并发布，发送器只声明本组、消费主队列、发布重试与死信。限制默认交换机路由权限时
+   注意 RabbitMQ 默认交换机写权限不等于按路由键隔离；严格隔离使用专用 vhost。消息只传任务编号。
+4. 在 `GROUP_NET` 为正式和测试发送器预留 `.32/28`、`.48/28`、`.64/28` 三个出口网段。
+   只许 `.34/.38 → .36`、`.50/.54 → .52`、`.66/.70 → .68` TCP 443，经 `egress` 分别到
+   `web.push.apple.com`、`fcm.googleapis.com`、`updates.push.services.mozilla.com`。
+   两个发送器和发布器合计最多占用 6 个数据库连接。核对就绪检查、QQ 和采集出口，再用授权测试设备验证
+   锁屏、撤销、退出和点击返回。`/api/push/` 不加入只读白名单。每账号最多新增至 5 个有效设备，已有订阅不批量删除。
+
+### 推送角色权限
+
+在既有权限基础上，按服务分配 schema USAGE 和以下表权限。迁移账号需能建函数、触发器和索引。
+
+- 所有写入狩猎历史的角色（含采集、导入、人工修正）需 `push_jobs` 的 INSERT
+  和 `push_jobs_id_seq` 的 USAGE；API 也需这两项及任务表 SELECT。定时清理角色需任务表 SELECT、DELETE，
+  无论是否启动发送器，都应运行狩猎清理服务，按批删除已过期一天的任务。
+- 发布器需 `push_jobs` SELECT、UPDATE(published_at)。两类 Web 发送器需任务表 SELECT、UPDATE(finished_at)，
+  `web_sessions` SELECT 和 `push_subscriptions` SELECT、DELETE。测试发送器还需任务表 UPDATE(claimed_at)。
+  正式发送器还需 `worlds`、`territories`、`monsters`、`hunt_history` SELECT，
+  `push_subscriptions` UPDATE(recent)。
+- QQ 和 Web 发送器需 `push_guard` SELECT、UPDATE(next_at,until_at,failures,sent,failed,expired,blocked)。
+  API 需该表 SELECT、UPDATE(paused,watermark) 和 `push_guard_audit` SELECT、INSERT。
+
+### 运行保护
+
+`/admin/#protection` 仅管理员可用。待发布只统计已到时间且未过期的任务；已发布未完成包括仍有效的排队、
+处理和失败任务，不是 RabbitMQ 精确深度。两项持续增长时分别检查发布器和发送器，再查队列与死信。
+暂停全部、QQ、Web Push 或狩猎需确认，操作写入数据库。恢复不补发暂停期消息；
+已在途消息仍可能送达，前台 SSE 与本地通知不受影响。服务商返回 429 时尊重 Retry-After；
+连续异常会暂停该通道，冷却后先放行一次探测。未知发送结果不自动重发。
+
+`OTTERBOT_TRAFFIC_MODE` 默认 `observe`，先观察超限和误伤，再按需改为 `enforce` 并重启 API；
+回退同理。连续补充令牌，账号/IP 每分钟查询 60/300、群读取 12/60、写入 10/50、
+实时新连接 20/200，并发 8/100。公开搜索、详情每 IP 120、240；分类全局为 IP 额度的 100 倍。
+管理员保护入口独立 60/300。账号同类 60 秒超限 5 次冷却 5 分钟，结束后 1 小时内再触发为 30 分钟。
+执行模式返回 429 和 Retry-After。管理员可解除；释放记录仅存本进程最近 20 条。
+配额、临时冷却和访问统计随进程重启清空，多实例不共享。仅信任受控反代提供的客户端地址，
+启用前确认真实来源；不能代替入口防护。既有登录、推送专项配额和连接硬上限独立生效。
 
 ### 数据库初始化与管理
 
@@ -377,8 +411,8 @@ iPhone/iPad 需 iOS/iPadOS 16.4 或更高版本，从主屏幕打开网站。
    提供 `POSTGRES_HOST=db`、`POSTGRES_DB`、`POSTGRES_USER` 和 `POSTGRES_PASSWORD`，不要使用网站账号。
    对照 `alembic current` 和 `alembic heads`，确认只有一个版本且两者一致。
 3. 创建日常管理角色 `otter_admin` 和各服务角色。管理角色需要连接、读取业务表及序列的权限，
-   以便执行备份；不授予超级用户或创建角色权限。业务账号按[服务变量](#服务变量)分别授权。
-   完成初始化后撤销迁移角色的常驻 schema `CREATE` 权限。
+   以便执行备份；不授予超级用户或创建角色权限。业务账号按[服务变量](#服务变量)和
+   [推送角色权限](#推送角色权限)分别授权。完成初始化后撤销迁移角色的常驻 schema `CREATE` 权限。
 4. 配好管理凭据，验证两套登录并做一次备份恢复演练，再开放业务入口。
 
 **管理凭据**

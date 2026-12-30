@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState
 import { useMatch } from 'react-router'
 import { ArrowDown, ArrowUp, Bell, BellRing, ChevronDown, RefreshCw, Search, Star, Telescope, X } from 'lucide-react'
 import type { HuntAlerts } from './huntNotifications'
+import { clockThrottle, deferClockQueries, watchClock, type StreamState } from './clockStream'
 import { HuntPush, useHuntPush, type PushFilters } from './huntPush'
 import { HuntWorlds, type World } from './huntWorlds'
 import { LoginRequired } from '../components/login-required'
@@ -63,7 +64,7 @@ function targetKey(target: Target) {
 }
 
 function useSnapshot(current: string, body: string, term: string, resolveWorlds: (ids: number[]) => void,
-  requireLogin: () => void, alerts: HuntAlerts,
+  requireLogin: () => void, alerts: HuntAlerts, login: string | null | undefined,
   source: Source | '', active: boolean) {
   const notify = useEffectEvent(alerts.notify)
   const updates = useRef(0)
@@ -75,7 +76,7 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
   const [busy, setBusy] = useState(true)
   const [visible, setVisible] = useState(!document.hidden)
   const watching = (active && visible) || alerts.enabled
-  const [streamState, setStreamState] = useState<'connecting' | 'live' | 'retrying' | 'failed'>('connecting')
+  const [streamState, setStreamState] = useState<StreamState>('connecting')
   const connected = streamState === 'live'
   const request = useRef<(() => void) | null>(null)
   function refresh() { request.current?.() }
@@ -96,10 +97,16 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
     let pending = false
     let timer: number
     let controller: AbortController
+    const throttle = clockThrottle()
     setBusy(true)
     setError('')
     async function load() {
       if (stopped) return
+      const wait = throttle()
+      if (wait) {
+        timer = window.setTimeout(load, wait)
+        return
+      }
       loading = true
       const revision = updates.current
       const session = generation.current
@@ -120,6 +127,10 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
           return
         }
         if (!response.ok) {
+          if (response.status === 429) {
+            deferClockQueries(response)
+            delay = 0
+          }
           if (response.status === 404 && current) onResolveWorlds([])
           else setError('狩猎记录暂时不可用。')
           return
@@ -172,7 +183,7 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
         timer = window.setTimeout(load, 0)
       }
     }
-    timer = window.setTimeout(load, term && term !== lastTerm.current ? 250 : 0)
+    timer = window.setTimeout(load, term && term !== lastTerm.current ? 250 : current ? 150 : 0)
     return () => {
       stopped = true
       request.current = null
@@ -183,52 +194,22 @@ function useSnapshot(current: string, body: string, term: string, resolveWorlds:
 
   useEffect(() => {
     setStreamState('connecting')
-    if (!watching || !current) return
-    if (!window.EventSource) {
-      setStreamState('failed')
-      return
-    }
-    let stream: EventSource | undefined
-    let retry: number
-    let update: number | undefined
-    let failures = 0
-    function connect() {
-      const events = new EventSource(`/api/hunt/events?world_id=${current}`)
-      stream = events
-      events.addEventListener('ready', () => {
-        generation.current++
-        updates.current = 0
-        failures = 0
-        setStreamState('live')
-        refresh()
-      })
-      events.addEventListener('update', () => {
+    if (!watching || !current || login === undefined) return
+    return watchClock(current, login, signal => {
+      if (signal === 'unauthorized') return requireLogin()
+      if (signal === 'update') {
         updates.current++
-        if (update === undefined) update = window.setTimeout(() => {
-          update = undefined
-          refresh()
-        }, 150)
-      })
-      events.addEventListener('unauthorized', () => {
-        events.close()
-        requireLogin()
-      })
-      events.onerror = () => {
+        refresh()
+        return
+      }
+      setStreamState(signal)
+      if (signal === 'live') {
         generation.current++
         updates.current = 0
-        events.close()
-        setStreamState(++failures >= 3 ? 'failed' : 'retrying')
-        if (failures === 1) refresh() // EventSource hides HTTP 401.
-        retry = window.setTimeout(connect, Math.min(60000, 2000 * 2 ** (failures - 1)))
+        refresh()
       }
-    }
-    connect()
-    return () => {
-      stream?.close()
-      window.clearTimeout(retry)
-      window.clearTimeout(update)
-    }
-  }, [current, watching, requireLogin])
+    })
+  }, [current, watching, login, requireLogin])
   useEffect(() => {
     if (!watching || !current || connected) return
     const fallback = window.setInterval(refresh, 60000)
@@ -259,10 +240,12 @@ function duration(minutes: number) {
 export default function Hunt() {
   const active = !!useMatch('/hunt/')
   const [session, setSession] = useState<'idle' | 'watching' | 'denied'>('idle')
+  const [generation, setGeneration] = useState(0)
   const requireLogin = useCallback(() => setSession('denied'), [])
   useEffect(() => {
     function changed(event: StorageEvent) {
       if (event.key !== 'otter-signed-in') return
+      setGeneration(value => value + 1)
       if (event.newValue === '0') requireLogin()
       else if (active) setSession('watching')
     }
@@ -275,7 +258,7 @@ export default function Hunt() {
   }, [active, session])
   if (session === 'denied') return active ? <LoginRequired returnTo="/hunt/" /> : null
   if (!active && session === 'idle') return null
-  return <Clock active={active} requireLogin={requireLogin}/>
+  return <Clock key={generation} active={active} requireLogin={requireLogin}/>
 }
 
 function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => void }) {
@@ -327,7 +310,8 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
   }), [filters])
   const alerts = useHuntPush(filters, active, requireLogin, () => refresh())
   const { data, catalog, worlds, canTest, error, busy, refresh, offset, visible, streamState } =
-    useSnapshot(current, body, term, chooseWorlds, requireLogin, alerts, source, active)
+    useSnapshot(current, body, term, chooseWorlds, requireLogin, alerts,
+      alerts.device === undefined ? undefined : alerts.device?.login || null, source, active)
   function describe(scope: PushFilters) {
     const ids = scope.world_ids
     const first = worlds.find(world => world.id === ids[0])?.name ?? ids[0]

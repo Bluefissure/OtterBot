@@ -5,7 +5,7 @@ import { askWorker, useHuntNotifications } from './huntNotifications'
 export type PushFilters = {
   world_ids: number[]; version?: string; source?: string; query?: string; favorites?: string[]
 }
-type Session = { publicKey: string | null; id: string | null; filters: PushFilters | null }
+type Session = { login: string; publicKey: string | null; id: string | null; filters: PushFilters | null }
 type Device = Session & { manager?: PushManager; worker?: ServiceWorker; valid: boolean; issue?: string }
 type Action = 'subscribe' | 'test-only' | 'local' | 'off' | 'unsubscribe' | 'sync' | 0 | 15 | 60
 type PushControls = {
@@ -207,7 +207,7 @@ export function useHuntPush(filters: PushFilters, active: boolean, requireLogin:
           if (!id || !device || !live || !filters.world_ids.length) return
           // An admin may have stopped real notifications but kept this ID for tests.
           const current = await session()
-          if (!mounted.current || current.id !== id || !current.filters) return setMessage('后台订阅已变更，未同步本页筛选。')
+          if (!mounted.current || current.login !== device.login || current.id !== id || !current.filters) return setMessage('后台订阅已变更，未同步本页筛选。')
           await api('filters', { id, filters })
           setDevice({ ...device, filters })
           announce(id)
@@ -224,7 +224,7 @@ export function useHuntPush(filters: PushFilters, active: boolean, requireLogin:
         }
         // Logout or a second tab can replace a subscription while a permission prompt is open.
         const current = await session()
-        if (!mounted.current || current.id !== id || current.publicKey !== key) return setMessage('订阅已变更，请确认当前状态后重试。')
+        if (!mounted.current || current.login !== device?.login || current.id !== id || current.publicKey !== key) return setMessage('订阅已变更，请确认当前状态后重试。')
         if (enable) {
           if (!manager || !key || !device?.worker || (next === 'subscribe' && !filters.world_ids.length)) return
           const existing = await manager.getSubscription()
@@ -232,7 +232,7 @@ export function useHuntPush(filters: PushFilters, active: boolean, requireLogin:
           const sub = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
           if (!mounted.current) return
           const { endpoint, keys } = sub.toJSON()
-          const result = await api('subscribe', { endpoint, keys, filters: next === 'subscribe' ? filters : undefined })
+          const result = await api('subscribe', { login: current.login, endpoint, keys, filters: next === 'subscribe' ? filters : undefined })
           const registered = (await result.json()).id
           setDevice({ ...device, id: registered, valid: true, filters: next === 'subscribe' ? filters : current.filters })
           if (next === 'subscribe') {

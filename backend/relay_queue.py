@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import pika
 from pika.adapters.blocking_connection import BlockingChannel
@@ -30,24 +30,26 @@ _NEXT_ID = (
 
 
 @contextmanager
-def _channel(amqp_url: str, queue: str) -> Generator[BlockingChannel]:
+def _channel(amqp_url: str, queue: str, *additional: str) -> Generator[BlockingChannel]:
     params = pika.URLParameters(amqp_url)
     if params.blocked_connection_timeout is None:
         params.blocked_connection_timeout = 30
     with pika.BlockingConnection(params) as connection:
         channel = connection.channel()
-        channel.queue_declare(queue=queue, durable=True)
-        channel.queue_declare(queue=f"{queue}.dead", durable=True)
+        for name in (queue, *additional):
+            channel.queue_declare(queue=name, durable=True)
+            channel.queue_declare(queue=f"{name}.dead", durable=True)
         channel.confirm_delivery()
         yield channel
 
 
-def _send(channel: BlockingChannel, queue: str, body: bytes, attempt: int = 1) -> None:
+def _send(channel: BlockingChannel, queue: str, body: bytes, attempt: int = 1, *, ttl_ms: int | None = None) -> None:
     # In confirm mode Pika raises on both a broker NACK and an unroutable return.
     channel.basic_publish(
         exchange="", routing_key=queue, body=body, mandatory=True,
         properties=pika.BasicProperties(
             delivery_mode=pika.DeliveryMode.Persistent, headers={"relay-attempt": attempt},
+            expiration=str(ttl_ms) if ttl_ms is not None else None,
         ),
     )
 
@@ -71,27 +73,43 @@ def publish_once(engine: Engine, amqp_url: str, *, queue: str = QUEUE) -> int | 
         return _publish_one(engine, channel, queue)
 
 
+def _parse(properties: pika.BasicProperties, body: bytes) -> tuple[int, int]:
+    attempt = (properties.headers or {}).get("relay-attempt", 1)
+    outbox_id = int(body) if len(body) <= 19 and body.isdigit() else 0
+    if not 0 < outbox_id < 2**63 or type(attempt) is not int or not 1 <= attempt <= MAX_ATTEMPTS:
+        return 0, 0
+    return outbox_id, attempt
+
+
+def _settle(channel: BlockingChannel, queue: str, tag: int, outbox_id: int, attempt: int,
+            error: BaseException | None) -> None:
+    if not outbox_id:
+        LOGGER.warning("Dead-lettering malformed relay delivery")
+        _send(channel, f"{queue}.dead", b"invalid relay delivery")
+    elif error is not None:
+        LOGGER.warning("Relay %d failed on attempt %d: %s", outbox_id, attempt, type(error).__name__)
+        body = str(outbox_id).encode("ascii")
+        if attempt < MAX_ATTEMPTS:
+            _send(channel, queue, body, attempt + 1)
+        else:
+            _send(channel, f"{queue}.dead", body, attempt)
+    # Confirm the replacement first, including dead letters. On failure close without ACK for redelivery.
+    channel.basic_ack(delivery_tag=tag)
+
+
 def _deliver(
     channel: BlockingChannel, method: pika.spec.Basic.Deliver | pika.spec.Basic.GetOk,
     properties: pika.BasicProperties, body: bytes, *, queue: str, handler: Handler,
 ) -> None:
     assert method.delivery_tag is not None
-    attempt = (properties.headers or {}).get("relay-attempt", 1)
-    outbox_id = int(body) if len(body) <= 19 and body.isdigit() else 0
-    if not 0 < outbox_id < 2**63 or type(attempt) is not int or not 1 <= attempt <= MAX_ATTEMPTS:
-        LOGGER.warning("Dead-lettering malformed relay delivery")
-        _send(channel, f"{queue}.dead", b"invalid relay delivery")
-    else:
+    outbox_id, attempt = _parse(properties, body)
+    error = None
+    if outbox_id:
         try:
             handler(outbox_id)
         except Exception as exc:
-            LOGGER.warning("Relay %d failed on attempt %d: %s", outbox_id, attempt, type(exc).__name__)
-            if attempt < MAX_ATTEMPTS:
-                _send(channel, queue, body, attempt + 1)
-            else:
-                _send(channel, f"{queue}.dead", body, attempt)
-    # Confirm the replacement first, including dead letters. On failure close without ACK for redelivery.
-    channel.basic_ack(delivery_tag=method.delivery_tag)
+            error = exc
+    _settle(channel, queue, method.delivery_tag, outbox_id, attempt, error)
 
 
 def consume_once(amqp_url: str, handler: Handler, *, queue: str = QUEUE) -> bool:
@@ -105,10 +123,10 @@ def consume_once(amqp_url: str, handler: Handler, *, queue: str = QUEUE) -> bool
         return True
 
 
-def _serve(amqp_url: str, run: Callable[[BlockingChannel], None]) -> None:
+def _serve(amqp_url: str, run: Callable[[BlockingChannel], None], queue: str = QUEUE, *additional: str) -> None:
     while True:
         try:
-            with _channel(amqp_url, QUEUE) as channel:
+            with _channel(amqp_url, queue, *additional) as channel:
                 run(channel)
         except (AMQPConnectionError, NackError, UnroutableError, OperationalError) as exc:
             LOGGER.warning("Relay interrupted by %s; reconnecting", type(exc).__name__)
@@ -125,24 +143,25 @@ def publish(engine: Engine, amqp_url: str) -> None:
     _serve(amqp_url, run)
 
 
-def consume(amqp_url: str, handler: Handler) -> None:
-    """Deliver IDs serially. Raise from handler to retry, then dead-letter after MAX_ATTEMPTS."""
+def consume(amqp_url: str, handler: Handler, *, queue: str = QUEUE, concurrency: int = 1) -> None:
+    """Bound unacked IDs. Only the connection thread may settle them or service Pika."""
     def run(channel: BlockingChannel) -> None:
-        # One delivery at a time. Pika owns this thread; only the DB/QQ handler
-        # leaves it, so slow fan-out cannot starve broker heartbeats.
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            def dispatch(outbox_id: int) -> None:
-                task = pool.submit(handler, outbox_id)
-                while not task.done():
-                    channel.connection.process_data_events(time_limit=0.2)
-                task.result()
-
+        pending: dict[Future[None], tuple[int, int, int]] = {}
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
             while True:
-                method, properties, body = channel.basic_get(queue=QUEUE, auto_ack=False)
-                if method is None:
-                    channel.connection.sleep(0.5)
-                    continue
-                assert properties is not None
-                _deliver(channel, method, properties, body or b"", queue=QUEUE, handler=dispatch)
+                for task in tuple(pending):
+                    if task.done():
+                        _settle(channel, queue, *pending.pop(task), task.exception())
+                if len(pending) < concurrency:
+                    method, properties, body = channel.basic_get(queue=queue, auto_ack=False)
+                    if method is not None:
+                        assert properties is not None and method.delivery_tag is not None
+                        outbox_id, attempt = _parse(properties, body or b"")
+                        if outbox_id:
+                            pending[pool.submit(handler, outbox_id)] = method.delivery_tag, outbox_id, attempt
+                        else:
+                            _settle(channel, queue, method.delivery_tag, 0, 0, None)
+                        continue
+                channel.connection.sleep(0.1 if pending else 0.5)
 
-    _serve(amqp_url, run)
+    _serve(amqp_url, run, queue)

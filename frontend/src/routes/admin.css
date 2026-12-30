@@ -1,5 +1,19 @@
 .admin { padding: 0 clamp(14px, 3vw, 36px); overflow-wrap: anywhere; }
 .admin fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.admin-nav { border-bottom: 1px solid var(--line); gap: 24px; }
+.admin-nav a { padding: 16px 0; color: var(--muted); border-bottom: 3px solid transparent; }
+.admin-nav a[aria-current] { color: var(--accent); border-color: currentColor; font-weight: 700; }
+.admin-protection { padding: 18px 0; font-variant-numeric: tabular-nums; }
+.admin-protection h3 { margin: 24px 0 8px; }
+.admin .admin-protection p { padding: 6px 0; }
+.admin-protection .admin-row { justify-content: space-between; }
+.admin-protection small { color: var(--muted); font-size: 14px; }
+.admin-protection .admin-metrics { overflow-x: auto; }
+.admin-protection .admin-metrics table { min-width: 580px; table-layout: auto; white-space: nowrap; }
+.admin-protection .admin-metrics th:first-child { width: auto; }
+.admin-protection :is(th, td):not(:first-child) { text-align: right; }
+.admin-protection .admin-controls { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px; align-items: center; }
+.admin-controls strong { color: var(--accent); }
 .admin p { padding: 24px 0; }
 .admin-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .admin-head { justify-content: space-between; border-bottom: 1px solid var(--line); }
@@ -37,6 +51,7 @@
   .admin-summary { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 10px; padding: 14px 0; }
   .admin-summary span { grid-area: 2 / 1 / 3 / -1; }
   .admin .admin-head > button { padding: 0 10px; }
+  .admin .admin-protection td button { padding: 0 6px; min-width: 44px; }
   .admin dl { grid-template-columns: 1fr; gap: 2px; }
   .admin dd { margin-bottom: 8px; }
 }

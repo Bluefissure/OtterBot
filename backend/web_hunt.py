@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from time import time
 from uuid import UUID
 
-from anyio import create_task_group
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,8 +14,6 @@ from starlette.concurrency import run_in_threadpool
 
 from .config import web_admin_ids
 from .hunt_events import HuntEvents, HuntStream
-from .hunt_push import HuntPush
-from .push_sender import public_key
 from .hunt_query import _MAX_WORLDS, HuntFilters, _filter, _load, _WorldData, resolve_worlds
 from .web_account import HEADERS, require_user
 
@@ -30,8 +27,7 @@ class _Slot:
 
 
 class _Hunt:
-    def __init__(self, push: HuntPush | None = None):
-        self.push = push
+    def __init__(self):
         self.cache: OrderedDict[int, _Slot] = OrderedDict()
         self.events = HuntEvents(self.invalidate)
 
@@ -41,8 +37,6 @@ class _Hunt:
             self.cache.clear()
         else:
             self.cache.pop(world, None)
-        if self.push is not None:
-            self.push.invalidate(world)
 
     async def snapshot(self, engine: Engine, world: int, now: int) -> _WorldData:
         # No DB connection or worker is held while waiting for another request.
@@ -72,15 +66,9 @@ class _Hunt:
 @asynccontextmanager
 async def hunt_lifespan(app: FastAPI):
     engine = app.state.engine
-    push = HuntPush(engine) if engine.dialect.name == "postgresql" and public_key() else None
-    hunt = app.state.hunt = _Hunt(push)
-    async with hunt.events.listen(engine), create_task_group() as group:
-        if push is not None:
-            group.start_soon(push.run)
-        try:
-            yield
-        finally:
-            group.cancel_scope.cancel()
+    hunt = app.state.hunt = _Hunt()
+    async with hunt.events.listen(engine):
+        yield
 
 
 def _worlds(engine: Engine, world_ids: list[int]) -> tuple[dict[int, int], list[dict]]:

@@ -12,6 +12,7 @@ from sqlalchemy import DateTime, Engine, ForeignKey, Index, false, func, literal
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Mapped, mapped_column
 
+from backend import push_guard
 from backend.config import bird_map_cache_dir
 from backend.database import Base
 from backend.identity import HuntSubscription, OfficialGroup
@@ -142,13 +143,8 @@ class DeliveryWorker:
     def __call__(self, outbox_id: int) -> None:
         if outbox_id <= self.after_outbox_id:
             return
-        # Serialize redeliveries until the previous worker records the outcome.
-        # Claims themselves must commit independently before contacting QQ.
-        with self.engine.begin() as lock:
-            lock.execute(select(func.pg_advisory_xact_lock(-outbox_id)))
-            self._deliver(outbox_id)
-
-    def _deliver(self, outbox_id: int) -> None:
+        # Per-recipient claims serialize duplicate attempts without holding
+        # an outbox transaction across rate waits or network calls.
         from backend.relay_queue import MAX_ATTEMPTS
         from qqbot.push_group import PushError
 
@@ -170,7 +166,9 @@ class DeliveryWorker:
         markdown = self._markdown(event, payload)
         failures = []
         for group_id, openid in groups:
-            if time() >= deadline:
+            if time() >= deadline or not push_guard.acquire(
+                self.engine, "hunt", "qq", deadline, created_at=queued,
+            ):
                 break
             key = {"outbox_id": outbox_id, "official_group_id": group_id}
             # Commit before sending: a crash after QQ accepts must not cause a duplicate.
@@ -195,6 +193,9 @@ class DeliveryWorker:
                     break
                 self.push.send(openid, markdown=markdown)
             except Exception as exc:
+                status = exc.status if isinstance(exc, PushError) else None
+                retry_after = exc.retry_after if isinstance(exc, PushError) else None
+                push_guard.result(self.engine, "hunt", "qq", status, retry_after=retry_after)
                 # Only a definite rejection can release a claim. Unknown outcomes need review.
                 if isinstance(exc, PushError) and not isinstance(exc, TimeoutError) and attempt < MAX_ATTEMPTS:
                     with self.engine.begin() as db:
@@ -203,6 +204,7 @@ class DeliveryWorker:
             else:
                 with self.engine.begin() as db:
                     db.execute(update(RelayDelivery).filter_by(**key).values(sent_at=func.now()))
+                push_guard.result(self.engine, "hunt", "qq", 200)
 
         if len(failures) == 1:
             raise failures[0]

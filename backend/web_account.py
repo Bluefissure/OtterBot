@@ -18,7 +18,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend import email_auth as mail, password_reset
+from backend import email_auth as mail, password_reset, traffic
 from backend.config import QQConnectSettings, qq_connect_app_id, qq_connect_settings, web_admin_ids, web_origin
 from backend.email_auth import digest as _hash
 from backend.identity import QQIdentity, User
@@ -59,7 +59,13 @@ def _session(request: Request) -> WebSession:
 
 
 def require_user(request: Request) -> UUID:
-    return _session(request).user_id
+    user_id = _session(request).user_id
+    if traffic.is_stream(request):
+        login = request.headers.getlist("x-otter-login")
+        if login and login != [_hash("push-login:" + request.cookies[SESSION])]:
+            raise HTTPException(401, "登录状态已变化", headers=HEADERS)
+    traffic.authenticated(request, user_id)
+    return user_id
 
 
 @router.get("/status")

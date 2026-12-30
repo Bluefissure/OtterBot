@@ -1,19 +1,18 @@
-"""Best-effort Web Push fan-out from the existing world invalidation stream."""
+"""Bounded Web Push fan-out for one hunt world per worker job."""
 
-import asyncio
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
 from time import time
 from uuid import UUID
 
-from anyio import CapacityLimiter, create_task_group, to_thread
 from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.orm import aliased
 
-from . import push_sender
+from . import push_guard, push_sender
 from .catalog import HuntHistory, Monster, Territory, World
 from .hunt_query import HuntFilters, _filter, _populate, _WorldData
 from .web_session import PushSubscription, WebSession
@@ -21,7 +20,6 @@ from .web_session import PushSubscription, WebSession
 logger = logging.getLogger(__name__)
 _WINDOW = 60
 _PAGE = 64
-_WORKERS = 4
 
 
 @dataclass(slots=True, frozen=True)
@@ -38,12 +36,14 @@ class _Report:
 @dataclass(slots=True)
 class _Delivery:
     id: UUID
+    endpoint: str
+    session_hash: str
     since: datetime
     reports: list[_Report]
 
 
 def _snapshot(engine: Engine, world: int, now: int) -> tuple[int, str, _WorldData] | None:
-    # NOTIFY carries a legacy PK. Only the first mapping of each game ID is public.
+    # Jobs carry a legacy PK. Only the first mapping of each game ID is public.
     earlier = aliased(World)
     catalog = select(World.world_id, World.name).where(
         World.id == world, World.world_id > 0,
@@ -77,6 +77,9 @@ def _pages(engine: Engine, world: int) -> Iterator[list[_Delivery]]:
     game_id, name, data = snapshot
     if not data.targets:
         return
+    # _populate preserves descending kill order. Stop paging as soon as even
+    # the newest valid report expires, not 60s after the worker started.
+    newest = next(iter(data.targets[0]['reports'].values()))['killed']
 
     # Share the clock filter and formatted reports across devices, even when
     # other selected worlds and favorites differ. Never cache across signals.
@@ -102,15 +105,15 @@ def _pages(engine: Engine, world: int) -> Iterator[list[_Delivery]]:
     else:
         worlds = func.json_each(sub.filters, '$.world_ids').table_valued('value')
         subscribed = select(worlds.c.value).where(worlds.c.value == game_id).exists()
-    cutoff = datetime.fromtimestamp(now, UTC)
+    cutoff = datetime.fromtimestamp(newest, UTC)
     statement = (
-        select(sub.id, sub.filters, sub.tracking_since, sub.recent).join(WebSession)
+        select(sub.id, sub.endpoint, sub.session_hash, sub.filters, sub.tracking_since, sub.recent).join(WebSession)
         .where(sub.tracking_since.is_not(None), subscribed, sub.tracking_since < cutoff,
                WebSession.issued_at < cutoff, WebSession.expires_at > func.now())
         .order_by(sub.id).limit(_PAGE)
     )
     after = None
-    while time() < now + _WINDOW:
+    while time() < newest + _WINDOW:
         with engine.connect() as db:
             rows = db.execute(statement if after is None else statement.where(sub.id > after)).all()
         # No connection or open cursor while waiting for bounded worker capacity.
@@ -126,7 +129,7 @@ def _pages(engine: Engine, world: int) -> Iterator[list[_Delivery]]:
             favorites = set(filters.favorites) if filters.favorites is not None else None
             pending = [r for r in reports if (favorites is None or r.key in favorites) and not r.claimed(row.recent)]
             if pending:
-                batch.append(_Delivery(row.id, row.tracking_since, pending))
+                batch.append(_Delivery(row.id, row.endpoint, row.session_hash, row.tracking_since, pending))
         yield batch
         if len(rows) < _PAGE:
             return
@@ -134,15 +137,18 @@ def _pages(engine: Engine, world: int) -> Iterator[list[_Delivery]]:
 
 
 def _deliver(engine: Engine, device: _Delivery, report: _Report) -> None:
-    if not 0 <= time() - report.killed < _WINDOW:
+    deadline = report.killed + _WINDOW
+    if not report.killed <= time() < deadline:
+        return
+    if not push_guard.acquire(engine, 'hunt', device.endpoint, deadline, created_at=report.killed):
         return
     at = datetime.fromtimestamp(report.killed, UTC)
     sub = PushSubscription
-    # Every process listens. Serialize the claim, not the network request. Resolve
-    # credentials only now, after any queueing, and reject revoked or changed rows.
+    # The guard may have waited. Resolve credentials and serialize only the claim.
     with engine.begin() as db:
         row = db.execute(select(sub.endpoint, sub.p256dh, sub.auth, sub.recent).join(WebSession).where(
-            sub.id == device.id, sub.filters.is_not(None), sub.tracking_since == device.since,
+            sub.id == device.id, sub.endpoint == device.endpoint, sub.session_hash == device.session_hash,
+            sub.filters.is_not(None), sub.tracking_since == device.since,
             sub.tracking_since < at, WebSession.issued_at < at, WebSession.expires_at > func.now(),
         ).with_for_update(of=sub)).one_or_none()
         now = time()
@@ -153,8 +159,15 @@ def _deliver(engine: Engine, device: _Delivery, report: _Report) -> None:
         recent[report.key] = report.killed
         db.execute(update(sub).where(sub.id == device.id).values(recent=recent))
 
-    status = push_sender.send_hunt(row.endpoint, row.p256dh, row.auth, key=report.key,
-                                   killed=report.killed, title=report.title, body=report.body)
+    if time() >= deadline:
+        return
+    try:
+        status = push_sender.send_hunt(row.endpoint, row.p256dh, row.auth, key=report.key,
+                                       killed=report.killed, title=report.title, body=report.body)
+    except Exception:
+        # Unknown transport outcome: keep the committed claim and never log a capability URL.
+        status = 0
+    push_guard.result(engine, 'hunt', row.endpoint, status or None)
     if status in (404, 410):
         with engine.begin() as db:
             db.execute(delete(sub).where(sub.id == device.id))
@@ -162,49 +175,30 @@ def _deliver(engine: Engine, device: _Delivery, report: _Report) -> None:
         logger.warning('Hunt push failed: status=%d', status)
 
 
-class HuntPush:
-    def __init__(self, engine: Engine):
-        self.engine = engine
-        self._worlds = asyncio.Queue[int](maxsize=128)
-        self._pending: set[int] = set()
-        self._devices = asyncio.Queue[_Delivery](maxsize=128)
+def _send_device(engine: Engine, device: _Delivery) -> None:
+    for report in device.reports:
+        _deliver(engine, device, report)
 
-    def invalidate(self, world: int | None) -> None:
-        # Called inline before SSE wakeups. Catalog changes and listener resets
-        # are not new reports; do not replay history or discard pending worlds.
-        if world is None or world in self._pending or self._worlds.full():
-            return
-        self._pending.add(world)
-        self._worlds.put_nowait(world)
 
-    async def run(self) -> None:
-        # Do not compete with SSE/session checks for Starlette's thread tokens.
-        limiter = CapacityLimiter(_WORKERS + 1)
-        async with create_task_group() as group:
-            for _ in range(_WORKERS):
-                group.start_soon(self._worker, limiter)
-            while True:
-                world = await self._worlds.get()
-                self._pending.remove(world)
-                try:
-                    pages = _pages(self.engine, world)
-                    while (batch := await to_thread.run_sync(next, pages, None, limiter=limiter)) is not None:
-                        for device in batch:
-                            await self._devices.put(device)
-                except Exception as exc:
-                    # Database and transport errors can include credentials.
-                    logger.warning('Hunt push lookup failed: %s', type(exc).__name__)
-                finally:
-                    self._worlds.task_done()
+def _dispatch_page[T](engine: Engine, pool: ThreadPoolExecutor, batch: list[T],
+                      deliver: Callable[[Engine, T], None]) -> None:
+    # Several worlds share the same pool. Keep at most four submissions per job
+    # and refill as each finishes, without waiting on the slowest endpoint.
+    pending = set()
+    try:
+        for item in batch:
+            if len(pending) == 4:
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    future.result()
+            pending.add(pool.submit(deliver, engine, item))
+    finally:
+        # No work may outlive dispatch, even on a DB failure and redelivery.
+        wait(pending)
+    for future in pending:
+        future.result()
 
-    async def _worker(self, limiter: CapacityLimiter) -> None:
-        while True:
-            device = await self._devices.get()
-            try:
-                for report in device.reports:
-                    try:
-                        await to_thread.run_sync(_deliver, self.engine, device, report, limiter=limiter)
-                    except Exception as exc:
-                        logger.warning('Hunt push failed: %s', type(exc).__name__)
-            finally:
-                self._devices.task_done()
+
+def dispatch(engine: Engine, world: int, pool: ThreadPoolExecutor) -> None:
+    for batch in _pages(engine, world):
+        _dispatch_page(engine, pool, batch, _send_device)

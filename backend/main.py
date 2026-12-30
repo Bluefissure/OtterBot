@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import web_account, web_admin, web_developer, web_groups, web_hunt, web_image, web_push, web_quest
 from .config import Settings
 from .database import make_engine
+from .traffic import TrafficMiddleware
 from .web_metrics import WebMetrics
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     engine = make_engine(Settings(), web=True)
     app.state.engine = engine
     try:
-        async with web_hunt.hunt_lifespan(app), web_groups.qq_lifespan(app), web_push.push_lifespan(app):
+        async with web_hunt.hunt_lifespan(app), web_groups.qq_lifespan(app):
             logger.info("API started")
             yield
     finally:
@@ -35,6 +36,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(TrafficMiddleware)
 app.add_middleware(WebMetrics)
 for module in (web_account, web_admin, web_developer, web_groups, web_hunt, web_image, web_push, web_quest):
     app.include_router(module.router, prefix="/api")

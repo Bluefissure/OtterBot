@@ -40,6 +40,22 @@ def expire(db: psycopg.Connection, now: int) -> int | None:
         db.execute('SELECT pg_advisory_unlock(583195720)')
 
 
+def expire_push_jobs(db: psycopg.Connection) -> int:
+    """Run even without the optional Web Push overlay; never delete delivery claims."""
+    if not db.autocommit:
+        raise ValueError('Retention requires autocommit')
+    removed = 0
+    while True:
+        result = db.execute('''
+            DELETE FROM push_jobs WHERE id IN (
+                SELECT id FROM push_jobs WHERE expires_at < now() - interval '1 day'
+                ORDER BY expires_at LIMIT %s
+            )''', (_BATCH,))
+        removed += result.rowcount
+        if result.rowcount < _BATCH:
+            return removed
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
     cfg = Settings()
@@ -51,6 +67,8 @@ def main() -> None:
                 connect_timeout=5, autocommit=True, options='-c lock_timeout=1s -c statement_timeout=15s',
             ) as db:
                 count = expire(db, int(time.time()))
+                if count is not None:
+                    _LOG.info('Expired %d Web Push jobs', expire_push_jobs(db))
         except psycopg.Error as exc:
             _LOG.error('Hunt retention failed (%s); retrying in one minute', type(exc).__name__)
             time.sleep(60)

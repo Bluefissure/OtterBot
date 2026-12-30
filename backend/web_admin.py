@@ -1,15 +1,15 @@
-"""Web administrator review of MCP applications and tool grants."""
+"""Web administrator controls for push delivery, traffic and MCP applications."""
 
 from argparse import Namespace
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_serializer, field_validator
 from sqlalchemy import delete, insert, select
 from sqlalchemy.dialects.postgresql import array_agg, aggregate_order_by
 
-from backend import mcp_admin
+from backend import mcp_admin, push_guard, push_jobs, traffic
 from backend.config import web_admin_ids
 from backend.mcp_registry import MCPClient, MCPPermission, MCPUsageLog, TOOL_COSTS
 from backend.web_account import HEADERS, require_origin, require_user
@@ -30,6 +30,109 @@ Page = Annotated[int, Query(ge=1, le=2**31 - 1)]
 
 class Empty(BaseModel):
     model_config = ConfigDict(extra='forbid')
+
+
+Control = Literal['all', 'qq', 'web', 'hunt']
+
+
+class Pause(Empty):
+    scope: Control
+    paused: StrictBool
+
+
+# Keep the public projection explicit even when internal counters gain new fields.
+class Counts(BaseModel):
+    requests: int
+    exceeded: int
+    blocked: int
+
+
+Category = Literal['query', 'group', 'write', 'search', 'detail', 'sse', 'admin']
+CooldownID = Annotated[str, Field(pattern='^[a-f0-9]{32}$')]
+
+
+class Release(Empty):
+    id: CooldownID
+
+
+class Cooldown(BaseModel):
+    id: CooldownID
+    category: Category
+    remaining_seconds: int
+
+
+class Released(BaseModel):
+    id: CooldownID
+    category: Category
+    actor: str
+    at: str
+
+
+class Traffic(Counts):
+    mode: Literal['observe', 'enforce']
+    connections: int
+    categories: dict[Category, Counts]
+    cooldown_count: int
+    cooldowns: list[Cooldown]
+    releases: list[Released]
+
+
+class Scope(BaseModel):
+    scope: Control | Literal['test', 'apple', 'google', 'mozilla']
+    paused: bool
+    rate: int
+    sent: int
+    failed: int
+    expired: int
+    blocked: int
+    cooldown_seconds: int
+
+
+class Audit(BaseModel):
+    scope: Control
+    paused: bool
+    actor: UUID
+    at: str
+
+    @field_serializer('actor')
+    def masked_actor(self, actor: UUID) -> str:
+        return f'{actor.hex[:8]}…'
+
+
+class Guard(BaseModel):
+    scopes: list[Scope]
+    audit: list[Audit]
+
+
+class QueueStats(BaseModel):
+    pending: int
+    oldest_seconds: int
+    expired: int
+    in_flight: int
+    in_flight_seconds: int
+
+
+class Protection(BaseModel):
+    traffic: Traffic
+    guard: Guard
+    queue: QueueStats
+
+
+@router.get('/protection', response_model=Protection)
+def protection(request: Request):
+    engine = request.app.state.engine
+    return {'traffic': traffic.snapshot(), 'guard': push_guard.snapshot(engine), 'queue': push_jobs.stats(engine)}
+
+
+@router.post('/protection', dependencies=write, status_code=204)
+def pause(request: Request, body: Pause, actor: UUID = Depends(require_admin)):
+    push_guard.set_paused(request.app.state.engine, body.scope, body.paused, actor)
+
+
+@router.post('/protection/release', dependencies=write, status_code=204)
+def release(body: Release, actor: UUID = Depends(require_admin)):
+    if not traffic.release(body.id, actor):
+        raise HTTPException(409, '冷却已结束，请刷新', headers=HEADERS)
 
 
 class Grants(Empty):

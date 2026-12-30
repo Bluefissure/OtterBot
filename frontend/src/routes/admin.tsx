@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, RefreshCw } from 'lucide-react'
 import { toolLabels } from '../mcpTools'
+import Protection from './adminProtection'
 import './admin.css'
 
 const filters = { pending: '待审核', active: '已启用', disabled: '已停用', all: '全部' }
@@ -111,10 +112,29 @@ function Review({ app, names, save, deny }: {
 }
 
 export default function Admin() {
+  const [protect, setProtect] = useState(location.hash === '#protection')
+  const [denied, deny] = useState<number>()
+  useEffect(() => {
+    const navigate = () => setProtect(location.hash === '#protection')
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [])
+  if (denied) return <section className="wrap panel admin"><p role="alert">{denied === 401
+    ? <>请先登录管理员账号。<a href="/account/">前往登录</a></>
+    : <>无权访问管理中心。<a href="/account/">返回账户</a></>}</p></section>
+  return <section className="wrap panel admin">
+    <nav className="admin-row admin-nav" aria-label="管理中心">
+      <a href="#apps" aria-current={!protect ? 'page' : undefined}>MCP 应用</a>
+      <a href="#protection" aria-current={protect ? 'page' : undefined}>运行保护</a>
+    </nav>
+    {protect ? <Protection deny={deny}/> : <Applications deny={deny}/>}
+  </section>
+}
+
+function Applications({ deny }: { deny: (status: number) => void }) {
   const [filter, setFilter] = useState<Filter>('pending')
   const [page, setPage] = useState(1)
   const [selected, select] = useState<string>()
-  const [denied, deny] = useState<number>()
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const query = filter === 'all' ? '' : `status=${filter}&`
@@ -146,11 +166,7 @@ export default function Admin() {
     select(undefined)
     reload()
   }
-  if (denied) return <section className="wrap panel admin"><p role="alert">{denied === 401
-    ? <>请先登录管理员账号。<a href="/account/">前往登录</a></>
-    : <>无权访问管理中心。<a href="/account/">返回账户</a></>}</p></section>
-  return <section className="wrap panel admin">
-    <fieldset disabled={busy}>
+  return <fieldset disabled={busy}>
       <div className="admin-row admin-head">
         <div className="filters" role="group" aria-label="应用状态">
           {(Object.keys(filters) as Filter[]).map(key => <button key={key} aria-pressed={filter === key}
@@ -172,6 +188,5 @@ export default function Admin() {
               save={(action, tools) => save(app, action, tools)}/>}
           </article>)}
           <Pager page={page} more={data.has_more} go={n => navigate(filter, n)}/></>}
-    </fieldset>
-  </section>
+  </fieldset>
 }

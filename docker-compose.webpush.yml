@@ -1,8 +1,38 @@
-# Optional overlay for docker-compose.prod.yml only. No new public listeners.
-x-web-push: &web-push
+# Optional production overlay. Only delivery processes have the signing key and provider egress.
+x-public: &public
+  VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:?Set the uncompressed base64url VAPID public key}
+
+x-queue: &queue
+  image: ${OTTERBOT_RELAY_IMAGE:-otterbot-relay:prod}
+  pull_policy: never
+  profiles: [push]
+  entrypoint: [python, -m, backend.push_queue]
+  init: true
+  restart: on-failure:3
+  stop_grace_period: 65s
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777"]
+  logging:
+    driver: local
+    options: {max-size: 10m, max-file: "5"}
+  depends_on:
+    db: {condition: service_healthy}
+    rabbit: {condition: service_healthy}
+
+x-sender: &sender
+  <<: *queue
   environment:
+    <<: *public
+    POSTGRES_HOST: db
+    POSTGRES_DB: ${OTTER_DB_NAME:-otterbot}
     VAPID_PRIVATE_KEY_FILE: /run/secrets/webpush.pem
     VAPID_SUBJECT: ${VAPID_SUBJECT:?Set the Web Push contact mailto URI}
+  depends_on:
+    db: {condition: service_healthy}
+    rabbit: {condition: service_healthy}
+    egress: {condition: service_started}
   volumes:
     - type: bind
       source: /etc/otterbot/secrets/webpush.pem
@@ -17,14 +47,32 @@ x-web-push: &web-push
 
 services:
   api:
-    <<: *web-push
+    environment: *public
+  api-green:
+    environment: *public
+  webpush-publisher:
+    <<: *queue
+    command: [publish]
+    env_file: /etc/otterbot/secrets/webpush-publisher.env
+    environment: {POSTGRES_HOST: db, POSTGRES_DB: "${OTTER_DB_NAME:-otterbot}"}
+    networks: [data, push-bus]
+  webpush-worker:
+    <<: *sender
+    command: [worker]
+    env_file: /etc/otterbot/secrets/webpush-worker.env
     networks:
+      data: {}
+      push-bus: {}
       apple: {ipv4_address: "${GROUP_NET:-10.217.63}.34"}
       fcm: {ipv4_address: "${GROUP_NET:-10.217.63}.50"}
       mozilla: {ipv4_address: "${GROUP_NET:-10.217.63}.66"}
-  api-green:
-    <<: *web-push
+  webpush-test-worker:
+    <<: *sender
+    command: [test-worker]
+    env_file: /etc/otterbot/secrets/webpush-test-worker.env
     networks:
+      data: {}
+      push-bus: {}
       apple: {ipv4_address: "${GROUP_NET:-10.217.63}.38"}
       fcm: {ipv4_address: "${GROUP_NET:-10.217.63}.54"}
       mozilla: {ipv4_address: "${GROUP_NET:-10.217.63}.70"}

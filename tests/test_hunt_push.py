@@ -1,24 +1,21 @@
-import asyncio
 import multiprocessing
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Barrier
 from time import time
-from unittest.mock import ThreadingMock, patch
+from unittest.mock import ThreadingMock, call, patch
 from uuid import uuid4
 
-from anyio import create_task_group
 from sqlalchemy import MetaData, UniqueConstraint, create_engine, delete, insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
-from starlette.requests import Request
 
-from backend import hunt_push, push_sender
+from backend import hunt_push, push_guard, push_sender
 from backend.catalog import HuntHistory, Monster, Territory, World
 from backend.config import Settings
 from backend.database import Base, make_engine
-from backend.hunt_events import HuntEvents
 from backend.identity import User
 from backend.web_session import PushSubscription, WebSession
 
@@ -26,10 +23,11 @@ KEY = '1044:叹息海:沉思之物:1'
 
 
 def _compete(schema, device, now, barrier, attempts):
-    # Each API process has a separate engine and sees the same committed NOTIFY.
+    # Workers with separate engines can race on overlapping world jobs.
     engine = make_engine(Settings()).execution_options(schema_translate_map={None: schema})
     try:
         with patch.object(hunt_push, 'time', return_value=now), \
+                patch.object(push_guard, 'acquire', return_value=True), patch.object(push_guard, 'result'), \
                 patch.object(push_sender, 'send_hunt', return_value=201) as send:
             with engine.connect():
                 barrier.wait(timeout=5)
@@ -49,6 +47,8 @@ class HuntPushTests(unittest.TestCase):
         self.now = int(time())
         self.clock = self.enterContext(patch.object(hunt_push, 'time', return_value=self.now))
         self.send = self.enterContext(patch.object(push_sender, 'send_hunt', ThreadingMock(return_value=201)))
+        self.acquire = self.enterContext(patch.object(push_guard, 'acquire', return_value=True))
+        self.result = self.enterContext(patch.object(push_guard, 'result'))
         self.engine = self.database()
         self.addCleanup(self.engine.dispose)
         tables = MetaData()
@@ -202,82 +202,115 @@ class HuntPushTests(unittest.TestCase):
         with self.engine.connect() as db:
             self.assertEqual(set(db.scalars(select(PushSubscription.endpoint))), {'0', '429', '503'})
 
-    def test_coalescing_catalog_and_failure_isolation(self):
+    def test_guard_precedes_claim_and_rechecks_binding_after_wait(self):
+        self.report(-1)
+        for name in ('paused', 'rebound', 'removed', 'live'):
+            self.subscribe(name)
+
+        def acquire(engine, kind, endpoint, deadline, *, created_at):
+            # A different connection can write during the guard wait.
+            if endpoint == 'rebound':
+                with engine.begin() as db:
+                    db.execute(insert(WebSession).values(token_hash='new', user_id=self.user,
+                                                         issued_at=self.at(-180), expires_at=self.at(3600)))
+                    db.execute(update(PushSubscription).where(PushSubscription.endpoint == endpoint)
+                               .values(session_hash='new'))
+            elif endpoint == 'removed':
+                with engine.begin() as db:
+                    db.execute(delete(PushSubscription).where(PushSubscription.endpoint == endpoint))
+            return endpoint != 'paused'
+
+        self.acquire.side_effect = acquire
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            hunt_push.dispatch(self.engine, 7, pool)
+        self.acquire.assert_any_call(self.engine, 'hunt', 'live', self.now + 59, created_at=self.now - 1)
+        self.assertEqual([c.args[0] for c in self.send.call_args_list], ['live'])
+        self.result.assert_called_once_with(self.engine, 'hunt', 'live', 201)
+        with self.engine.connect() as db:
+            self.assertEqual(db.scalar(select(PushSubscription.recent).where(PushSubscription.endpoint == 'paused')), {})
+
+    def test_expired_during_guard_wait_stops_paging_without_claiming(self):
+        self.report(-59)
+        self.subscribe('device')
+        self.subscribe('next')
+
+        def acquire(*args, **kwargs):
+            self.clock.return_value += 1
+            return True
+
+        self.acquire.side_effect = acquire
+        with patch.object(hunt_push, '_PAGE', 1), ThreadPoolExecutor(max_workers=1) as pool, \
+                patch.object(hunt_push.HuntFilters, 'model_validate', wraps=hunt_push.HuntFilters.model_validate) as read:
+            hunt_push.dispatch(self.engine, 7, pool)
+        read.assert_called_once()
+        self.send.assert_not_called()
+        self.result.assert_not_called()
+        with self.engine.connect() as db:
+            self.assertEqual(db.scalar(select(PushSubscription.recent)), {})
+
+    def test_redelivery_after_failure_does_not_repeat_unknown_outcome(self):
         self.report()
         self.subscribe('device')
-        self.send.side_effect = [OSError('private capability'), 201]
-
-        async def exercise():
-            service = hunt_push.HuntPush(self.engine)
-            async with asyncio.timeout(4), create_task_group() as group:
-                group.start_soon(service.run)
-                with patch.object(self.engine, 'connect', side_effect=SQLAlchemyError('private query')) as connect:
-                    for _ in range(500):
-                        service.invalidate(7)
-                    service.invalidate(None)
-                    await service._worlds.join()
-                    self.assertEqual(connect.call_count, 1)
-                service.invalidate(None)
-                await service._worlds.join()
-                await service._devices.join()
-                self.send.assert_not_called()
-                for line in (1, 2):
-                    if line == 2:
-                        self.report(line=2)
-                    service.invalidate(7)
-                    await service._worlds.join()
-                    await service._devices.join()
-                group.cancel_scope.cancel()
-
-        with self.assertLogs(hunt_push.logger, 'WARNING') as logs:
-            asyncio.run(exercise())
+        self.send.side_effect = [OSError('private capability'), 429]
+        self.result.side_effect = [SQLAlchemyError('private query'), None]
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with self.assertRaises(SQLAlchemyError):
+                hunt_push.dispatch(self.engine, 7, pool)
+            self.report(line=2)
+            with self.assertLogs(hunt_push.logger, 'WARNING') as logs:
+                hunt_push.dispatch(self.engine, 7, pool)
+                hunt_push.dispatch(self.engine, 7, pool)
         self.assertNotIn('private', str(logs.output))
         self.assertEqual([c.kwargs['key'] for c in self.send.call_args_list], [KEY, KEY[:-1] + '2'])
+        self.assertEqual(self.result.call_args_list, [call(self.engine, 'hunt', 'device', status)
+                                                      for status in (None, 429)])
 
-    def test_slow_device_does_not_block_sse_or_other_devices(self):
+    def test_dispatch_capacity_across_pages(self):
         self.report()
-        self.subscribe('slow')
-        self.subscribe('fast')
+        count = 129
+        with self.engine.begin() as db:
+            db.execute(insert(WebSession).values(user_id=self.user, issued_at=self.at(-180), expires_at=self.at(3600)),
+                       [{'token_hash': str(i)} for i in range(count)])
+            db.execute(insert(PushSubscription).values(p256dh='p', auth='a', filters={'world_ids': [1044]},
+                                                       tracking_since=self.at(-180)),
+                       [dict(id=uuid4(), session_hash=str(i), endpoint=str(i)) for i in range(count)])
 
-        async def exercise():
-            loop = asyncio.get_running_loop()
-            slow, fast = asyncio.Event(), asyncio.Event()
-            release, finished = Event(), Event()
+        # The first pair must overlap; each page must finish before reading the next.
+        barrier = Barrier(2, timeout=3)
+        pages = hunt_push._pages
 
-            def send(endpoint, *args, **kwargs):
-                if endpoint == 'slow':
-                    loop.call_soon_threadsafe(slow.set)
-                    release.wait(3)
-                    finished.set()
-                else:
-                    loop.call_soon_threadsafe(fast.set)
-                return 201
+        def send(endpoint, *args, **kwargs):
+            if self.send.call_count <= 2:
+                barrier.wait()
+            return 201
 
-            self.send.side_effect = send
-            service = hunt_push.HuntPush(self.engine)
-            events = HuntEvents(service.invalidate)
-            events.ready.set()
-            request = Request({'type': 'http'})
-            stream = events.subscribe(request, frozenset({7}), events.generation)
-            messages = stream._messages(request, events.generation)
-            async with asyncio.timeout(4), create_task_group() as group:
-                group.start_soon(service.run)
-                try:
-                    self.assertIn(b'event: ready', await anext(messages))
-                    events.notify('7')
-                    await slow.wait()
-                    await fast.wait()
-                    self.assertIn(b'event: update', await anext(messages))
-                    self.assertFalse(finished.is_set())
-                finally:
-                    release.set()
-                    group.cancel_scope.cancel()
-            for world in range(1000):
-                events.notify(str(world))
-            self.assertLess(service._worlds.qsize(), 1000)
-            self.assertTrue(stream.signal.is_set())
+        def bounded(engine, world):
+            delivered = self.send.call_count
+            for batch in pages(engine, world):
+                self.assertEqual(self.send.call_count, delivered)
+                self.assertLessEqual(len(batch), hunt_push._PAGE)
+                yield batch
+                delivered += len(batch)
 
-        asyncio.run(exercise())
+        self.send.side_effect = send
+        with patch.object(hunt_push, '_pages', bounded), ThreadPoolExecutor(max_workers=2) as pool:
+            submit = pool.submit
+            pending = []
+
+            def limited(*args):
+                pending[:] = [future for future in pending if not future.done()]
+                self.assertLess(len(pending), 4)
+                future = submit(*args)
+                pending.append(future)
+                return future
+
+            with patch.object(pool, 'submit', limited):
+                hunt_push.dispatch(self.engine, 7, pool)
+                hunt_push.dispatch(self.engine, 7, pool)
+            self.assertTrue(all(future.done() for future in pending))
+        self.assertFalse(barrier.broken)
+        self.assertEqual(self.send.call_count, count)
+        self.assertEqual({c.args[0] for c in self.send.call_args_list}, {str(i) for i in range(count)})
 
 
 @unittest.skipUnless(os.getenv('OTTERBOT_TEST_POSTGRES') == '1', 'isolated PostgreSQL required')

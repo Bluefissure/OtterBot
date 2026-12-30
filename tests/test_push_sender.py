@@ -38,6 +38,7 @@ class PushSenderTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, VAPID_PRIVATE_KEY_FILE=str(self.path), VAPID_SUBJECT=SUBJECT))
         self.signer = ec.generate_private_key(ec.SECP256R1())
         self.write_key(self.signer)
+        os.environ['VAPID_PUBLIC_KEY'] = point(self.signer)
         self.browser = ec.generate_private_key(ec.SECP256R1())
         self.p256dh = point(self.browser)
         self.auth = encode(bytes(range(16)))
@@ -51,20 +52,42 @@ class PushSenderTests(unittest.TestCase):
                                                 serialization.NoEncryption()))
 
     def test_missing_or_invalid_configuration_disables_delivery(self):
-        self.assertEqual(push_sender.public_key(), point(self.signer))
+        push_sender.check_worker_key()
+        for value in ('', '!' * 87, encode(b'\x04' + bytes(64)), point(self.signer) + '=', self.p256dh):
+            with self.subTest(value=value), patch.dict(os.environ, VAPID_PUBLIC_KEY=value):
+                self.assertEqual(push_sender.public_key(), value if value == self.p256dh else None)
+                with self.assertRaisesRegex(ValueError, 'VAPID_PUBLIC_KEY'):
+                    push_sender.check_worker_key()
+                self.assertEqual(push_sender.send_test(APPLE + TOKEN, self.p256dh, self.auth), 0)
         for subject in ('', 'https://example.org', 'mailto:bad', SUBJECT + '\r\nX: 1'):
             with self.subTest(subject=subject), patch.dict(os.environ, VAPID_SUBJECT=subject):
-                self.assertIsNone(push_sender.public_key())
+                self.assertEqual(push_sender.public_key(), point(self.signer))
+                with self.assertRaisesRegex(ValueError, 'VAPID_SUBJECT'):
+                    push_sender.check_worker_key()
                 self.assertEqual(push_sender.send_test(APPLE + TOKEN, self.p256dh, self.auth), 0)
         self.write_key(ec.generate_private_key(ec.SECP384R1()))
-        self.assertIsNone(push_sender.public_key())
+        with self.assertRaises(ValueError):
+            push_sender.check_worker_key()
         self.path.write_bytes(b'not a PEM')
-        self.assertIsNone(push_sender.public_key())
+        with self.assertRaises(ValueError):
+            push_sender.check_worker_key()
         self.path.unlink()
-        self.assertIsNone(push_sender.public_key())
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError):
+            self.assertEqual(push_sender.public_key(), point(self.signer))
         self.assertEqual(push_sender.send_test(APPLE + TOKEN, self.p256dh, self.auth), 0)
         self.assertFalse(self.path.exists())
         self.connect.assert_not_called()
+
+    def test_test_deadline_and_retry_after(self):
+        with patch('time.time', return_value=1_800_000_000):
+            self.assertEqual(push_sender.send_test(APPLE + TOKEN, self.p256dh, self.auth, deadline=1_800_000_000), 0)
+            self.connect.assert_not_called()
+            for header, seconds in [('23', 23), ('Fri, 15 Jan 2027 08:00:12 GMT', 12), ('bad', None)]:
+                self.socket.makefile.return_value = io.BytesIO(
+                    f'HTTP/1.1 429 Error\r\nRetry-After: {header}\r\n\r\n'.encode())
+                status = push_sender.send_test(APPLE + TOKEN, self.p256dh, self.auth)
+                self.assertEqual(status, 429)
+                self.assertEqual(getattr(status, 'retry_after'), seconds)
 
     def test_provider_paths_and_size_limit(self):
         for prefix in (APPLE, FCM + 'fcm/send/browserID:', FCM + 'wp/', MOZILLA + 'wpush/v2/'):

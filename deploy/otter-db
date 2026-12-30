@@ -9,6 +9,7 @@ database=${OTTER_DB_NAME:-otterbot}
 backups=${OTTER_DB_BACKUPS:-/var/backups/otterbot-db}
 role=otter_admin
 passfile=${OTTER_DB_PASSFILE:-/etc/otterbot/secrets/otter-admin.pgpass}
+api=otterbot-api:rc-push-08067a5-0020
 pg=$(docker inspect -f '{{.Image}}' "$container")
 socket=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/run/postgresql"}}{{.Source}}{{end}}{{end}}' "$container")
 [[ $socket == /* && -S $socket/.s.PGSQL.5432 ]] || fail 'No mounted PostgreSQL socket'
@@ -41,7 +42,7 @@ verify() (
 )
 case ${1:-} in
   status) query -c 'SELECT current_database(), current_user, version_num, pg_size_pretty(pg_database_size(current_database())) FROM public.alembic_version' ;;
-  roles) query -c "SELECT rolname, rolcanlogin, rolsuper, rolcreaterole, rolconnlimit FROM pg_roles WHERE rolname IN ('postgres','otter_admin','otter_migrator') ORDER BY 1" ;;
+  roles) query -c "SELECT rolname, rolcanlogin, rolsuper, rolcreaterole, rolconnlimit FROM pg_roles WHERE rolname IN ('postgres','otter_admin','otter_migrator','ob_push_worker','ob_push_publisher','ob_push_test') ORDER BY 1" ;;
   connect) query ;;
   emergency) emergency ;;
   maintenance) database=postgres; emergency ;;
@@ -61,5 +62,64 @@ case ${1:-} in
     sha256sum "$dump" > "$dump.sha256"
     echo "$PWD/$dump" ;;
   verify) verify "${2:?Supply the dump path}" ;;
-  *) fail 'Usage: otter-db status|roles|connect|emergency|maintenance|check-auth|backup|verify DUMP' ;;
+  migrate)
+    [[ ${2:-} == 0018:0020 && ${3:-} == --writers-stopped ]] || fail 'Require migrate 0018:0020 --writers-stopped after draining all writers'
+    install -d -m700 "$backups"
+    exec 9>"$backups/maintenance.lock"; flock -n 9 || fail 'Maintenance already running'
+    dump=$("$0" backup); echo "$dump"
+    restored=$(verify "$dump"); [[ ${restored##*$'\n'} == '0018|'* ]] || fail 'Not an 0018 restore'
+    sql=$(docker run --rm --network none --read-only --entrypoint python "$api" -B -m alembic upgrade 0018:0020 --sql)
+    [[ $sql == BEGIN\;* && $sql == *COMMIT\; ]] || fail 'Expected a single Alembic transaction'
+    sql=${sql#BEGIN;}; sql=${sql%COMMIT;}
+    [[ $sql != *COMMIT\;* ]] || fail 'Unexpected transaction boundary'
+    query <<SQL
+BEGIN;
+SET LOCAL lock_timeout='3s';
+SET LOCAL statement_timeout='30s';
+LOCK TABLE public.alembic_version IN EXCLUSIVE MODE;
+DO \$\$ BEGIN
+  IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM '0018' THEN RAISE EXCEPTION 'Expected 0018'; END IF;
+END \$\$;
+GRANT CREATE ON SCHEMA public TO otter_migrator;
+GRANT SELECT, UPDATE ON public.alembic_version TO otter_migrator;
+GRANT TRIGGER ON public.hunt_history TO otter_migrator;
+SET LOCAL ROLE otter_migrator;
+$sql
+GRANT SELECT ON push_jobs, push_guard, push_guard_audit TO otter_admin;
+GRANT SELECT ON SEQUENCE push_jobs_id_seq TO otter_admin;
+GRANT INSERT ON push_jobs TO ob6b_api;
+GRANT USAGE ON SEQUENCE push_jobs_id_seq TO ob6b_api;
+DO \$\$ DECLARE writer name; BEGIN
+  FOR writer IN SELECT rolname FROM pg_roles
+    WHERE rolcanlogin AND NOT rolsuper AND rolname <> 'ob6b_api'
+      AND (has_any_column_privilege(oid,'public.hunt_history','INSERT') OR
+           has_any_column_privilege(oid,'public.hunt_history','UPDATE'))
+  LOOP
+    IF writer NOT IN ('ob6b_bird','ob6b_sonar','ob6b_hunt_retention','stage_expiry',
+                      'stage_sonar','stage_push_sonar','bird_clock_fyoz','bird_live_41u1') THEN
+      RAISE EXCEPTION 'Review additional hunt_history writer before migration: %', writer;
+    END IF;
+    EXECUTE format('GRANT INSERT(kind,world_id,available_at,expires_at) ON push_jobs TO %I',writer);
+    EXECUTE format('GRANT USAGE ON SEQUENCE push_jobs_id_seq TO %I',writer);
+  END LOOP;
+END \$\$;
+GRANT SELECT ON push_jobs TO ob6b_api;
+GRANT SELECT, DELETE ON push_jobs TO ob6b_hunt_retention;
+GRANT SELECT, UPDATE(published_at) ON push_jobs TO ob_push_publisher;
+GRANT SELECT, UPDATE(finished_at) ON push_jobs TO ob_push_worker, ob_push_test;
+GRANT UPDATE(claimed_at) ON push_jobs TO ob_push_test;
+GRANT SELECT, UPDATE(next_at,until_at,failures,sent,failed,expired,blocked) ON push_guard TO ob6b_worker, ob_push_worker, ob_push_test;
+GRANT SELECT, UPDATE(paused,watermark) ON push_guard TO ob6b_api;
+GRANT SELECT, INSERT ON push_guard_audit TO ob6b_api;
+RESET ROLE;
+REVOKE CREATE ON SCHEMA public FROM otter_migrator;
+REVOKE SELECT, UPDATE ON public.alembic_version FROM otter_migrator;
+REVOKE TRIGGER ON public.hunt_history FROM otter_migrator;
+DO \$\$ BEGIN
+  IF (SELECT version_num FROM public.alembic_version) IS DISTINCT FROM '0020' THEN RAISE EXCEPTION 'Expected 0020'; END IF;
+END \$\$;
+COMMIT;
+SQL
+    ;;
+  *) fail 'Usage: otter-db status|roles|connect|emergency|maintenance|check-auth|backup|verify DUMP|migrate 0018:0020 --writers-stopped' ;;
 esac

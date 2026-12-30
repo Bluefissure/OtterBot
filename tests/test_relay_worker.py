@@ -119,11 +119,12 @@ class RelayWorkerPostgresTests(unittest.TestCase):
         with patch("backend.relay_worker.time", side_effect=[100, 400]):
             worker(self.enqueue(queued_at=100))
         self.push.send.assert_not_called()
-        current = self.enqueue(queued_at=100)
+        now = time()
+        current = self.enqueue(queued_at=now)
         self.push.send.side_effect = PushError("rejected")
-        with patch("backend.relay_worker.time", return_value=101), self.assertRaises(PushError):
+        with self.assertRaises(PushError):
             worker(current)
-        with patch("backend.relay_worker.time", return_value=400):
+        with patch("backend.relay_worker.time", return_value=now + 300):
             worker(current)
         self.push.send.assert_called_once()
 
@@ -147,10 +148,11 @@ class RelayWorkerPostgresTests(unittest.TestCase):
     def test_expiry_after_unknown_send_preserves_failure_and_stops_next_group(self):
         self.subscribe(A, "S")
         self.subscribe(B, "S")
-        current = self.enqueue(queued_at=100)
-        with patch("backend.relay_worker.time", return_value=399) as clock:
+        now = time()
+        current = self.enqueue(queued_at=now)
+        with patch("backend.relay_worker.time", return_value=now + 299) as clock:
             def timeout(group, *, markdown):
-                clock.return_value = 400
+                clock.return_value = now + 300
                 raise TimeoutError("unknown")
 
             self.push.send.side_effect = timeout
@@ -347,7 +349,7 @@ class RelayWorkerPostgresTests(unittest.TestCase):
             first = pool.submit(self.deliver, outbox_id)
             try:
                 self.assertTrue(sending.wait(5))
-                # The competing worker must wait until the first outcome is known.
+                # The competing worker cannot claim A while its outcome is unknown.
                 with ThreadPoolExecutor(max_workers=1) as other:
                     second = other.submit(self.deliver, outbox_id)
                     release.set()

@@ -1,6 +1,7 @@
 import asyncio
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from importlib import import_module
@@ -19,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 from starlette.requests import ClientDisconnect, Request
 
-from backend import web_hunt
+from backend import hunt_push, push_guard, web_hunt
 from backend.catalog import HISTORY_WINDOW_SECONDS, HuntHistory, Monster, Territory, World
 from backend.config import Settings
 from backend.database import Base, make_engine
@@ -449,7 +450,7 @@ class WebHuntPostgresTests(WebHuntTests):
 
         return engine.execution_options(schema_translate_map={None: schema})
 
-    def test_committed_hunt_reaches_background_device_without_sse(self):
+    def test_committed_hunt_notifies_sse_but_only_worker_sends_push(self):
         migration = import_module("backend.migrations.versions.0014_hunt_events")
         with self.engine.begin() as db:
             db.exec_driver_sql(f"SET LOCAL search_path TO {self.schema}")
@@ -466,33 +467,30 @@ class WebHuntPostgresTests(WebHuntTests):
                 migration.upgrade()
 
         async def exercise():
-            loop = asyncio.get_running_loop()
-            delivered = asyncio.Queue()
-
-            def send(endpoint, p256dh, auth, **report):
-                loop.call_soon_threadsafe(delivered.put_nowait, report)
-                return 201
-
-            with patch("backend.web_hunt.public_key", return_value="test"), \
-                    patch("backend.push_sender.send_hunt", side_effect=send):
-                async with asyncio.timeout(8), web_hunt.hunt_lifespan(self.app):
-                    hub = self.app.state.hunt.events
-                    await hub.ready.wait()
-                    self.assertFalse(hub.clients)
-                    now = int(time())
+            async with asyncio.timeout(8), web_hunt.hunt_lifespan(self.app):
+                await self.app.state.hunt.events.ready.wait()
+                async with stream(self.app) as events:
                     with self.engine.begin() as db:
                         db.execute(insert(HuntHistory), [
                             dict(id=1, world_id=7, monster_id=1, instance_id=0, source="bird", time=now),
                             dict(id=2, world_id=7, monster_id=1, instance_id=1, source="sonar", time=now),
                             dict(id=3, world_id=7, monster_id=3, instance_id=1, source="bird", time=now),
                         ])
-                    report = await delivered.get()
-                    self.assertEqual(report["key"], "1044:叹息海:沉思之物:1")
-                    self.assertEqual(report["killed"], now)
-                    self.assertIn("幻影群岛", report["title"])
-                    self.assertIn("已触发", report["title"])
+                    self.assertEqual((await events.get())['body'], b'event: update\ndata: 1\n\n')
 
-        asyncio.run(exercise())
+        now = int(time())
+        with patch("backend.push_sender.send_hunt", return_value=201) as send, \
+                patch.object(push_guard, 'acquire', return_value=True), patch.object(push_guard, 'result'), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            asyncio.run(exercise())
+            send.assert_not_called()
+            hunt_push.dispatch(self.engine, 7, pool)
+            send.assert_called_once()
+            report = send.call_args.kwargs
+            self.assertEqual(report["key"], "1044:叹息海:沉思之物:1")
+            self.assertEqual(report["killed"], now)
+            self.assertIn("幻影群岛", report["title"])
+            self.assertIn("已触发", report["title"])
 
     def test_committed_events_concurrent_readers_and_listener_recovery(self):
         migration = import_module("backend.migrations.versions.0014_hunt_events")

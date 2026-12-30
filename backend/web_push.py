@@ -1,18 +1,15 @@
 """Session-bound hunt notifications and administrator-only Web Push tests."""
 
-import logging
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from anyio import CapacityLimiter, create_task_group, sleep, to_thread
-from anyio.abc import TaskGroup
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
-from sqlalchemy import Connection, Engine, and_, delete, func, insert, select, update
+from sqlalchemy import Connection, and_, delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from backend import push_sender
+from backend import push_jobs, push_sender
 from backend.catalog import World
 from backend.config import web_admin_ids
 from backend.email_auth import digest, throttle
@@ -29,7 +26,6 @@ def _user(response: Response, user_id: UUID = Depends(require_user)) -> UUID:
 
 router = APIRouter(prefix='/push', dependencies=[Depends(_user)])
 write = [Depends(require_origin)]
-logger = logging.getLogger(__name__)
 
 
 class _Body(BaseModel):
@@ -62,6 +58,7 @@ class _Subscription(_Body):
     endpoint: str = Field(max_length=2048)
     keys: _Keys
     filters: _Filters | None = None
+    login: str | None = Field(default=None, max_length=64)
 
     @field_validator('filters')
     @classmethod
@@ -141,24 +138,34 @@ def _change(db: Connection, request: Request, user_id: UUID, subscription_id: UU
     db.execute(update(PushSubscription).where(PushSubscription.id == subscription_id).values(**_tracking(db, values)))
 
 
+def _login(request: Request) -> str:
+    # A local preference namespace, not a session token or the database lookup digest.
+    return digest('push-login:' + request.cookies[SESSION])
+
+
 @router.get('/key')
 def key(request: Request):
     with _transaction(request) as db:
         row = db.execute(select(PushSubscription.id, PushSubscription.filters).where(
             PushSubscription.session_hash == digest(request.cookies[SESSION]),
         )).one_or_none()
-    return {'publicKey': push_sender.public_key(), 'id': row.id if row else None,
+    return {'publicKey': push_sender.public_key(), 'id': row.id if row else None, 'login': _login(request),
             'filters': row.filters if row else None}
 
 
 @router.post('/subscribe', dependencies=write)
 def subscribe(request: Request, body: _Subscription, user_id: UUID = Depends(_user)):
+    if body.login is not None and body.login != _login(request):
+        raise HTTPException(409, '登录已变更', headers=HEADERS)
     if body.filters is None and str(user_id) not in web_admin_ids():
         raise HTTPException(403, '仅管理员可以订阅测试', headers=HEADERS)
     _configured()
     if not push_sender.validate_subscription(body.endpoint, body.keys.p256dh, body.keys.auth):
         raise HTTPException(422, '无效的推送订阅', headers=HEADERS)
     with _transaction(request) as db:
+        # Serialize new bindings across all logins, not just tabs of one session.
+        if db.dialect.name == 'postgresql':
+            db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f'push-devices:{user_id}', 0))))
         session = _lock_session(db, request)
         same = and_(PushSubscription.endpoint == body.endpoint, PushSubscription.p256dh == body.keys.p256dh,
                     PushSubscription.auth == body.keys.auth)
@@ -174,7 +181,14 @@ def subscribe(request: Request, body: _Subscription, user_id: UUID = Depends(_us
         throttle(request, 'push-subscribe', str(user_id), connection=db)
         # Only the complete browser capability can rebind a device. Never transfer another login's preferences.
         rebind = same if body.filters else same & PushSubscription.filters.is_(None)
-        db.execute(delete(PushSubscription).where(owned | rebind))
+        sub = PushSubscription
+        if not current:
+            devices = select(sub.id).join(WebSession).where(
+                WebSession.user_id == user_id, WebSession.expires_at > func.now(),
+            )
+            if db.scalar(devices.offset(4).limit(1)) and not db.scalar(devices.where(rebind)):
+                raise HTTPException(409, '每个账户最多可订阅 5 台设备，请先在其他设备取消订阅')
+        db.execute(delete(sub).where(owned | rebind))
         subscription_id = uuid4()
         tracking = _tracking(db, body.filters.normalized() if body.filters else None)
         db.execute(insert(PushSubscription).values(id=subscription_id, session_hash=session,
@@ -204,72 +218,13 @@ def unsubscribe(request: Request, body: _Target):
         ))
 
 
-def _deliver(engine: Engine, subscription_id: UUID) -> None:
-    # Resolve credentials only after the delay and worker wait, never from the request.
-    with engine.connect() as db:
-        row = db.execute(select(PushSubscription.endpoint, PushSubscription.p256dh, PushSubscription.auth,
-                                WebSession.user_id).join(WebSession).where(
-            PushSubscription.id == subscription_id, WebSession.expires_at > func.now(),
-        )).one_or_none()
-    if not row or str(row.user_id) not in web_admin_ids():
-        return
-    status = push_sender.send_test(row.endpoint, row.p256dh, row.auth)
-    if not 200 <= status < 300:
-        logger.warning('Push test failed: status=%d', status)
-    if status in (404, 410):
-        with engine.begin() as db:
-            db.execute(delete(PushSubscription).where(PushSubscription.id == subscription_id))
-
-
-class _Tests:
-    def __init__(self, group: TaskGroup, engine: Engine):
-        self.group = group
-        self.engine = engine
-        self.workers = CapacityLimiter(2)
-        self.pending = 0
-
-    def schedule(self, body: _Test) -> None:
-        if self.pending >= 16:
-            raise HTTPException(429, '等待测试过多，请稍后再试', headers=HEADERS)
-        self.pending += 1
-        self.group.start_soon(self._run, body.id, body.delay)
-
-    async def _run(self, subscription_id: UUID, delay: int) -> None:
-        try:
-            await sleep(delay)
-            await to_thread.run_sync(_deliver, self.engine, subscription_id, limiter=self.workers)
-        except Exception as exc:
-            # Isolate failed deliveries from the application lifespan; never log payloads.
-            logger.warning('Push test failed: %s', type(exc).__name__)
-        finally:
-            self.pending -= 1
-
-
-@asynccontextmanager
-async def push_lifespan(app: FastAPI):
-    async with create_task_group() as group:
-        app.state.push_tests = _Tests(group, app.state.engine)
-        try:
-            yield
-        finally:
-            group.cancel_scope.cancel()
-
-
-def _authorize_test(request: Request, body: _Test, user_id: UUID = Depends(require_admin)) -> _Test:
+@router.post('/test', dependencies=write, status_code=202)
+def test_push(request: Request, body: _Test, user_id: UUID = Depends(require_admin)):
     _configured()
     with _transaction(request) as db:
         if not db.scalar(select(PushSubscription.id).where(
-            PushSubscription.id == body.id, PushSubscription.session_hash == digest(request.cookies[SESSION]),
-        )):
-            raise HTTPException(404, '订阅不存在', headers=HEADERS)
-    try:
-        throttle(request, 'push-test', str(user_id))
-    except HTTPException as exc:
-        exc.headers = HEADERS
-        raise
-    return body
-
-
-@router.post('/test', dependencies=write, status_code=202)
-async def test_push(request: Request, body: _Test = Depends(_authorize_test)):
-    request.app.state.push_tests.schedule(body)
+            PushSubscription.id == body.id, PushSubscription.session_hash == _lock_session(db, request),
+        ).with_for_update()):
+            raise HTTPException(404, '订阅不存在')
+        throttle(request, 'push-test', str(user_id), connection=db)
+        push_jobs.enqueue_test(db, body.id, body.delay)
