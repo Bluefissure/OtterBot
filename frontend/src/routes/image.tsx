@@ -30,7 +30,7 @@ function Picture({ photo, queued }: { photo: Photo; queued?: boolean }) {
 function PhotoGrid({ items, open }: { items: Photo[]; open: (index: number) => void }) {
   const grid = useRef<HTMLDivElement>(null)
   const frontier = useRef<HTMLDivElement>(null)
-  const append = useRef<(items: Photo[]) => void>(null)
+  const syncItems = useRef<(items: Photo[]) => void>(null)
 
   useLayoutEffect(() => {
     const root = grid.current!
@@ -80,6 +80,10 @@ function PhotoGrid({ items, open }: { items: Photo[]; open: (index: number) => v
       near = entry.isIntersecting
       if (near) fill()
     }, { rootMargin: '400px 0px' })
+    function reflow() {
+      heights.fill(0)
+      placed.forEach((ratio, card) => place(card, ratio))
+    }
     const observer = new ResizeObserver(([entry]) => {
       if (width === entry.contentRect.width) return
       width = entry.contentRect.width
@@ -87,15 +91,28 @@ function PhotoGrid({ items, open }: { items: Photo[]; open: (index: number) => v
       const count = Math.max(2, Math.floor((width + gap) / (260 + gap)))
       cardWidth = (width - gap * (count - 1)) / count
       root.style.setProperty('--card-width', `${cardWidth}px`)
-      heights = Array(count).fill(0)
-      placed.forEach((ratio, card) => place(card, ratio))
+      heights = Array(count)
+      reflow()
       fill()
     })
     observer.observe(frontier.current!)
     proximity.observe(frontier.current!)
     root.addEventListener('load', settle, true)
     root.addEventListener('error', settle, true)
-    append.current = items => { photos = items; fill() }
+    syncItems.current = items => {
+      // Only placed cards can be opened and removed. Keep pending loads in their slots.
+      if (items.length < photos.length) {
+        for (const card of placed.keys()) {
+          if (card.parentElement !== root) {
+            placed.delete(card)
+            next--
+          }
+        }
+        reflow()
+      }
+      photos = items
+      fill()
+    }
     return () => {
       proximity.disconnect()
       observer.disconnect()
@@ -103,7 +120,7 @@ function PhotoGrid({ items, open }: { items: Photo[]; open: (index: number) => v
       root.removeEventListener('error', settle, true)
     }
   }, [])
-  useLayoutEffect(() => { append.current!(items) }, [items])
+  useLayoutEffect(() => { syncItems.current!(items) }, [items])
 
   return <div className="ig-grid" ref={grid}>
     {items.map((item, i) => <button key={item.id} type="button" onClick={() => open(i)}>
@@ -233,13 +250,19 @@ export default function ImageGallery() {
       const response = await fetch(path, options)
       if (response.status === 401) return lock()
       if (!response.ok) return setModalError(await failure(response))
-      dialog.current?.close()
-      if (options.method === 'POST') {
-        setMine(true)
-        setTerm('')
-        setDraft('')
-        setExact(false)
+      if (options.method === 'DELETE' && page && index !== null) {
+        const items = page.items.slice()
+        items.splice(index, 1)
+        setPage({ ...page, items })
+        if (items.length) setIndex(Math.min(index, items.length - 1))
+        else dialog.current?.close()
+        return
       }
+      dialog.current?.close()
+      setMine(true)
+      setTerm('')
+      setDraft('')
+      setExact(false)
       reset()
     } catch {
       setModalError('网络中断，操作结果未知，请刷新图库查看。')
@@ -314,7 +337,7 @@ export default function ImageGallery() {
             search(photo.category, true)
           }}>查看同分类</Button>
           <a className="ig-original" href={photo.url} target="_blank" rel="noreferrer"><ExternalLink size={16} />查看原图</a>
-          {photo.can_delete && <RemovePhoto key={photo.id} photo={photo} busy={busy}
+          {photo.can_delete && <RemovePhoto key={photo.id} photo={photo} busy={busy || loading}
             remove={() => void change(`${api}/${photo.id}`, { method: 'DELETE' })} />}
         </div>
       </> : <form className="ig-upload" key={`${revision}:${category}`} onSubmit={upload}>
