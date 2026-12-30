@@ -167,7 +167,7 @@ def record(session: Session, report: Observation, *, live: bool) -> FateOccurren
         enqueue_fate(session, row)
         at = datetime.fromtimestamp(report.last_seen, UTC)
         # Receivers can insert only these four columns, not read or modify jobs.
-        session.execute(insert(PushJob.__table__).inline().values(
+        session.execute(insert(Base.metadata.tables[PushJob.__tablename__]).inline().values(
             kind='fate', world_id=row.world_id, available_at=at, expires_at=at + timedelta(seconds=60)))
     session.execute(select(func.pg_notify('otterbot_fate', str(report.world_id))))
     return row

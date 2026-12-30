@@ -1,3 +1,4 @@
+import argparse
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -8,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from sqlalchemy import event, insert, select, update
+from sqlalchemy import create_engine, event, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend import relay
@@ -39,6 +40,8 @@ class ReceiverTests(unittest.TestCase):
     def test_audit_denial_or_redirect_never_follows_external_destination(self):
         from backend.fate_audit import run_audit
 
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
         for status in (403, 429, 302):
             with self.subTest(status=status), patch("backend.fate_audit.HTTPSConnection") as connect, \
                     self.assertLogs("backend.fate_audit", "WARNING"):
@@ -47,19 +50,22 @@ class ReceiverTests(unittest.TestCase):
                 stop = Event()
                 if status == 302:
                     connect.return_value.request.side_effect = lambda *a, **kw: stop.set()
-                run_audit(None, stop, 3600)
+                run_audit(engine, stop, 3600)
                 self.assertEqual(connect.call_count, 1)
                 self.assertEqual(connect.call_args.args[0], "nest.garlandtools.cn")
                 response.read.assert_not_called()
 
     def test_bird_audit_only_on_explicit_opt_in_and_fates_enabled(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        args = argparse.Namespace(config=None, source="bird", duration=None, enqueue=False)
         for disabled, hunts_only, interval, expected in (("0", "0", "0", False), ("0", "1", "3600", False),
                                                          ("1", "0", "3600", False), ("0", "0", "3600", True)):
             with patch.dict(os.environ, FATE_DISABLED=disabled, BIRD_HUNTS_ONLY=hunts_only,
                             FATE_AUDIT_SECONDS=interval), patch.object(relay, "Thread") as thread, \
                     patch.object(relay, "load_settings", return_value=SimpleNamespace(mqtt={})), \
                     patch("utils.hunt_relay.transport.MqttListener") as listener:
-                relay.receive(None, SimpleNamespace(config=None, source="bird", duration=None, enqueue=False))
+                relay.receive(engine, args)
                 self.assertEqual(listener.call_args.kwargs["include_fates"], disabled == hunts_only == "0")
                 self.assertEqual(thread.return_value.start.called, expected)
 

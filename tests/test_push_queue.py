@@ -70,7 +70,7 @@ class PushQueueTests(unittest.TestCase):
         with self.engine.begin() as db:
             with Operations.context(MigrationContext.configure(db)):
                 import_module('backend.migrations.versions.0021_fate_occurrences').upgrade()
-            FatePushClaim.__table__.create(db)
+            Base.metadata.tables[FatePushClaim.__tablename__].create(db)
             now = datetime.now(UTC)
             stamp = int(now.timestamp()) - 1
             db.execute(update(PushSubscription).values(fate_filters={'world_ids': [1044]},

@@ -699,7 +699,7 @@ class WebHuntPostgresTests(WebHuntTests):
 
     def test_fate_delta_uses_game_world_and_stable_occurrence_id(self):
         self.app.include_router(web_fate.router, prefix='/api')
-        FateOccurrence.__table__.create(self.engine, checkfirst=True)
+        Base.metadata.tables[FateOccurrence.__tablename__].create(self.engine, checkfirst=True)
 
         async def exercise():
             async with asyncio.timeout(8), web_hunt.hunt_lifespan(self.app):
