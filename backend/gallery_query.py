@@ -4,19 +4,44 @@ from random import Random
 from secrets import randbelow
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Engine, func, select
+from sqlalchemy import BigInteger, Engine, String, case, func, literal, select
 from sqlalchemy.orm import Session
 
-from backend.gallery import GalleryImage
+from backend.gallery import MAX_PENDING, MAX_PENDING_BYTES, GalleryImage, GalleryPendingFile, ReviewStatus
+
+
+MEDIA_COLUMNS = (GalleryImage.width, GalleryImage.height, GalleryImage.frame_count, GalleryImage.duration_ms,
+                 (GalleryImage.frame_count > 1).label('is_animated'))
+# Only self and administrator queries join private storage. Never fetch the blob for lists.
+PRIVATE_COLUMNS = (
+    case((GalleryPendingFile.image_id.is_not(None),
+          literal('/api/image/') + GalleryImage.id.cast(String) + '/preview'), else_=GalleryImage.url).label('url'),
+    GalleryPendingFile.size_bytes, GalleryPendingFile.expires_at, GalleryPendingFile.error.label('publish_error'),
+)
+
+
+def storage_usage(db) -> dict[str, int]:
+    count, size = db.execute(select(func.count(GalleryPendingFile.image_id),
+                                    func.coalesce(func.sum(GalleryPendingFile.size_bytes), 0))).one()
+    return {'count': count, 'bytes': size, 'max_count': MAX_PENDING, 'max_bytes': MAX_PENDING_BYTES}
 
 
 def gallery_page(category: str, keyword: str, before: int | None, limit: int, *,
-                 owner: UUID | None = None, with_owner: bool = False):
-    query = select(GalleryImage.id, GalleryImage.category, GalleryImage.url)
+                 owner: UUID | None = None, with_owner: bool = False, status: ReviewStatus | None = None):
+    query = select(GalleryImage.id, GalleryImage.category)
     if with_owner:
-        query = query.add_columns(GalleryImage.owner_id)
+        query = query.add_columns(GalleryImage.owner_id, *MEDIA_COLUMNS)
+    else:
+        query = query.add_columns(GalleryImage.frame_count)
     if owner is not None:
-        query = query.where(GalleryImage.owner_id == owner)
+        query = (query.add_columns(*PRIVATE_COLUMNS, GalleryImage.review_status, GalleryImage.reviewed_at,
+                                   GalleryImage.rejection_reason)
+                 .outerjoin(GalleryPendingFile).where(GalleryImage.owner_id == owner))
+        if status is not None:
+            query = query.where(GalleryImage.review_status == status)
+    else:
+        query = query.add_columns(GalleryImage.url).where(
+            GalleryImage.review_status.in_(("legacy", "approved")), GalleryImage.url.is_not(None))
     if category:
         query = query.where(GalleryImage.category == category)
     if term := keyword.strip():
@@ -51,15 +76,16 @@ class Shuffle:
 
 
 def shuffled_page(session: Session, category: str, keyword: str, owner: UUID | None,
-                  order: Shuffle | None, size: int):
+                  order: Shuffle | None, size: int, *, status: ReviewStatus | None = None):
+    query = gallery_page(category, keyword, None, size + 1, owner=owner, with_owner=True,
+                         status=status).order_by(None)
     if order is None:
-        high = session.scalar(select(func.max(GalleryImage.id)))
+        high = session.scalar(query.with_only_columns(func.max(GalleryImage.id)).limit(None))
         if not high:
             return [], None
         order = Shuffle.new(high)
 
     high, start, step, pos = order.high, order.start, order.step, order.position
-    query = gallery_page(category, keyword, None, size + 1, owner=owner, with_owner=True).order_by(None)
     rows = []
     if not (category or keyword.strip() or owner):
         # Dense galleries: a bounded primary-key lookup, including one lookahead.
@@ -86,9 +112,16 @@ def shuffled_page(session: Session, category: str, keyword: str, owner: UUID | N
     return page, next_cursor
 
 
+def _public_result(row) -> dict:
+    result = {'id': row.id, 'category': row.category, 'url': row.url}
+    if row.frame_count > 1:
+        result.update(is_animated=True, frame_count=row.frame_count)
+    return result
+
+
 def search(engine: Engine, category: str, keyword: str, before: int | None, limit: int) -> list[dict]:
     with engine.connect() as db:
-        return [dict(row) for row in db.execute(gallery_page(category, keyword, before, limit)).mappings()]
+        return [_public_result(row) for row in db.execute(gallery_page(category, keyword, before, limit))]
 
 
 def one(engine: Engine, category: str, image_id: int | None = None) -> dict | None:
@@ -98,5 +131,5 @@ def one(engine: Engine, category: str, image_id: int | None = None) -> dict | No
     else:
         query = query.where(GalleryImage.id == image_id)
     with engine.connect() as db:
-        row = db.execute(query).mappings().first()
-        return dict(row) if row else None
+        row = db.execute(query).first()
+        return _public_result(row) if row else None

@@ -204,7 +204,8 @@ class MCPServerTests(unittest.TestCase):
         url = 'https://i.loli.net/example.png'
         with self.engine.begin() as db:
             user = db.scalar(select(MCPClient.owner_id).where(MCPClient.id == self.client_id))
-            db.execute(insert(GalleryImage).values(id=1, owner_id=user, category='海边', url=url))
+            db.execute(insert(GalleryImage).values(id=1, owner_id=user, category='海边', url=url, review_status='legacy'))
+            db.execute(insert(GalleryImage).values(id=2, owner_id=user, category='海边', url='https://i.loli.net/new.png'))
             db.execute(insert(MCPPermission).values(client_id=self.client_id, tool='gallery_search'))
         tools = self.rpc().json()['result']['tools']
         self.assertEqual([tool['name'] for tool in tools], ['gallery_search'])

@@ -238,6 +238,7 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
   或 `WEB_NET.6:8001`（可选绿，各自独占地址），
   仅信任 `WEB_NET.1`。宿主必须隔离非受信进程，确认 Caddy 来源确为该网关，覆盖来访转发头；
   按原站点保留旧回调和受保护路由，核对登录门禁、图库 GET 与写操作的分流，禁止匿名回退。
+- 图库使用独立的固定出口：`GROUP_NET` 下 `.2/.6`（蓝/绿 API）经 `gallery-egress` 的 `.5:443` 到 `s.ee:443` 发布，经 `gallery-cdn` 的 `.7:443` 到 `i.see.you:443` 校验动图。TLS 由 API 直接校验。两个出口都只接 `graph` 和 `egress-out`，不接数据库、不传入图床密钥。更新时先启动出口，再重建 API 使主机映射生效。
 - `egress` 仅连接九个内部目的网和独立外联网，不接数据库。`GROUP_NET` 下 `.2/.6`（蓝/绿）经 `.4` 到
   `graph.qq.com`；`.18/.22`（蓝/绿）及 `.19`（登记）经 `.21` 到 `api.bot.qq.com`。
   `PUSH_NET` 下发送器经 `.3/.20/.37/.54/.71` 分别到 `bots.qq.com`、`api.sgroup.qq.com`、
@@ -331,6 +332,20 @@ Bird 和 Sonar 的接收角色除写入历史外还需 `SELECT (id) ON hunt_hist
 更新 `status, approved_at, updated_at`，读取 `mcp_usage_logs`，并对 `mcp_permissions`
 拥有 SELECT、INSERT、DELETE 和 UPDATE(tool)（用于行锁）。不要给 MCP 查询进程这些管理权限。
 在开放入口前用隔离申请验证审核、撤权和普通账号拒绝访问。
+
+### 图库审核
+
+升级前备份数据库，暂停投稿、批量导入及旧版网站和 MCP 的图库访问。迁移至 `0024` 时，已有图片标记为历史免审，之后写入的图片默认待审。同步更新 API、MCP 和前端后再开放访问；旧版查询不识别审核状态，不能混用或单独回退到旧版。降级会丢失审核状态和审核记录。
+
+分权部署时，网站数据库角色需读取及更新 `gallery_images` 的审核字段、锁定投稿人对应的 `users` 行、读写 `gallery_upload_bans`，并能读取审核记录、写入 `gallery_review_logs` 和 `gallery_ban_logs`、使用对应 ID 序列。MCP 只需增加对 `gallery_images.review_status` 的读取权限，不授予审核日志或禁投列表访问权。请先确认至少有一个可登录的管理员，再开放投稿。
+
+### 私有暂存与动图
+
+从 `0024` 升级到 `0025` 前暂停投稿和审核，备份数据库并验证恢复。原有外链保持不变，不会变为私有。新投稿的 WebP 内容私有存入 PostgreSQL。全站限 100 张、100 MiB，两者先到为准，另需为 WAL、备份和数据库维护预留空间。备份含未公开文件，请限制访问并按保留策略清理。已产生私有数据后不要直接降级。
+
+网站数据库角色需能读写 `gallery_pending_files`、写入和清理 `gallery_upload_attempts`、使用其 ID 序列，且可更新 `gallery_images.url`、读取并写入图片尺寸、帧数和时长。MCP 仅额外读取 `gallery_images.frame_count`。私有预览 `/api/image/{id}/preview` 仅走登录站点，禁止 CDN 和代理缓存。
+
+发布由 API 后台任务处理，审核通过后最多并发发布三张。过期清理每小时运行；发布失败仍占用容量，请在管理中心核对失败原因后重试或驳回。升级时用隔离账号验证私有预览、审核队列、发布和图片检索，确保未审核图片不出站。
 
 ### 特殊 FATE
 

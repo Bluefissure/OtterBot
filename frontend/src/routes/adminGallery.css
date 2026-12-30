@@ -1,0 +1,121 @@
+.ag, .ag-logs { font-variant-numeric: tabular-nums; }
+.ag .filters { flex-wrap: wrap; gap: 0 clamp(12px, 1.8vw, 28px); }
+.ag .filters button { padding-block: 16px; }
+.ag .filters span { margin-left: 3px; }
+.ag-storage {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; padding-top: 12px;
+  font-size: 14px; color: var(--muted);
+}
+.ag-storage label { display: flex; align-items: center; gap: 10px; }
+.ag-storage progress { width: 110px; height: 10px; accent-color: var(--accent); }
+.ag-storage strong { color: var(--ui-text); }
+.ag-bar { padding-block: 14px; }
+.ag-category { flex: 1 1 430px; gap: 8px; min-width: 0; }
+.ag-category > input { flex: 1 1 145px; min-width: 0; min-height: 42px; }
+.ag-category > small, .ag-bar > small { overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .ag-category > input { flex-basis: 100%; }
+}
+.ag-filter { flex: 1 1 300px; max-width: 490px; gap: 8px; }
+.ag-filter input { flex: 1; min-height: 42px; }
+.ag-position, .ag-logs .ag-filter, .ag-logs time { margin-left: auto; }
+.ag-position span { min-width: 7ch; text-align: center; }
+.ag-stage { padding-bottom: 20px; }
+.ag-stage:focus { outline: none; }
+.ag-batch {
+  position: sticky; z-index: 2; top: var(--safe-top); padding: 10px 0;
+  background: var(--ui-surface); border-block: 1px solid var(--line);
+}
+.ag-batch small { color: var(--muted); }
+.ag-bulk-actions { margin-left: auto; gap: 8px; }
+.ag-grid { columns: 220px; column-gap: 14px; padding-top: 14px; }
+.ag-tile {
+  display: inline-block; vertical-align: top; position: relative; break-inside: avoid;
+  margin-bottom: 14px; width: 100%; border: 1px solid var(--line); border-radius: var(--ui-radius-lg);
+}
+.ag-tile[data-checked=true] { background: var(--ui-selected); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.ag-tile [data-slot=checkbox] {
+  display: flex; flex-direction: column; align-items: stretch; gap: 0; font-size: 14px;
+}
+.ag-tile [data-slot=checkbox] input {
+  position: absolute; z-index: 1; top: 10px; left: 10px; width: 21px; height: 21px;
+  box-shadow: 0 0 0 3px var(--ui-surface); border-radius: 2px;
+}
+.ag-media {
+  position: relative; min-height: 110px; overflow: hidden;
+  background: var(--ui-subtle); color: var(--muted); border-radius: var(--ui-radius-lg) var(--ui-radius-lg) 0 0;
+}
+.ag-media img, .ag-media canvas:not([hidden]) {
+  display: block; width: 100%; height: auto; min-height: 110px; max-height: 52svh; object-fit: contain;
+}
+.ag-caption { padding: 12px 60px 12px 8px; min-height: 48px; }
+.admin .ag-tile button {
+  position: absolute; right: 3px; bottom: 3px; font-size: 14px; color: var(--accent);
+  border: 0; padding-inline: 10px;
+}
+.ag-dialog {
+  max-height: var(--safe-height); width: min(460px, 91vw, var(--safe-width)); margin: auto; padding: 20px;
+  background: var(--ui-surface); color: var(--ui-text); border: 1px solid var(--line); border-radius: 16px;
+  overscroll-behavior: contain;
+}
+.ag-dialog::backdrop { background: #0a1d3270; }
+.ag-dialog .ag-reject, .ag-dialog h3 { margin: 0; }
+.ag-dialog p { padding: 0; margin: 0; color: var(--muted); }
+.ag-dialog .admin-row:last-child { justify-content: flex-end; }
+.ag-work { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 33%, 420px); gap: clamp(16px, 2vw, 30px); }
+.ag-preview, .ag-loading { --gallery-preview-height: min(60svh, 680px); min-height: var(--gallery-preview-height); }
+.ag-preview {
+  display: grid; align-items: center; align-self: start;
+  background: var(--ui-subtle); border-radius: var(--ui-radius-lg);
+}
+.ag-preview .gallery-controls button[data-icon-only] { padding: 0; }
+.ag-title { justify-content: space-between; }
+.ag-title h3, .ag-logs h3 { margin: 0; }
+.ag-title a { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); }
+.ag-title a:hover { text-decoration: underline; }
+.ag-actions { margin-top: 14px; gap: 8px; }
+.ag-actions button { flex: 1; white-space: nowrap; }
+.ag-message:not(:empty) { margin-top: 10px; color: var(--accent); }
+.ag-reject { display: grid; gap: 10px; margin-top: 14px; }
+.ag-reject .admin-row { gap: 8px; }
+.admin .ag-reject button[aria-pressed] { font-size: 14px; min-height: 38px; padding-inline: 10px; }
+.ag-reject button[aria-pressed=true] { background: var(--ui-selected); color: var(--accent); }
+.ag-reject small, .ag-bar small, .ag-people, .ag-logs time { color: var(--muted); font-size: 14px; }
+.ag-details dl { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 14px; }
+.ag-logs article { padding: 14px 0; }
+.ag-logs article p { padding: 6px 0 0; white-space: pre-wrap; }
+.ag-people { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-top: 5px; }
+@media (max-width: 850px) {
+  .ag-batch { gap: 6px 12px; }
+  .ag-bulk-actions { flex-basis: 100%; }
+  .ag-bulk-actions button { flex: 1; white-space: nowrap; }
+  .ag .admin-head { padding-bottom: 10px; gap: 8px; }
+  .ag .filters { width: 100%; display: grid; grid-template-columns: repeat(7, 1fr); gap: 0 8px; }
+  .ag .filters span { display: block; margin: 0; }
+  .ag .filters button { padding-block: 8px; }
+  .ag-work { grid-template-columns: minmax(0, 1fr); }
+  .ag-preview, .ag-loading { --gallery-preview-height: min(50svh, 480px); }
+  .ag-details dl { grid-template-columns: auto 1fr; gap: 6px 12px; }
+  .ag-details dd { margin-bottom: 0; }
+}
+@media (max-width: 640px) {
+  .ag-grid { columns: 2; column-gap: 10px; padding-top: 10px; }
+  .ag-tile { margin-bottom: 10px; }
+  .ag-caption { padding: 8px 8px 0; min-height: 0; }
+  .admin .ag-tile button { position: static; width: 100%; }
+  .ag-batch { font-size: 14px; padding-block: 6px; }
+  .admin .ag-bulk-actions button, .admin .ag-position button { padding-inline: 4px; }
+  .ag-bulk-actions, .ag-position { gap: 5px; }
+  .ag .filters { grid-template-columns: repeat(4, 1fr); }
+  .ag-storage { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; }
+  .ag-storage strong:first-child { grid-row: span 2; }
+  .ag-storage strong[role] { grid-column: 1 / -1; }
+  .ag-storage label { justify-content: space-between; }
+  .ag-storage progress { width: 30%; }
+  .ag-bar { gap: 8px; padding-block: 10px; }
+  .ag-filter { flex-basis: 100%; max-width: none; }
+  .ag-logs time { flex-basis: 100%; }
+  .ag-logs article .admin-row { row-gap: 2px; }
+  .admin .ag-actions button { padding-inline: 6px; }
+  .admin .ag-reject button[aria-pressed] { min-height: var(--ui-height-lg); }
+}

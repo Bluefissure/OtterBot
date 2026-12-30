@@ -12,6 +12,21 @@
   gap: 16px; margin: 16px 0 20px; font-size: var(--ui-label);
 }
 .ig > p[role=status] { overflow-wrap: anywhere; }
+.ig-reviews, .ig-review { margin-bottom: 16px; font-size: var(--ui-label); }
+.ig-reviews p { margin: 12px 0 0; color: var(--ui-success); }
+.ig-reviews .ig-ban { color: var(--ui-danger); }
+.ig-badge {
+  display: inline-block; padding: 3px 8px; border-radius: var(--ui-radius); font-size: 13px; font-weight: 600;
+  background: var(--ui-surface); color: var(--muted);
+}
+.ig-badge[data-status=pending] { color: var(--ui-warning); }
+.ig-badge[data-status=publishing] { color: var(--accent); }
+.ig-badge[data-status=approved] { color: var(--ui-success); }
+.ig-badge[data-status=rejected], .ig-badge[data-status=failed] { color: var(--ui-danger); }
+.ig-review { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+.ig-review .ig-badge { background: var(--ui-subtle); }
+.ig-review time { color: var(--muted); }
+.ig-review p { flex-basis: 100%; max-width: 42em; margin: 0; white-space: pre-wrap; }
 
 .ig-grid { position: relative; column-gap: 16px; }
 .ig-frontier, .ig-grid button { position: absolute; top: var(--frontier, 0); left: 0; height: 1px; }
@@ -20,9 +35,10 @@
   visibility: hidden; display: block; overflow: hidden; width: var(--card-width);
   border-radius: var(--ui-radius-lg); background: var(--ui-subtle);
 }
-.ig-grid img { width: 100%; display: block; height: 100%; object-fit: contain; transition: filter var(--ui-fast); }
-.ig-grid button:hover img { filter: brightness(.86); }
-.ig-grid button span:last-child {
+.ig-grid :is(img, canvas:not([hidden])) { width: 100%; display: block; height: 100%; object-fit: contain; transition: filter var(--ui-fast); }
+.ig-grid button:hover :is(img, canvas) { filter: brightness(.86); }
+.ig-grid .ig-badge { position: absolute; top: 8px; left: 8px; }
+.ig-grid .ig-category {
   position: absolute; bottom: 8px; left: 8px; max-width: calc(100% - 16px); white-space: nowrap;
   text-overflow: ellipsis; overflow: hidden; padding: 3px 8px; background: #0a1d32c2; color: white;
   border-radius: var(--ui-radius); font-size: 13px;
@@ -30,8 +46,8 @@
 .ig-foot { flex-wrap: wrap; justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
 .ig-foot:not(:empty) { margin-top: 20px; }
 .ig-foot span, .ig-dialog [role=alert] { color: var(--ui-danger); }
-.ig-empty, .ig-broken { display: block; text-align: center; color: var(--muted); padding: 56px 0; }
-.ig-grid .ig-broken { font-size: 13px; padding: 0 8px 28px; }
+.ig-empty { text-align: center; color: var(--muted); padding: 56px 0; }
+.ig-grid .gallery-missing { min-height: 0; font-size: 13px; padding: 0 8px; }
 
 .ig-dialog {
   color: var(--ui-text); background: var(--ui-surface); border: none; border-radius: 20px;
@@ -40,7 +56,7 @@
 }
 .ig-dialog::backdrop { background: #100c31b8; }
 .ig-dialog .ig-toolbar { flex-wrap: nowrap; }
-.ig-dialog > img { display: block; margin: 16px auto; max-height: 67dvh; max-width: 100%; }
+.ig-dialog .gallery-preview { margin: 16px auto; --gallery-preview-height: min(65dvh, max(140px, 100dvh - 340px)); }
 .ig-actions { flex-wrap: wrap; justify-content: center; }
 .ig-original {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--ui-height);
@@ -65,11 +81,16 @@
   .ig-toolbar h2 { font-size: 18px; }
   .ig-search { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin: 12px 0 16px; }
   .ig-search [data-slot=search-field] { grid-column: 1 / -1; }
+  .ig-reviews [data-slot=toggle-group] { width: 100%; flex-wrap: wrap; }
+  .ig-reviews [data-slot=toggle-item] { flex-basis: 25%; }
+  .ig > .ig-toolbar:has(a) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ig > .ig-toolbar a { justify-self: end; }
   .ig-grid { column-gap: 8px; }
   .ig-dialog { padding: 16px; }
   .ig-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ig-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
   .ig-step { justify-content: space-evenly; }
-  .ig-dialog > img { max-height: min(60dvh, max(140px, 100dvh - 256px)); }
+  .ig-dialog .gallery-preview { --gallery-preview-height: min(60dvh, max(140px, 100dvh - 390px)); }
 }
 @media (max-width: 375px) {
   .ig > .ig-toolbar h2 { width: 100%; }

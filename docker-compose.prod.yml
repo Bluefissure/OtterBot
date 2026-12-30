@@ -39,8 +39,12 @@ x-web-api: &web-api
   depends_on:
     db: {condition: service_healthy}
     egress: {condition: service_started}
+    gallery-egress: {condition: service_started}
+    gallery-cdn: {condition: service_started}
   extra_hosts:
     - "graph.qq.com:${GROUP_NET:-10.217.63}.4"
+    - "s.ee:${GROUP_NET:-10.217.63}.5"
+    - "i.see.you:${GROUP_NET:-10.217.63}.7"
     - "api.bot.qq.com:${GROUP_NET:-10.217.63}.21"
   healthcheck:
     test: [CMD, python, -c, "import http.client as h, os; c=h.HTTPConnection(os.environ['UVICORN_HOST'],8001,timeout=8); c.request('GET','/health/ready'); exit(c.getresponse().status != 200)"]
@@ -246,6 +250,20 @@ services:
       - "api.ffxivsonar.com:${PUSH_NET:-10.217.64}.37"
       - "bluefissure.cn:${PUSH_NET:-10.217.64}.54"
       - "nest.garlandtools.cn:${PUSH_NET:-10.217.64}.71"
+
+  gallery-cdn:
+    <<: *egress
+    command: [python, -m, backend.egress, "${GROUP_NET:-10.217.63}", --gallery-cdn]
+    networks:
+      graph: {ipv4_address: "${GROUP_NET:-10.217.63}.7"}
+      egress-out: {}
+
+  gallery-egress:
+    <<: *egress
+    command: [python, -m, backend.egress, "${GROUP_NET:-10.217.63}", --gallery-only]
+    networks:
+      graph: {ipv4_address: "${GROUP_NET:-10.217.63}.5"}
+      egress-out: {}
 
   egress:
     <<: *egress

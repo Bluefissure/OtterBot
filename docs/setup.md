@@ -162,10 +162,11 @@ admin list-keys "$CLIENT_ID"
 工具描述不能强制第三方客户端执行审核，请只授权可信应用。
 
 任务查询需读取 `game_version`、`game_quest`、`game_quest_edge`；狩猎查询需读取 `worlds`、
-`territories`、`monsters`、`hunt_history`。图库仅需 `gallery_images` 的 `id`、`category`、`url` 列。
+`territories`、`monsters`、`hunt_history`。图库仅需 `gallery_images` 的 `id`、`category`、`url`、`review_status`、`frame_count` 列。不要授予读取图库暂存文件的权限。
+搜索、随机和按 ID 查询均只返回历史免审或审核通过的图片。待审核和驳回的图片按 ID 查询时与不存在的图片相同。
 预览需 HTTPS 直连 `i.see.you`、`cdn.sa.net`、`s2.loli.net` 或 `i`、`vip1`、`vip2` 的
-`loli.io` / `loli.net` 图床，不跟随跳转。只解码不超过 8 MiB、1600 万像素的静态 JPEG、PNG、
-WebP，最长边缩至 1280 像素以内。预览失败不表示原图安全。
+`loli.io` / `loli.net` 图床，不跟随跳转。只解码不超过 8 MiB、1600 万像素的 JPEG、PNG、
+WebP，最长边缩至 1280 像素以内。动图投稿带 `is_animated` 和 `frame_count`，MCP 只预览首帧，不能据此判断整段内容是否安全。
 
 标准、合作、内部应用每分钟分别 30、120、600 点，每个 UTC 日分别 2000、20000、100000 点，
 并发分别 3、10、30。Redis 不可用时拒绝工具调用。审计只记录应用、工具、状态、时间与耗时。
@@ -283,7 +284,7 @@ v2 的变量和默认值集中在 `backend/config.py`。网站、群登记、MCP
 - `OTTERBOT_ADMIN_USER_IDS` 为本站管理员账号 UUID，多个用英文逗号分隔，默认无管理员。
   图库列表与删除服务须配置相同的值。管理员可从预览中移除任意图库记录（包括历史图片），
   普通用户仅能移除自己的上传。操作不会删除图床原图，也不会改变“我的上传”的归属。
-- `SEE_API_KEY` 只交给 API 服务。图库列表需登录，上传到 S.EE 的原图链接则可公开访问；
+- `SEE_API_KEY` 只交给 API 服务。新投稿审核通过后才由后台发布到 S.EE。图库列表和本地预览需登录，已发布的图床链接则可公开访问；
   从图库移除不会撤销外链。数据库升级不会自动导入历史图片或旧账号。
 
 ## 开发检查
@@ -386,7 +387,7 @@ hatch run api:python -m backend.import_gallery sample.jsonl --database gallery_t
 ```
 
 默认只预检，`missing` 为待新增数。同一地址在输入中有冲突则整批拒绝；库内已有地址始终跳过，
-不覆盖分类或归属。新增记录无所有者。每次写入使用全新回执文件，妥善保管原始输入和回执，
+不覆盖分类或归属。新增记录无所有者，默认待审核，在管理中心审核通过后才可公开检索。每次写入使用全新回执文件，妥善保管原始输入和回执，
 仅对成功提交的批次回滚。回滚校验输入摘要、目标表、批次行号和行版本，任一记录已改动则整批拒绝。
 删除索引不会删除外链文件。
 

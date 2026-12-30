@@ -1,0 +1,21 @@
+.gallery-animated {
+  position: absolute; top: 8px; right: 8px; padding: 3px 7px; border-radius: var(--ui-radius);
+  background: #0a1d32c2; color: white; font-size: 13px; font-weight: 600; pointer-events: none;
+}
+.gallery-still[hidden] { display: none; }
+.gallery-missing {
+  display: grid; place-items: center; min-height: 110px; padding: 8px;
+  font-size: var(--ui-label); color: var(--muted); text-align: center;
+}
+.gallery-preview { display: flex; flex-direction: column; align-items: center; gap: 12px; min-width: 0; max-width: 100%; }
+.gallery-preview :is(img, canvas) {
+  max-width: 100%; height: auto; max-height: var(--gallery-preview-height, 60dvh); object-fit: contain;
+}
+.gallery-controls, .gallery-frames {
+  display: flex; align-items: center; justify-content: center; gap: 4px; color: var(--ui-text);
+  font-size: var(--ui-label); font-variant-numeric: tabular-nums;
+}
+.gallery-controls { flex-wrap: wrap; }
+.gallery-frames { white-space: nowrap; }
+.gallery-frames span { min-width: 10ch; text-align: center; }
+.gallery-controls [data-slot=button]:not([data-icon-only]) { padding-inline: 8px; }

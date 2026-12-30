@@ -77,7 +77,18 @@ async def _main(group: str, push: str, web_push: bool) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("group")
-    parser.add_argument("push")
+    parser.add_argument("push", nargs="?")
+    gallery = parser.add_mutually_exclusive_group()
+    gallery.add_argument("--gallery-only", action="store_true")
+    gallery.add_argument("--gallery-cdn", action="store_true")
     parser.add_argument("--web-push", action="store_true")
     args = parser.parse_args()
-    asyncio.run(_main(args.group, args.push, args.web_push))
+    if args.gallery_only or args.gallery_cdn:
+        if args.push or args.web_push:
+            parser.error("the gallery relay must run separately")
+        listener, host = (7, "i.see.you") if args.gallery_cdn else (5, "s.ee")
+        asyncio.run(_serve(args.group, listener, (2, 6), host, 20))
+    elif args.push:
+        asyncio.run(_main(args.group, args.push, args.web_push))
+    else:
+        parser.error("push network prefix required")

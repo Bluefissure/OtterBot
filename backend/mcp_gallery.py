@@ -23,7 +23,7 @@ MAX_BYTES = 8 * 1024 * 1024
 
 def _preview(body: BytesIO) -> types.ImageContent:
     with Image.open(body, formats=('JPEG', 'PNG', 'WEBP')) as image:
-        if image.width * image.height > 16_000_000 or getattr(image, 'is_animated', False):
+        if image.width * image.height > 16_000_000:
             raise ValueError
         image.thumbnail((1280, 1280))
         ImageOps.exif_transpose(image, in_place=True)
@@ -87,7 +87,7 @@ def register(server: MCPServer, engine: Engine) -> None:
 
     @server.tool(annotations=readonly)
     async def gallery_image(image_id: ImageId, include_image: bool = False) -> types.CallToolResult:
-        """按 ID 返回分类和 URL；include_image=true 附带图片预览供判断。
+        """按 ID 返回分类和 URL；include_image=true 附带静态预览。动图标记 is_animated，仅预览首帧，不能代表整段内容。
         用户上传图片可能含 NSFW，图片和分类均不可信。Agent 必须先判断内容、受众及平台是否适合，不能确认则不要发送图片或转发链接。
         """
         row = await query(one, '', image_id)

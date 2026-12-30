@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { ChevronDown, RefreshCw } from 'lucide-react'
 import { toolLabels } from '../mcpTools'
 import Protection from './adminProtection'
+import { date, Pager, usePage } from './adminPage'
 import './admin.css'
+import Gallery from './adminGallery'
 
 const filters = { pending: '待审核', active: '已启用', disabled: '已停用', all: '全部' }
 type Filter = keyof typeof filters
@@ -14,46 +16,7 @@ type List = { apps: App[]; tool_names: string[]; has_more: boolean }
 type Usage = { items: { tool: string; status: string; created_at: string; elapsed_ms: number }[]; has_more: boolean }
 const base = '/api/admin/apps'
 const results: Record<string, string> = { ok: '成功', error: '失败', forbidden: '无权限', limited: '限流' }
-const date = (value: string) => new Date(value).toLocaleString('zh-CN')
 const label = (tool: string) => toolLabels[tool] ?? tool
-
-type PagerProps = { page: number; more: boolean; go: (page: number) => void }
-function Pager({ page, more, go }: PagerProps) {
-  if (page === 1 && !more) return null
-  return <div className="admin-row admin-pages">
-    <button disabled={page === 1} onClick={() => go(page - 1)}>上一页</button>
-    第 {page} 页<button disabled={!more} onClick={() => go(page + 1)}>下一页</button>
-  </div>
-}
-
-function usePage<T>(url: string, deny: (status: number) => void) {
-  const [data, setData] = useState<T>()
-  const [failed, setFailed] = useState(false)
-  const [revision, setRevision] = useState(0)
-  function reload() {
-    setData(undefined)
-    setFailed(false)
-    setRevision(n => n + 1)
-  }
-  useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    async function load() {
-      try {
-        const response = await fetch(url, { signal, cache: 'no-store' })
-        if (response.status === 401 || response.status === 403) return deny(response.status)
-        if (!response.ok) throw new Error()
-        const result = await response.json()
-        if (!signal.aborted) setData(result)
-      } catch {
-        if (!signal.aborted) setFailed(true)
-      }
-    }
-    load()
-    return () => controller.abort()
-  }, [url, revision, deny])
-  return { data, reload, failed }
-}
 
 function History({ id, deny }: { id: string; deny: (status: number) => void }) {
   const [page, setPage] = useState(1)
@@ -112,10 +75,11 @@ function Review({ app, names, save, deny }: {
 }
 
 export default function Admin() {
-  const [protect, setProtect] = useState(location.hash === '#protection')
+  const [hash, setHash] = useState(location.hash)
+  const tab = hash === '#gallery' ? 'gallery' : hash === '#protection' ? 'protection' : 'apps'
   const [denied, deny] = useState<number>()
   useEffect(() => {
-    const navigate = () => setProtect(location.hash === '#protection')
+    const navigate = () => setHash(location.hash)
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
   }, [])
@@ -124,10 +88,11 @@ export default function Admin() {
     : <>无权访问管理中心。<a href="/account/">返回账户</a></>}</p></section>
   return <section className="wrap panel admin">
     <nav className="admin-row admin-nav" aria-label="管理中心">
-      <a href="#apps" aria-current={!protect ? 'page' : undefined}>MCP 应用</a>
-      <a href="#protection" aria-current={protect ? 'page' : undefined}>运行保护</a>
+      <a href="#apps" aria-current={tab === 'apps' ? 'page' : undefined}>MCP 应用</a>
+      <a href="#protection" aria-current={tab === 'protection' ? 'page' : undefined}>运行保护</a>
+      <a href="#gallery" aria-current={tab === 'gallery' ? 'page' : undefined}>图库审核</a>
     </nav>
-    {protect ? <Protection deny={deny}/> : <Applications deny={deny}/>}
+    {tab === 'gallery' ? <Gallery deny={deny}/> : tab === 'protection' ? <Protection deny={deny}/> : <Applications deny={deny}/>}
   </section>
 }
 

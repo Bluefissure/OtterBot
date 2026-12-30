@@ -28,7 +28,7 @@ class InputTests(unittest.TestCase):
     def test_only_sanitized_links_and_fields(self):
         row = {'url': 'https://i.loli.io/demo.png', 'key': '分类'}
         self.assertEqual(_parse(json.dumps(row).encode()), ('https://i.loli.net/demo.png', '分类'))
-        for extra in ({'owner_id': None}, {'img_hash': 'x'}, {'key': ''}, {'name': 'x'},
+        for extra in ({'owner_id': None}, {'review_status': 'approved'}, {'img_hash': 'x'}, {'key': ''}, {'name': 'x'},
                       {'url': 'https://gallery.invalid/a?secret=x'}, {'url': 'file:///a'},
                       {'url': 'https://i.loli.net@localhost/a'}, {'url': 'https://gallery.invalid/../a'}):
             with self.assertRaises(ValueError):
@@ -45,14 +45,15 @@ class ImportTests(unittest.TestCase):
             password=cfg.postgres_password.get_secret_value(), autocommit=True, connect_timeout=5,
         ))
         self.db.execute('''CREATE TEMP TABLE gallery_images (id serial PRIMARY KEY, url varchar(1024) UNIQUE,
-                           category varchar(32) NOT NULL, owner_id uuid)''')
+                           category varchar(32) NOT NULL, owner_id uuid, review_status varchar(8) NOT NULL DEFAULT 'pending')''')
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.source = folder / 'sample.jsonl'
         self.receipt = folder / 'receipt.json'
         rows = [{'url': f'https://gallery.invalid/{x}.png', 'key': x}
                 for x in ('a', 'b', 'b', 'c')]
         self.source.write_text(''.join(json.dumps(row) + '\n' for row in rows))
-        self.db.execute("INSERT INTO gallery_images(url,category,owner_id) VALUES ('https://gallery.invalid/a.png','原分类',gen_random_uuid())")
+        self.db.execute("""INSERT INTO gallery_images(url,category,owner_id,review_status)
+                           VALUES ('https://gallery.invalid/a.png','原分类',gen_random_uuid(),'rejected')""")
 
     def test_replay_and_rollback_only_new_rows(self):
         args = self.db, self.source, self.database
@@ -61,9 +62,11 @@ class ImportTests(unittest.TestCase):
         second = self.receipt.with_suffix('.second')
         self.assertEqual(restore(*args, apply=second)['inserted'], 0)
         self.assertEqual(restore(*args, rollback=second), {'rolled_back': 0})
-        self.assertEqual(self.db.execute('SELECT category FROM gallery_images WHERE owner_id IS NULL ORDER BY category').fetchall(), [('b',), ('c',)])
+        imported = self.db.execute('SELECT category, review_status FROM gallery_images WHERE owner_id IS NULL ORDER BY category')
+        self.assertEqual(imported.fetchall(), [('b', 'pending'), ('c', 'pending')])
         self.assertEqual(restore(*args, rollback=self.receipt), {'rolled_back': 2})
-        self.assertEqual(self.db.execute('SELECT category, owner_id IS NOT NULL FROM gallery_images').fetchall(), [('原分类', True)])
+        original = self.db.execute('SELECT category, owner_id IS NOT NULL, review_status FROM gallery_images')
+        self.assertEqual(original.fetchall(), [('原分类', True, 'rejected')])
 
     def test_stale_batch_rolls_back_nothing(self):
         args = self.db, self.source, self.database
@@ -72,6 +75,15 @@ class ImportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             restore(*args, rollback=self.receipt)
         self.assertEqual(self.db.execute('SELECT count(*) FROM gallery_images').fetchall(), [(3,)])
+
+    def test_rollback_preserves_reviewed_batch(self):
+        args = self.db, self.source, self.database
+        restore(*args, apply=self.receipt)
+        self.db.execute("UPDATE gallery_images SET review_status='approved' WHERE category='b'")
+        with self.assertRaises(ValueError):
+            restore(*args, rollback=self.receipt)
+        imported = self.db.execute('SELECT category, review_status FROM gallery_images WHERE owner_id IS NULL ORDER BY category')
+        self.assertEqual(imported.fetchall(), [('b', 'approved'), ('c', 'pending')])
 
     def test_preflight_and_failed_writes_do_not_change_gallery(self):
         args = self.db, self.source, self.database

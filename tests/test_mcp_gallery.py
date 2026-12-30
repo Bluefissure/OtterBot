@@ -23,11 +23,15 @@ class GalleryTools(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
         self.addCleanup(engine.dispose)
+        self.engine = engine
         tables = [Base.metadata.tables[m.__tablename__] for m in (User, GalleryImage)]
         Base.metadata.create_all(engine, tables=tables)
         with engine.begin() as db:
             db.execute(insert(GalleryImage), [
-                dict(category='Sky%', url=URL), dict(category='skyline', url='https://example.org/x'),
+                dict(category='Sky%', url=URL, review_status='legacy'),
+                dict(category='skyline', url='https://example.org/x', review_status='approved'),
+                dict(category='待审核', url='https://i.loli.net/pending.png', review_status='pending'),
+                dict(category='未通过', url='https://i.loli.net/rejected.png', review_status='rejected'),
             ])
         self.server = MCPServer('test')
         register(self.server, engine)
@@ -48,6 +52,23 @@ class GalleryTools(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.structured_content, {'result': [expected]})
         self.assertEqual((await call('gallery_random', {'category': 'Sky%'})).structured_content, expected)
         self.assertEqual((await call('gallery_image', {'image_id': 1})).structured_content, expected)
+        self.transport.assert_not_called()
+
+    async def test_unpublished_images_are_missing_even_by_id_and_preview(self):
+        approved = {'id': 2, 'category': 'skyline', 'url': 'https://example.org/x'}
+        result = await self.call('gallery_search', {})
+        self.assertEqual(result.structured_content, {'result': [approved, {'id': 1, 'category': 'Sky%', 'url': URL}]})
+        self.assertEqual((await self.call('gallery_image', {'image_id': 2})).structured_content, approved)
+        self.assertEqual((await self.call('gallery_random', {'category': 'skyline'})).structured_content, approved)
+        for image_id, category in [(3, '待审核'), (4, '未通过')]:
+            with self.subTest(image_id=image_id):
+                result = await self.call('gallery_search', {'category': category})
+                self.assertEqual(result.structured_content, {'result': []})
+                with self.assertRaisesRegex(MCPError, 'Image not found'):
+                    await self.server.call_tool('gallery_random', {'category': category})
+                for preview in (False, True):
+                    with self.assertRaisesRegex(MCPError, 'Image not found'):
+                        await self.server.call_tool('gallery_image', {'image_id': image_id, 'include_image': preview})
         self.transport.assert_not_called()
 
     async def test_bounds(self):
@@ -72,6 +93,27 @@ class GalleryTools(unittest.IsolatedAsyncioTestCase):
         self.send.return_value = httpx.Response(200, stream=httpx.ByteStream(body.getvalue()))
         self.assertIsInstance(await _download(uploaded), types.ImageContent)
         self.assertEqual(str(self.send.call_args.args[0].url), uploaded)
+
+    async def test_animation_is_marked_and_only_first_frame_is_returned(self):
+        engine = self.engine
+        with engine.begin() as db:
+            db.execute(insert(GalleryImage).values(
+                id=5, category='动画', url='https://i.see.you/clip.webp', review_status='approved', frame_count=2))
+        body = BytesIO()
+        first, second = (Image.new('RGB', (10, 8), color) for color in ('red', 'blue'))
+        first.save(body, 'WEBP', save_all=True, append_images=[second], duration=100, lossless=True)
+        self.send.return_value = httpx.Response(200, stream=httpx.ByteStream(body.getvalue()))
+        result = await self.call('gallery_image', {'image_id': 5, 'include_image': True})
+        self.assertTrue(result.structured_content['is_animated'])
+        self.assertEqual(result.structured_content['frame_count'], 2)
+        preview = result.content[1]
+        assert isinstance(preview, types.ImageContent)
+        with Image.open(BytesIO(base64.b64decode(preview.data))) as poster:
+            self.assertEqual(poster.format, 'JPEG')
+            pixel = poster.getpixel((5, 4))
+            assert isinstance(pixel, tuple)
+            red, _, blue = pixel
+            self.assertGreater(red, blue)
 
     async def test_download_limits(self):
         for url in ('http://i.loli.net/x', 'https://a@i.loli.net/x', 'https://i.loli.net/../x',
