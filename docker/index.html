@@ -798,6 +798,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#推送角色权限" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        推送角色权限
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#运行保护" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        运行保护
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#数据库初始化与管理" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2008,6 +2030,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#推送角色权限" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        推送角色权限
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#运行保护" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        运行保护
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#数据库初始化与管理" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2467,21 +2511,51 @@ iPhone/iPad 需 iOS/iPadOS 16.4 或更高版本，从主屏幕打开网站。
 推送订阅地址和设备密钥不得写入日志。</p>
 <p>生产启用前：</p>
 <ol>
-<li>按<a href="#数据库初始化与管理">数据库初始化与管理</a>创建表结构。迁移账号需能更改 <code>push_subscriptions</code> 表和创建索引。
-   除原有 SELECT、INSERT、DELETE 外，网站 API 角色还需要该表的 UPDATE(filters, tracking_since, recent)。
-   准备一个持久、独立的 P-256 VAPID 私钥（PEM），
-   仅在首次配置时生成，勿覆盖现有文件。保存在宿主 <code>/etc/otterbot/secrets/webpush.pem</code>，
-   仅宿主管理员和 API 容器的 UID 65534 可读。两个槽位共用同一把钥匙，不放入镜像或仓库。
-   设置 Compose 变量 <code>VAPID_SUBJECT=mailto:运维联系邮箱</code>，使用可联系的实际地址。</li>
-<li>仅生产编排附加 <code>-f docker-compose.prod.yml -f docker-compose.webpush.yml</code>（替换原单文件参数）。
-   <code>GROUP_NET</code> 下预留 <code>.32/28</code>、<code>.48/28</code>、<code>.64/28</code> 三个内部网络，分别对应 Apple、FCM、Mozilla。
-   防火墙仅放行蓝/绿 API 的 <code>.34/.38 → .36</code>、<code>.50/.54 → .52</code>、<code>.66/.70 → .68</code> TCP 443。
-   出口仅转发至 <code>web.push.apple.com</code>、<code>fcm.googleapis.com</code>、<code>updates.push.services.mozilla.com</code>；
-   不要给 API 增加公网直连。其他推送域名暂不支持。</li>
-<li>在维护窗口更新 <code>egress</code> 和 API 镜像及网络，核对原 QQ、狩猎数据源出口仍可用。
-   <code>/api/push/</code> 仅由正常网站代理，不加到只读白名单。用测试设备确认锁屏接收、点击返回时钟、
-   撤销和退出后的行为。密钥轮换需重新订阅；停用时移除附加编排并重建相关服务。</li>
+<li>按<a href="#推送角色权限">推送角色权限</a>授权。狩猎历史和待发送任务在同一事务中写入，
+   即使不启用 Web Push，历史写入角色也必须有创建任务的权限。不要清空限速和开关状态表。</li>
+<li>为站点生成一对 P-256 VAPID 密钥并安全备份，保持密钥稳定以便设备续用已有订阅。
+   <code>VAPID_PUBLIC_KEY</code> 是未压缩公钥点的无填充 base64url，
+   <code>VAPID_SUBJECT</code> 为 <code>mailto:</code> 加实际运维邮箱。私钥 <code>/etc/otterbot/secrets/webpush.pem</code> 只读挂载到两个发送器，
+   需容器 UID 65534 可读。API 只用公钥，不接 RabbitMQ 或推送出口；发布器没有签名密钥。
+   API 环境文件不得包含私钥或 AMQP 凭据。</li>
+<li>生产编排叠加 <code>-f docker-compose.prod.yml -f docker-compose.webpush.yml --profile push</code>。
+   <code>/etc/otterbot/secrets/</code> 下分别配置 <code>webpush-publisher.env</code>、<code>webpush-worker.env</code>、<code>webpush-test-worker.env</code>
+   的独立 PostgreSQL 账号和 <code>AMQP_URL</code>。测试发送器还需与网站一致的 <code>OTTERBOT_ADMIN_USER_IDS</code>。
+   正式与测试队列分别为 <code>otterbot.webpush</code>、<code>otterbot.webpush.test</code>，各带 <code>.dead</code>，不复用 QQ 队列。
+   发布器可声明两组队列并发布，发送器只声明本组、消费主队列、发布重试与死信。限制默认交换机路由权限时
+   注意 RabbitMQ 默认交换机写权限不等于按路由键隔离；严格隔离使用专用 vhost。消息只传任务编号。</li>
+<li>在 <code>GROUP_NET</code> 为正式和测试发送器预留 <code>.32/28</code>、<code>.48/28</code>、<code>.64/28</code> 三个出口网段。
+   只许 <code>.34/.38 → .36</code>、<code>.50/.54 → .52</code>、<code>.66/.70 → .68</code> TCP 443，经 <code>egress</code> 分别到
+   <code>web.push.apple.com</code>、<code>fcm.googleapis.com</code>、<code>updates.push.services.mozilla.com</code>。
+   两个发送器和发布器合计最多占用 6 个数据库连接。核对就绪检查、QQ 和采集出口，再用授权测试设备验证
+   锁屏、撤销、退出和点击返回。<code>/api/push/</code> 不加入只读白名单。每账号最多新增至 5 个有效设备，已有订阅不批量删除。</li>
 </ol>
+<h3 id="推送角色权限">推送角色权限<a class="headerlink" href="#推送角色权限" title="Permanent link">&para;</a></h3>
+<p>在既有权限基础上，按服务分配 schema USAGE 和以下表权限。迁移账号需能建函数、触发器和索引。</p>
+<ul>
+<li>所有写入狩猎历史的角色（含采集、导入、人工修正）需 <code>push_jobs</code> 的 INSERT
+  和 <code>push_jobs_id_seq</code> 的 USAGE；API 也需这两项及任务表 SELECT。定时清理角色需任务表 SELECT、DELETE，
+  无论是否启动发送器，都应运行狩猎清理服务，按批删除已过期一天的任务。</li>
+<li>发布器需 <code>push_jobs</code> SELECT、UPDATE(published_at)。两类 Web 发送器需任务表 SELECT、UPDATE(finished_at)，
+  <code>web_sessions</code> SELECT 和 <code>push_subscriptions</code> SELECT、DELETE。测试发送器还需任务表 UPDATE(claimed_at)。
+  正式发送器还需 <code>worlds</code>、<code>territories</code>、<code>monsters</code>、<code>hunt_history</code> SELECT，
+  <code>push_subscriptions</code> UPDATE(recent)。</li>
+<li>QQ 和 Web 发送器需 <code>push_guard</code> SELECT、UPDATE(next_at,until_at,failures,sent,failed,expired,blocked)。
+  API 需该表 SELECT、UPDATE(paused,watermark) 和 <code>push_guard_audit</code> SELECT、INSERT。</li>
+</ul>
+<h3 id="运行保护">运行保护<a class="headerlink" href="#运行保护" title="Permanent link">&para;</a></h3>
+<p><code>/admin/#protection</code> 仅管理员可用。待发布只统计已到时间且未过期的任务；已发布未完成包括仍有效的排队、
+处理和失败任务，不是 RabbitMQ 精确深度。两项持续增长时分别检查发布器和发送器，再查队列与死信。
+暂停全部、QQ、Web Push 或狩猎需确认，操作写入数据库。恢复不补发暂停期消息；
+已在途消息仍可能送达，前台 SSE 与本地通知不受影响。服务商返回 429 时尊重 Retry-After；
+连续异常会暂停该通道，冷却后先放行一次探测。未知发送结果不自动重发。</p>
+<p><code>OTTERBOT_TRAFFIC_MODE</code> 默认 <code>observe</code>，先观察超限和误伤，再按需改为 <code>enforce</code> 并重启 API；
+回退同理。连续补充令牌，账号/IP 每分钟查询 60/300、群读取 12/60、写入 10/50、
+实时新连接 20/200，并发 8/100。公开搜索、详情每 IP 120、240；分类全局为 IP 额度的 100 倍。
+管理员保护入口独立 60/300。账号同类 60 秒超限 5 次冷却 5 分钟，结束后 1 小时内再触发为 30 分钟。
+执行模式返回 429 和 Retry-After。管理员可解除；释放记录仅存本进程最近 20 条。
+配额、临时冷却和访问统计随进程重启清空，多实例不共享。仅信任受控反代提供的客户端地址，
+启用前确认真实来源；不能代替入口防护。既有登录、推送专项配额和连接硬上限独立生效。</p>
 <h3 id="数据库初始化与管理">数据库初始化与管理<a class="headerlink" href="#数据库初始化与管理" title="Permanent link">&para;</a></h3>
 <p>生产环境使用 PostgreSQL 18，默认库名 <code>otterbot</code>。数据库不发布宿主端口。管理命令通过本机 Unix
 套接字连接，业务服务通过内网 <code>db:5432</code> 连接。</p>
@@ -2493,8 +2567,8 @@ iPhone/iPad 需 iOS/iPadOS 16.4 或更高版本，从主屏幕打开网站。
    提供 <code>POSTGRES_HOST=db</code>、<code>POSTGRES_DB</code>、<code>POSTGRES_USER</code> 和 <code>POSTGRES_PASSWORD</code>，不要使用网站账号。
    对照 <code>alembic current</code> 和 <code>alembic heads</code>，确认只有一个版本且两者一致。</li>
 <li>创建日常管理角色 <code>otter_admin</code> 和各服务角色。管理角色需要连接、读取业务表及序列的权限，
-   以便执行备份；不授予超级用户或创建角色权限。业务账号按<a href="#服务变量">服务变量</a>分别授权。
-   完成初始化后撤销迁移角色的常驻 schema <code>CREATE</code> 权限。</li>
+   以便执行备份；不授予超级用户或创建角色权限。业务账号按<a href="#服务变量">服务变量</a>和
+   <a href="#推送角色权限">推送角色权限</a>分别授权。完成初始化后撤销迁移角色的常驻 schema <code>CREATE</code> 权限。</li>
 <li>配好管理凭据，验证两套登录并做一次备份恢复演练，再开放业务入口。</li>
 </ol>
 <p><strong>管理凭据</strong></p>
@@ -2571,7 +2645,8 @@ route @huntEvents {
 （按真实 WEB_NET 及当前槽填写，以换行结束）。不使用蓝绿也可直接填现有 v2 地址。
 保留 Cookie，凭会话鉴权，禁止参数令牌、额外参数、其他方法或子路径，不把拒绝请求转给旧站。
 Caddy 原生对 <code>text/event-stream</code> 逐次刷新；该路径全链路关闭缓存、压缩和响应缓冲，空闲超时须大于心跳间隔，
-不记录请求细节。验收登录后先收到 <code>ready</code>，无需等到 <code>update</code> 或连接结束；匿名、过期会话不得收到数据。
+不记录请求细节。保留 <code>X-Otter-Stream</code>、<code>X-Otter-Login</code> 请求头。登录后先收到 <code>ready</code>，
+无需等到目标变化或连接结束；匿名、过期会话不得收到数据。按<a href="../setup/#新版网站">时钟同步协议</a>验收增量。
 只读回环一律拒绝该流。</p>
 <h3 id="同-head-单机-api-蓝绿可选">同 head 单机 API 蓝绿（可选）<a class="headerlink" href="#同-head-单机-api-蓝绿可选" title="Permanent link">&para;</a></h3>
 <p>正常只运行一槽，切换时短时两槽，不是主机或数据库高可用。不要使用 <code>--scale</code>、全栈 <code>up</code>、<code>down</code>
@@ -2609,7 +2684,7 @@ prod --profile green up -d --no-deps --no-build --wait api-green
   不绕过目标检查。没有就绪兼容槽则保持维护并修复。核实回切后才停绿。</li>
 <li>成功保留绿时，等蓝的普通请求排空、回退观察结束再 <code>prod stop api</code>；绿槽停用用
   <code>prod --profile green stop api-green</code>。旧流可能跨 reload 存活，停止时 API 最多等待 25 秒处理请求，
-  Compose 给 35 秒；断开的 SSE 由客户端重连并在 <code>ready</code> 后补查，不重放写入。
+  Compose 给 35 秒；断开的 SSE 由客户端重连并在 <code>ready</code> 后核对各服版本，必要时补查，不重放写入。
   记录服务名、镜像、head、静态版本和当前地址。下次反向发布只更新空闲蓝镜像，
   <code>prod up -d --no-deps --no-build --wait api</code>，按相同步骤切 <code>blue</code>，不要按默认服务名猜活动槽。</li>
 </ul>
