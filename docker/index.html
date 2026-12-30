@@ -787,6 +787,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#特殊-fate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        特殊 FATE
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#狩猎时钟后台通知" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2019,6 +2030,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#特殊-fate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        特殊 FATE
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#狩猎时钟后台通知" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2375,11 +2397,13 @@ OTTERBOT_RELAY_IMAGE=otterbot-relay:release-1
   按原站点保留旧回调和受保护路由，核对登录门禁、图库 GET 与写操作的分流，禁止匿名回退。</li>
 <li><code>egress</code> 仅连接九个内部目的网和独立外联网，不接数据库。<code>GROUP_NET</code> 下 <code>.2/.6</code>（蓝/绿）经 <code>.4</code> 到
   <code>graph.qq.com</code>；<code>.18/.22</code>（蓝/绿）及 <code>.19</code>（登记）经 <code>.21</code> 到 <code>api.bot.qq.com</code>。
-  <code>PUSH_NET</code> 下仅发送器经 <code>.3/.20/.37/.54/.71</code> 分别到 <code>bots.qq.com</code>、<code>api.sgroup.qq.com</code>、
+  <code>PUSH_NET</code> 下发送器经 <code>.3/.20/.37/.54/.71</code> 分别到 <code>bots.qq.com</code>、<code>api.sgroup.qq.com</code>、
   <code>api.ffxivsonar.com</code>、部署者自建的 HTTPS 图片中转、<code>nest.garlandtools.cn</code>。每条路只接受指定源。共享服务重启会同时中断所有出口。
   使用自建中转时，将 <code>backend/egress.py</code> 的 <code>.54</code> 目标和生产编排中 <code>worker.extra_hosts</code> 的 <code>.54</code> 主机名
   一起改成 <code>QBOT_RELAY_URL</code> 对应的域名，重新构建出口镜像并更新发送器。只改 URL 不会改变固定出口。
   <code>background</code> 经 <code>.83/.99</code> 长连接至 <code>tree.garlandtools.cn:443</code>、<code>api.ffxivsonar.com:443</code>。
+  特殊 FATE 对账另由 <code>background</code> 的 <code>.67</code> 经 <code>.71</code> 到 <code>nest.garlandtools.cn:443</code>。
+  宿主防火墙需允许这条 TCP 443 路径，保留原发送器 <code>.66</code> 到 <code>.71</code> 的规则。
   不解密 TLS，不按路径过滤。不得为 SMTP、图床上传或代理故障增设直连。各后台进程共享容器网络，
   都能接触数据库、消息总线和以上两个源及 QQ 群出口；进程间隔离的是凭据和文件，不是网络。</li>
 </ul>
@@ -2496,6 +2520,27 @@ Bird 和 Sonar 的接收角色除写入历史外还需 <code>SELECT (id) ON hunt
 更新 <code>status, approved_at, updated_at</code>，读取 <code>mcp_usage_logs</code>，并对 <code>mcp_permissions</code>
 拥有 SELECT、INSERT、DELETE 和 UPDATE(tool)（用于行锁）。不要给 MCP 查询进程这些管理权限。
 在开放入口前用隔离申请验证审核、撤权和普通账号拒绝访问。</p>
+<h3 id="特殊-fate">特殊 FATE<a class="headerlink" href="#特殊-fate" title="Permanent link">&para;</a></h3>
+<p>登录后从狩猎时钟切换到「特殊 FATE」。首次打开时自动沿用狩猎选服，之后两页分别保存选服和筛选。
+特殊 FATE 默认不通知。两类通知共用设备和通知方式，单独开关。查看历史或切换排序不改变订阅。
+QQ群由群主单独确认服务器和具体目标，个人筛选不会改群订阅。新增版本不会自动扩展已保存的群目标。</p>
+<ul>
+<li>先完成 <code>0021</code> 至 <code>0023</code> 迁移，更新站点、API、出口、发送器、队列和接收器。新消息入队前必须先更新消费者。
+  生产反向代理需放行 <code>/fate</code>、<code>/fate/</code>、<code>GET /api/fate/catalog</code>、<code>POST /api/fate</code>、<code>POST /api/fate/alerts</code>
+  及下述事件流，不加入只读白名单。应用返回的登录态及私有数据不得缓存。</li>
+<li>Bird 与 Sonar 接收角色需 <code>fate_occurrences</code> 的 SELECT、INSERT、UPDATE 和调用 <code>pg_notify</code> 的权限。
+  API 和群发送器需读取 <code>fate_occurrences</code>、<code>worlds</code>。API 需读写 <code>fate_group_subscriptions</code>（SELECT、INSERT、DELETE）；
+  群发送器需 SELECT。API 还需 <code>push_subscriptions</code> 新列 <code>fate_filters</code>、<code>fate_tracking_since</code> 的读写权限，
+  Web Push 生产发送器需读取 <code>fate_occurrences</code>、<code>worlds</code> 和新订阅列，并需 <code>fate_push_claims</code> 的 SELECT、INSERT。
+  接收器沿用 <code>push_jobs</code> 的 INSERT(kind,world_id,available_at,expires_at) 和对应序列 USAGE，Bird 另需 <code>fate_audit_cursor</code>
+  的 SELECT、INSERT、UPDATE。断点保留未完成页，重启后继续；首次回查至少 24 小时，并非全量历史导入。
+  外部清理任务不得删除 <code>relay_dedup</code> 的 <code>official:fate:</code> 键。回退前先停止新事件入队，再用新版消费者排空队列。</li>
+<li>可在推送保护中单独暂停 <code>fate</code> 的 QQ 和 Web Push 发送，不影响狩猎。</li>
+<li>确认数据源许可后启用。Bird 默认接收白名单主题。仅在 Bird 角色中设置 <code>FATE_AUDIT_SECONDS=3600</code> 可开启启动及周期对账。
+  有效间隔为 3600 至 86400 秒，省略或 0 禁用。遇 401、403、429 时停止对账，核实授权和限流后再重启。
+  <code>BIRD_HUNTS_ONLY=1</code> 停止 Bird 特殊 FATE 订阅和对账。分别在 Bird、Sonar 角色设置 <code>FATE_DISABLED=1</code> 可停用相应来源；
+  改角色配置后重启接收器。不要降级删除已采集的场次。</li>
+</ul>
 <h3 id="狩猎时钟后台通知">狩猎时钟后台通知<a class="headerlink" href="#狩猎时钟后台通知" title="Permanent link">&para;</a></h3>
 <p>登录后打开狩猎时钟，选好服务器，在「通知」中开启后台通知并允许系统通知。
 iPhone/iPad 需 iOS/iPadOS 16.4 或更高版本，从主屏幕打开网站。
@@ -2623,13 +2668,13 @@ otter-db verify &quot;$dump&quot;
 不一致时保持入口关闭，核对目标数据库和镜像；不要手工改写版本标记或自动降级数据库。</p>
 <p><code>hunt_history</code>、<code>worlds</code>、<code>territories</code>、<code>monsters</code> 的写入和 TRUNCATE 在事务提交后触发通知。
 写入角色需能执行 <code>pg_catalog.pg_notify</code>。这些事务不能做两阶段 PREPARE。每个 API 进程另需一个
-会话级直连用于 <code>LISTEN otterbot_hunt</code>，不能走事务级连接池。</p>
+会话级直连用于 <code>LISTEN otterbot_hunt</code> 和 <code>LISTEN otterbot_fate</code>，不能走事务级连接池。</p>
 <h3 id="宿主入口与流式通知">宿主入口与流式通知<a class="headerlink" href="#宿主入口与流式通知" title="Permanent link">&para;</a></h3>
 <p>不要用开发 <code>frontend/Caddyfile</code> 替换宿主配置。保留既有站点、TLS、回调（共享模式旧域仍到已验收的外部桥）、
-只读回环、原始路径防歧义、鉴权和其他分流。只在原生产站点 <code>/api/hunt(?:/.*)?</code> 分支内，
-<strong>经过原有安全检查之后、内层精确 <code>/api/hunt</code>（可带查询串）及其兜底拒绝之前</strong>，在有序 <code>route</code> 中加入：</p>
-<pre><code class="language-caddyfile">@huntEvents expression `{http.request.method} == &quot;GET&quot; &amp;&amp; {http.request.orig_uri}.matches(&quot;^/api/hunt/events[?]world_id=[1-9][0-9]*(,[1-9][0-9]*){0,63}$&quot;)`
-route @huntEvents {
+只读回环、原始路径防歧义、鉴权和其他分流。为 <code>/api/hunt</code> 和 <code>/api/fate</code> 两个分支配置同样的事件流规则。
+<strong>经过原有安全检查之后、各自普通查询及兜底拒绝之前</strong>，在有序 <code>route</code> 中加入：</p>
+<pre><code class="language-caddyfile">@clockEvents expression `{http.request.method} == &quot;GET&quot; &amp;&amp; {http.request.orig_uri}.matches(&quot;^/api/(hunt|fate)/events[?]world_id=[1-9][0-9]*(,[1-9][0-9]*){0,63}$&quot;)`
+route @clockEvents {
     request_header -Forwarded
     request_header -X-Forwarded-*
     reverse_proxy {

@@ -80,7 +80,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#狩猎时钟" class="md-skip">
+        <a href="#狩猎时钟和特殊-fate" class="md-skip">
           跳转至
         </a>
       
@@ -404,6 +404,17 @@
     <span class="md-ellipsis">
       
         网页
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#特殊-fate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        特殊 FATE
       
     </span>
   </a>
@@ -1636,6 +1647,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#特殊-fate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        特殊 FATE
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#在本机接收通知" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1688,7 +1710,7 @@
   
 
 
-<h1 id="狩猎时钟">狩猎时钟<a class="headerlink" href="#狩猎时钟" title="Permanent link">&para;</a></h1>
+<h1 id="狩猎时钟和特殊-fate">狩猎时钟和特殊 FATE<a class="headerlink" href="#狩猎时钟和特殊-fate" title="Permanent link">&para;</a></h1>
 <p><a id="简述"></a></p>
 <p><strong>自己看提醒</strong>用网页通知，<strong>让 QQ 群收到消息</strong>用群订阅。两者分别设置，互不影响。</p>
 <h2 id="网页">网页<a class="headerlink" href="#网页" title="Permanent link">&para;</a></h2>
@@ -1697,15 +1719,27 @@
 <li>选择服务器。可以按版本、数据来源（银山雀、Sonar、手动上报）和「触发期 / 冷却中」筛选，也可以搜索怪名或地区。点星标后可用「只看收藏」。</li>
 <li>查看连接状态。加载失败时点「重试」或「恢复默认服」，也可临时<a href="https://xn--v9x.net/hunt/sonar/">访问旧站时钟</a>。</li>
 </ol>
+<h2 id="特殊-fate">特殊 FATE<a class="headerlink" href="#特殊-fate" title="Permanent link">&para;</a></h2>
+<p>打开<a href="https://v2.xn--v9x.net/fate/">特殊 FATE</a>，或在狩猎时钟标题下切换。两页分开选服，首次可复制狩猎选服。
+默认显示全部版本，之后会记住你选择的版本。可按昵称、完整名称或地区搜索。</p>
+<ul>
+<li>「全部时钟」按服务器和分线显示上次确认完成的时间。展开查看触发条件。参考窗口是经验范围，不保证出现。</li>
+<li>「进行中」显示当前可见的场次和进度。长时间没有新报告只会转为未知，不代表成功。</li>
+<li>「历史记录」保留各阶段的场次摘要。同场进度更新不会生成多条历史。首次目击不一定是开始时间。</li>
+</ul>
 <h2 id="在本机接收通知">在本机接收通知<a class="headerlink" href="#在本机接收通知" title="Permanent link">&para;</a></h2>
-<p>点时钟上的「通知」，允许浏览器发送系统通知。保持本站标签页打开；切到本站其他页面仍可监听，关闭标签页后不能靠它离线收消息。再点一次可关闭提醒。</p>
-<p>当前列表中已有的目标被上报为「已触发」时，只有距上报时间不超过 60 秒才会提醒。同一目标一分钟内的重复上报只提醒一次。首次加载不补发历史提醒，冷却结束也不会触发通知。</p>
+<p>在对应时钟打开通知设置，允许系统通知。前台通知需要保持本站页面打开，后台通知在关页后也能接收。
+两类提醒可同时开启，共用本机的通知方式，可以单独关闭。特殊 FATE 默认关闭。</p>
+<p>通知跟随各自页面的选服和实时筛选。切换时钟、查看历史、翻页和排序不改变订阅。
+特殊 FATE 只提醒首次实时发现且尚未完成的最终战，哪怕进度已到 99%。不会补发历史记录或已知订阅前开始的场次。</p>
+<p>狩猎目标被上报为「已触发」时，只有距上报时间不超过 60 秒才会提醒。同一目标一分钟内的重复上报只提醒一次。首次加载不补发历史提醒，冷却结束也不会触发通知。</p>
 <p>看不到按钮？请用支持系统通知的浏览器通过 HTTPS 打开。收不到提醒时，检查网站通知权限、系统通知设置和页面是否显示「实时监听中」。</p>
 <h2 id="让-qq-群接收推送">让 QQ 群接收推送<a class="headerlink" href="#让-qq-群接收推送" title="Permanent link">&para;</a></h2>
 <ol>
 <li>邀请<a href="../use/">官方獭獭</a>进群。请<strong>群主本人</strong>用对应 QQ 登录，进入「个人中心 → <a href="https://v2.xn--v9x.net/account/groups/">群管理</a>」（<code>/account/groups/</code>）。普通管理员和群成员不能代办。</li>
-<li>在「我的群聊」选择群，再选一个或多个服务器，选择「全部 S 级」或某一版本的 S 级，点「开启订阅」。不需要保持网页打开。</li>
-<li>停收时，在对应服务器和等级旁点「关闭订阅」。同一条消息同时匹配全部和指定版本只发一次；要完全停收，记得关闭所有匹配项。</li>
+<li>在「我的群聊」选择群，分别管理狩猎和特殊 FATE。可一次选择多个目标和服务器，核对变更后确认。不需要保持网页打开。</li>
+<li>同类目标选服完全相同时会合并显示。可批量修改、移除或取消订阅。群里只订阅确认过的特殊 FATE 目标，不会自动添加新版本目标。</li>
+<li>狩猎同时匹配全部 S 级和指定版本时只发一次；要完全停收，请关闭所有匹配项。</li>
 </ol>
 <p><strong>找不到群？</strong> 登录不会自动登记。网站只列出已登记且经 QQ 核验你仍是群主的群。站点开启自动登记后，可在群内 @ 官方獭獭，再回网页刷新。仍看不到群，请联系站点管理员检查群登记和群主核验。</p>
 <p><strong>订阅已保存却没有推送？</strong> 请检查对应机器人在群内主动发送消息的权限。</p>
