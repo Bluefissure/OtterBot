@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Bell, BellRing, RefreshCw } from 'lucide-react'
+import { Button } from '../components/ui/button'
 import { notificationWorker } from '../pwa'
 import { askWorker, useNotifications } from './huntNotifications'
 
@@ -370,14 +371,14 @@ export function ClockActions({ push, busy, refresh, children }: {
   const on = push.enabled || push.live
   return <div className="hunt-sync">
     {children}
-    <button type="button" className="hunt-alerts" aria-pressed={on} aria-expanded={push.open}
+    <Button variant="ghost" className="hunt-alerts" aria-pressed={on} aria-expanded={push.open}
       aria-controls={fate ? 'fate-notifications' : 'hunt-notifications'} onClick={() => push.setOpen(!push.open)}
       title={`设置前台或后台${fate ? '特殊 FATE' : '狩猎'}通知`}>
       {on ? <BellRing size={16}/> : <Bell size={16}/>}通知
-    </button>
-    <button type="button" disabled={busy} onClick={refresh} title="立即刷新" aria-label="立即刷新">
+    </Button>
+    <Button variant="ghost" disabled={busy} aria-busy={busy} onClick={refresh} title="立即刷新" aria-label="立即刷新">
       <RefreshCw size={15}/>{busy ? '刷新中…' : '立即刷新'}
-    </button>
+    </Button>
   </div>
 }
 
@@ -398,65 +399,69 @@ export function PushPanel({ push, admin = false, describe }: {
     : fate && device.worker && !device.fateWorker ? '请刷新更新后开启特殊 FATE 通知。' : device.issue
   const canSubscribe = !issue && !!device?.worker
   const run = (action: Action) => void push.run(action)
-  const status = live && saved ? `后台通知 · ${describe(saved)}`
-    : enabled && saved ? `前台通知 · ${describe(saved)}` : device === undefined ? '检查中…'
+  const receiving = live || enabled
+  const status = live ? '后台通知' : enabled ? '前台通知' : device === undefined ? '检查中…'
     : device === null ? '后台状态未知' : selected ? '通知不可用' : '仅刷新列表，不发送通知'
   const switchLabel = shared && selected ? '两类一起改为' : selected ? '改为' : '开启'
   return <>
     <div className="hunt-push" id={fate ? 'fate-notifications' : 'hunt-notifications'}>
       {open && <div className="hunt-settings">
-        <div role="status">
-          <strong>系统通知权限：{permission}</strong>
-          <p>当前方式：{status}{(live || enabled) && different && '（与本页筛选不同）'}</p>
-          <p><strong>前台通知</strong>：仅在页面打开时接收。</p>
-          <p><strong>后台通知</strong>：关闭页面后仍可接收。</p>
-          <p>通知范围随本页实时筛选更新。</p>
-          {shared && <p>{other}已开启{background ? '后台' : '前台'}通知。两类共用通知方式，可单独关闭。</p>}
-          {!!filters.world_ids.length && (!live || different) && <p>本页范围：{describe(filters)}</p>}
-          {issue && <p>{issue}</p>}
+        <div className="hunt-push-info">
+          <div role="status">
+            <div className="hunt-push-state">
+              <strong>当前方式：{status}</strong>
+              <span>系统通知权限：{permission}</span>
+            </div>
+            {receiving && saved && <p>通知范围：{describe(saved)}
+              {different && <span className="hunt-push-warning">（与本页实时筛选不同）</span>}
+            </p>}
+            {!!filters.world_ids.length && (!receiving || different) && <p>实时筛选：{describe(filters)}</p>}
+            {shared && <p>{other}已开启{background ? '后台' : '前台'}通知。两类共用通知方式，可单独关闭。</p>}
+            {issue && <p className="hunt-push-warning">{issue}</p>}
+          </div>
           {device !== undefined && (!device?.worker || !device.publicKey) && <p>可尝试安装此网站，再从应用图标打开并开启后台通知。{' '}
             <InstallationGuide/>
           </p>}
-          {message && <p>{message}</p>}
+          <p className="hunt-push-help">前台通知仅在页面打开时接收，后台通知在关闭页面后仍可接收。通知范围随本页实时筛选更新。</p>
+          {message && <p role="status">{message}</p>}
         </div>
-        <fieldset disabled={busy} aria-label={`${label}通知`}>
+        <fieldset disabled={busy} aria-busy={busy} aria-label={`${label}通知`}>
+          {receiving && different && <Button variant="primary" disabled={!filters.world_ids.length}
+            onClick={() => run(live ? 'sync' : 'local')}>同步当前筛选</Button>}
           {canSubscribe && !live && (selected || !shared || background) &&
-            <button disabled={!filters.world_ids.length} onClick={() => run('subscribe')}>{saved ? '重新开启' : switchLabel}后台通知</button>}
-          {enabled && different && <button disabled={!filters.world_ids.length} onClick={() => run('local')}>同步当前筛选</button>
-          }
-          {live && different && <button disabled={!filters.world_ids.length} onClick={() => run('sync')}>同步当前筛选</button>}
-          {denied && <button onClick={() => push.checkPermission(true)}>重新检查权限</button>}
+            <Button disabled={!filters.world_ids.length} onClick={() => run('subscribe')}>{saved && !enabled ? '重新开启' : switchLabel}后台通知</Button>}
+          {denied && <Button onClick={() => push.checkPermission(true)}>重新检查权限</Button>}
           {device && canNotify && !enabled && (selected || !shared || !background) &&
-            <button disabled={!filters.world_ids.length} onClick={() => run('local')}>{switchLabel}前台通知</button>}
-          {issue && !denied && push.supported && device !== undefined && <button onClick={push.retry}>重试</button>}
-          {selected && <button className="hunt-revoke" onClick={() => run('off')}>关闭{label}通知</button>}
+            <Button disabled={!filters.world_ids.length} onClick={() => run('local')}>{switchLabel}前台通知</Button>}
+          {issue && !denied && push.supported && device !== undefined && <Button onClick={push.retry}>重试</Button>}
+          {selected && <Button variant="destructive" onClick={() => run('off')}>关闭{label}通知</Button>}
         </fieldset>
       </div>}
     </div>
     {admin && <details className="hunt-push" onToggle={event => { if (event.currentTarget.open) push.retry() }}>
       <summary>通知测试</summary>
       <div className="hunt-test">
-        <span role="status"><strong>前台通知</strong> · 系统通知权限：{permission}
-          {denied && <p>{recoveryGuide()}</p>}
+        <div className="hunt-push-info" role="status"><strong>前台通知</strong> · 系统通知权限：{permission}
+          {denied && <p className="hunt-push-warning">{recoveryGuide()}</p>}
           {!push.supported && <p>无法发送系统通知。请尝试安装此网站，再从应用图标打开。 <InstallationGuide/></p>}
-        </span>
-        <fieldset disabled={busy} aria-label="前台通知测试">
-          <button disabled={!canNotify} onClick={push.test}>立即测试</button>
-          {denied && <button onClick={() => push.checkPermission(true)}>重新检查权限</button>}
+        </div>
+        <fieldset disabled={busy} aria-busy={busy} aria-label="前台通知测试">
+          <Button disabled={!canNotify} onClick={push.test}>立即测试</Button>
+          {denied && <Button onClick={() => push.checkPermission(true)}>重新检查权限</Button>}
         </fieldset>
       </div>
       <div className="hunt-test">
-        <span role="status"><strong>后台通知</strong> · {denied ? '需要允许系统通知。' : issue || (ready
+        <div className="hunt-push-info" role="status"><strong>后台通知</strong> · {denied ? '需要允许系统通知。' : issue || (ready
           ? background ? '测试与后台通知共用设备。关闭两类后台通知后可撤销测试订阅。' : '此设备仅订阅了测试通知。'
-          : device?.id ? '订阅已失效，请重新订阅。' : '请先订阅测试通知。')}</span>
-        <fieldset disabled={busy} aria-label="后台通知测试">
+          : device?.id ? '订阅已失效，请重新订阅。' : '请先订阅测试通知。')}</div>
+        <fieldset disabled={busy} aria-busy={busy} aria-label="后台通知测试">
           {canSubscribe && (ready ? <>
-            <button onClick={() => run(0)}>立即测试</button>
-            <button onClick={() => run(15)}>15 秒后</button>
-            <button onClick={() => run(60)}>60 秒后</button>
-          </> : !background && <button onClick={() => run('test-only')}>{device?.id ? '重新订阅' : '订阅后台推送'}</button>)}
-          {issue && !denied && push.supported && <button onClick={push.retry}>重试</button>}
-          {device?.id && !background && <button className="hunt-revoke" onClick={() => run('unsubscribe')}>撤销测试订阅</button>}
+            <Button onClick={() => run(0)}>立即测试</Button>
+            <Button onClick={() => run(15)}>15 秒后</Button>
+            <Button onClick={() => run(60)}>60 秒后</Button>
+          </> : !background && <Button onClick={() => run('test-only')}>{device?.id ? '重新订阅' : '订阅后台推送'}</Button>)}
+          {issue && !denied && push.supported && <Button onClick={push.retry}>重试</Button>}
+          {device?.id && !background && <Button variant="destructive" onClick={() => run('unsubscribe')}>撤销测试订阅</Button>}
         </fieldset>
       </div>
       {message && <p role="status">{message}</p>}

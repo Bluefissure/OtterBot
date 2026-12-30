@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Camera, CodeXml, LogIn, Telescope, Users } from 'lucide-react'
+import { Button } from './ui/button'
 import './login-required.css'
 
 const pages = {
@@ -34,11 +35,11 @@ export function LoginRequired({ returnTo }: { returnTo: keyof typeof pages }) {
     <Icon size={44} aria-hidden="true" />
     <h2>{title}</h2>
     {status === 'loading' && <p>正在检查登录方式…</p>}
-    {status === 'available' && <Link to={`/account/?returnTo=${encodeURIComponent(returnTo)}`}>
+    {status === 'available' && <Link data-slot="button" data-variant="primary" to={`/account/?returnTo=${encodeURIComponent(returnTo)}`}>
       <LogIn size={17} aria-hidden="true" />前往登录
     </Link>}
     {status === 'disabled' && <p>本站暂未开放登录。</p>}
-    {status === 'error' && <p>无法检查登录方式。<button onClick={() => setStatus('loading')}>重试</button></p>}
+    {status === 'error' && <p>无法检查登录方式。<Button variant="ghost" onClick={() => setStatus('loading')}>重试</Button></p>}
   </div>
   return <section className="wrap panel">{prompt}</section>
 }

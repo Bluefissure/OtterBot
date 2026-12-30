@@ -1,8 +1,10 @@
-import { NavLink } from 'react-router'
+import { NavigationTabs } from '../components/ui/navigation-tabs'
+
+const clocks = [
+  { to: '/hunt/', label: '狩猎' },
+  { to: '/fate/', label: '特殊 FATE' },
+]
 
 export function ClockSwitch() {
-  return <nav className="clock-switch" aria-label="切换时钟">
-    <NavLink to="/hunt/">狩猎</NavLink>
-    <NavLink to="/fate/">特殊 FATE</NavLink>
-  </nav>
+  return <NavigationTabs label="切换时钟" items={clocks}/>
 }

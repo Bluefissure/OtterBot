@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
+import { Button } from '../components/ui/button'
+import { NavigationTabs } from '../components/ui/navigation-tabs'
 import {
   ArrowUpRight, BadgeCheck, BookOpen, Check, ChevronRight, Copy, LifeBuoy, MessageCircle, Users,
 } from 'lucide-react'
@@ -10,7 +12,8 @@ const feedback = 'https://qm.qq.com/q/aHiuHAboeQ'
 const officialQQ = '2854203480'
 const inviteGroup = `https://qun.qq.com/qunpro/robot/qunshare?robot_uin=${officialQQ}`
 const inviteGuild = 'https://qun.qq.com/qunpro/robot/share?robot_appid=102006036'
-const sections = [['', '獭獭列表'], ['use', '使用指南']] as const
+const guide = '/tata/?view=use'
+const sections = [{ to: '/tata/', label: '獭獭列表' }, { to: guide, label: '使用指南' }]
 
 function CopyButton({ value }: { value: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'manual'>('idle')
@@ -27,20 +30,20 @@ function CopyButton({ value }: { value: string }) {
       setState('manual')
     }
   }
-  return <button className="tata-copy" onClick={copy} aria-live="polite" aria-label={state === 'idle' ? `复制 ${value}` : undefined}>
+  return <Button variant="ghost" className="tata-copy" onClick={copy} aria-live="polite" aria-label={state === 'idle' ? `复制 ${value}` : undefined}>
     {state === 'copied' ? <Check /> : <Copy />}
     {state === 'copied' ? '已复制' : state === 'manual' ? '请手动复制' : '复制'}
-  </button>
+  </Button>
 }
 
 function Invitations() {
   return <div className="tata-actions">
-    <a className="tata-primary" href={inviteGroup} target="_blank" rel="noopener noreferrer"><Users />邀请到 QQ 群</a>
-    <a className="tata-secondary" href={inviteGuild} target="_blank" rel="noopener noreferrer"><MessageCircle />邀请到 QQ 频道</a>
+    <a data-slot="button" data-variant="primary" href={inviteGroup} target="_blank" rel="noopener noreferrer"><Users />邀请到 QQ 群</a>
+    <a data-slot="button" data-variant="outline" href={inviteGuild} target="_blank" rel="noopener noreferrer"><MessageCircle />邀请到 QQ 频道</a>
   </div>
 }
 
-function Official({ showGuide }: { showGuide: () => void }) {
+function Official() {
   return <article className="tata-official">
       <div className="tata-profile">
         <img src="/tata.webp" alt="" />
@@ -51,7 +54,7 @@ function Official({ showGuide }: { showGuide: () => void }) {
       </div>
       <div className="tata-row">
         <Invitations />
-        <button className="tata-text" onClick={showGuide}>查看指令<ChevronRight /></button>
+        <Link data-slot="button" data-variant="ghost" to={guide}>查看指令<ChevronRight /></Link>
       </div>
     </article>
 }
@@ -63,8 +66,8 @@ function Guide() {
       <p>选择群聊或频道，在 QQ 中确认邀请。如果没有权限，请联系群主或管理员。</p>
       <Invitations />
       <div className="tata-actions">
-        <a className="tata-text" href="https://bluefissure.github.io/OtterBot/use/" target="_blank" rel="noopener noreferrer"><BookOpen />使用文档<ArrowUpRight /></a>
-        <a className="tata-text" href={feedback} target="_blank" rel="noopener noreferrer"><LifeBuoy />交流与反馈<ArrowUpRight /></a>
+        <a data-slot="button" data-variant="ghost" href="https://bluefissure.github.io/OtterBot/use/" target="_blank" rel="noopener noreferrer"><BookOpen />使用文档<ArrowUpRight /></a>
+        <a data-slot="button" data-variant="ghost" href={feedback} target="_blank" rel="noopener noreferrer"><LifeBuoy />交流与反馈<ArrowUpRight /></a>
       </div>
     </div>
     <div>
@@ -77,15 +80,12 @@ function Guide() {
 }
 
 export default function Tata() {
-  const [params, setParams] = useSearchParams()
-  const view = params.get('view') === 'use' ? 'use' : ''
+  const [params] = useSearchParams()
+  const showGuide = params.get('view') === 'use'
   return <section className="wrap panel tata" aria-label="獭獭目录">
-    <div className="tools">
-      <div className="filters">{sections.map(([id, title]) =>
-        <button key={id} aria-pressed={view === id} onClick={() => setParams(id ? { view: id } : {})}>{title}</button>)}</div>
-    </div>
+    <NavigationTabs label="獭獭目录" items={sections} current={showGuide ? guide : '/tata/'}/>
     <div className="tata-content">
-      {view ? <Guide /> : <Official showGuide={() => setParams({ view: 'use' })} />}
+      {showGuide ? <Guide /> : <Official />}
     </div>
   </section>
 }

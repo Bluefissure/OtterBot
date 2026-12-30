@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Fingerprint, KeyRound, LogOut, ShieldCheck, Users } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
+import { Button } from '../components/ui/button'
+import { useConfirm } from '../components/ui/confirm'
 import { loginReturn, rememberQQLogin, takeQQLogin } from '../login-return'
 import { UpdateButton } from '../pwa'
 import './account.css'
@@ -29,6 +31,7 @@ export default function AccountPage() {
   const [available, setAvailable] = useState<Availability>()
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
+  const [confirm, confirmation] = useConfirm()
   const { search } = useLocation()
   const error = errors[new URLSearchParams(search).get('error') ?? '']
 
@@ -72,7 +75,9 @@ export default function AccountPage() {
   }, [])
 
   async function logout(everywhere = false) {
-    if (everywhere && !confirm('退出所有设备的登录，包括本机？')) return
+    if (everywhere && !await confirm({
+      title: '退出所有设备？', description: '包括本机在内的所有设备都将退出登录。', action: '退出所有设备',
+    })) return
     setBusy(true)
     setFailure('')
     try {
@@ -89,7 +94,7 @@ export default function AccountPage() {
 
   return <section className="wrap panel acct" aria-label="个人中心">
     {typeof error === 'string' && error && <p role="alert">{error}</p>}
-    {failure && <p role="alert">{failure} <button onClick={() => location.reload()}>刷新页面</button></p>}
+    {failure && <p role="alert">{failure} <Button onClick={() => location.reload()}>刷新页面</Button></p>}
     {user || available !== undefined ? <>
       <div className="acct-banner">
         <Fingerprint size={36}/>
@@ -97,8 +102,8 @@ export default function AccountPage() {
           <p>{user ? `本站账号 ID：${user.id}` : '登录后可查看本站账号、管理群聊。'}</p>
         </div>
         {user && <div className="acct-links">
-          <Link className="acct-primary" to="/account/groups/"><Users size={18}/>群管理</Link>
-          {user.is_admin && <Link className="acct-primary" to="/admin/"><ShieldCheck size={18}/>管理中心</Link>}
+          <Link data-slot="button" to="/account/groups/"><Users size={16}/>群管理</Link>
+          {user.is_admin && <Link data-slot="button" to="/admin/"><ShieldCheck size={16}/>管理中心</Link>}
         </div>}
       </div>
       <div className="acct-cols">
@@ -111,26 +116,29 @@ export default function AccountPage() {
             </div>)}
             {!logins?.length && <p>当前账号尚未绑定 QQ 互联。</p>}
           </> : available?.login_available ? <>
-              <a href={api + 'login'} onClick={event => {
+              <a data-slot="button" data-variant="primary" href={api + 'login'} onClick={event => {
                 if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
                   rememberQQLogin(loginReturn(search))
                 }
               }}>使用 QQ 互联登录</a>
           </> : <>
             <p role="status">本站暂未启用登录方式。</p>
-            <button className="acct-primary" onClick={() => location.reload()}>重新检查登录服务</button>
+            <Button onClick={() => location.reload()}>重新检查登录服务</Button>
           </>}
         </div>
         <div>
           <h3><ShieldCheck/>登录安全</h3>
           {user ? <>
             <p>当前有效至 {new Date(user.expires_at).toLocaleString('zh-CN')}。使用时自动续期，登录满 180 天需重新验证。在公共设备上使用后，请及时退出。</p>
-            <div className="acct-actions"><button disabled={busy} onClick={() => logout()}><LogOut size={17}/>退出登录</button>
-              <button disabled={busy} onClick={() => logout(true)}>退出所有设备</button></div>
+            <div className="acct-actions">
+              <Button disabled={busy} onClick={() => logout()}><LogOut size={16}/>退出登录</Button>
+              <Button variant="destructive" disabled={busy} onClick={() => logout(true)}>退出所有设备</Button>
+            </div>
           </> : <p>登录后 30 天内有效，使用时自动续期，最长 180 天。你可以单独退出当前设备，也可以一次退出所有设备。</p>}
         </div>
       </div>
     </> : !failure && <p role="status">正在读取账号状态…</p>}
     <UpdateButton/>
+    {confirmation}
   </section>
 }

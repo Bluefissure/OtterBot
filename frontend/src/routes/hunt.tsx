@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router'
-import { ArrowDown, ArrowUp, ChevronDown, Search, Star, Telescope, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Star, Telescope } from 'lucide-react'
 import type { HuntAlerts } from './huntNotifications'
 import { clockThrottle, deferClockQueries, watchClock, type StreamState, type Ready } from './clockStream'
 import { ClockStore, selection, targetKey, type Snapshot, type Source, type Target, type Report } from './clockStore'
@@ -8,7 +8,9 @@ import { ClockActions, PushPanel, usePush, type PushFilters } from './huntPush'
 import { ClockSwitch } from './ClockSwitch'
 import { HuntWorlds } from './huntWorlds'
 import { LoginRequired } from '../components/login-required'
+import { SearchField } from '../components/ui/search-field'
 import { Choice } from '../components/ui/select'
+import { ToggleGroup } from '../components/ui/toggle-group'
 import './hunt.css'
 
 const sources = { bird: '银山雀', sonar: 'Sonar', manual: '手动上报' }
@@ -17,6 +19,11 @@ const sourceOptions = [
   ...Object.entries(sources).map(([value, label]) => ({ value, label })),
 ]
 const stages = ['全部', '触发期', '冷却中'] as const
+const columns = [
+  ['version', '版本'], ['progress', '刷新进度'], ['spawn', '触发开始'], ['pop', '必定触发'],
+] as const
+type SortColumn = typeof columns[number][0]
+const versionOrder = new Intl.Collator('zh-CN', { numeric: true })
 
 function stored(key: string) {
   try { return localStorage.getItem(`hunt-${key}`) } catch { return null }
@@ -256,19 +263,7 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
   const [onlyStars, setOnlyStars] = useState(false)
   const [stars, setStars] = useState(savedStars)
   const [expanded, setExpanded] = useState('')
-  const [descending, setDescending] = useState(true)
-  const search = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!active) return
-    function shortcut(event: KeyboardEvent) {
-      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.isComposing ||
-          (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, dialog, [contenteditable], [role=combobox], [role=listbox]'))) return
-      event.preventDefault()
-      search.current?.focus()
-    }
-    window.addEventListener('keydown', shortcut)
-    return () => window.removeEventListener('keydown', shortcut)
-  }, [active])
+  const [sort, setSort] = useState<{ column: SortColumn; descending: boolean }>({ column: 'progress', descending: true })
   function chooseWorlds(ids: number[]) {
     const key = versionKey(ids)
     if (key === versionKey(worldIds)) return
@@ -332,22 +327,34 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
       const server = data.world_ids.length > 1 ? names.get(target.world_id) ?? String(target.world_id) : ''
       rows.push({ target, id: targetKey(target), server, history, origin: latest[0], report: latest[1] })
     }
+    // Only progress changes with the clock. Sort the other columns once per selection or update.
+    const { column, descending } = sort
+    const direction = descending ? -1 : 1
+    if (column === 'version') {
+      rows.sort((a, b) => {
+        const left = a.target.version, right = b.target.version
+        if (!left || !right) return Number(!left) - Number(!right)
+        return direction * versionOrder.compare(left, right)
+      })
+    } else if (column !== 'progress') {
+      rows.sort((a, b) => direction * (a.report[column] - b.report[column]))
+    }
     return rows
-  }, [active, data, source, stage])
+  }, [active, data, source, stage, sort])
   const versionOptions = useMemo(() => {
     const available = new Set(catalog?.versions)
     if (version) available.add(version)
     return [
       { value: '', label: '全部版本' },
-      ...[...available].sort().reverse().map(value => ({ value, label: value })),
+      ...[...available].sort(versionOrder.compare).reverse().map(value => ({ value, label: value })),
     ]
   }, [catalog, version])
   if (!active) return null
   const counts = data?.counts ?? [0, 0, 0]
 
   return <section className="wrap panel hunt" aria-label="狩猎时钟">
+    <ClockSwitch/>
     <div className="hunt-controls">
-      <ClockSwitch/>
       <HuntWorlds worlds={worlds} ids={worldIds} busy={busy} onChange={chooseWorlds}/>
       <Choice label="数据来源" value={source} onChange={value => setSource(value as Source | '')} options={sourceOptions} />
       {data?.maintenance != null && <span className="hunt-maintenance">最近维护 <Timestamp time={data.maintenance}/></span>}
@@ -364,33 +371,40 @@ function Clock({ active, requireLogin }: { active: boolean; requireLogin: () => 
       <a href="https://xn--v9x.net/hunt/sonar/">访问旧站时钟</a>
     </div>}
     <div className="hunt-filters">
-      <div className="hunt-tabs">{stages.map((name, i) => <button key={name} aria-pressed={stage === name} onClick={() => setStage(name)}>
-        {name} <span>{counts[i]}</span>
-      </button>)}
-        <button className="hunt-only" aria-pressed={onlyStars} onClick={() => setOnlyStars(!onlyStars)}>
-          <Star size={18} fill={onlyStars ? 'currentColor' : 'none'}/>只看收藏
+      <div className="hunt-tabs">
+        <ToggleGroup label="狩猎状态" options={stages} value={stage} onChange={setStage}>
+          {(name, i) => <>{name} <span className="hunt-count">{counts[i]}</span></>}
+        </ToggleGroup>
+        <button type="button" className="hunt-only" aria-label="只看收藏" title="只看收藏"
+          aria-pressed={onlyStars} onClick={() => setOnlyStars(!onlyStars)}>
+          <Star size={17} aria-hidden="true" fill={onlyStars ? 'currentColor' : 'none'}/><span>只看收藏</span>
         </button>
       </div>
       <div className="hunt-find">
-        <label className="hunt-search"><Search size={18}/>
-          <input ref={search} aria-label="搜索狩猎怪或地区" placeholder="搜索狩猎怪或地区" maxLength={256} value={query} onChange={e => setQuery(e.target.value)}/>
-          {query ? <button aria-label="清空搜索" onClick={() => { setQuery(''); search.current?.focus() }}><X size={16}/></button> : <kbd>/</kbd>}
-        </label>
+        <SearchField label="搜索狩猎怪或地区" value={query} onChange={setQuery}/>
         <Choice label="版本" value={version} onChange={chooseVersion} options={versionOptions} />
       </div>
     </div>
     <div className="hunt-head hunt-columns">
-      <span>狩猎怪 / {worldIds.length > 1 && '服务器 / '}地区</span><span>版本</span>
-      <button onClick={() => setDescending(!descending)} aria-label={`刷新进度，当前${descending ? '降序' : '升序'}`}>
-        刷新进度 {descending ? <ArrowDown size={16}/> : <ArrowUp size={16}/>}
-      </button><span>触发开始</span><span>必定触发</span>
+      <span>狩猎怪 / {worldIds.length > 1 && '服务器 / '}地区</span>
+      {columns.map(([column, label]) => {
+        const selected = sort.column === column
+        const descending = selected ? !sort.descending : column === 'version' || column === 'progress'
+        const Icon = !selected ? ArrowUpDown : sort.descending ? ArrowDown : ArrowUp
+        return <button key={column} aria-pressed={selected}
+          aria-label={selected ? `${label}，当前${sort.descending ? '降序' : '升序'}` : `${label}，按${descending ? '降序' : '升序'}排列`}
+          onClick={() => setSort({ column, descending })}>
+          {label}<Icon size={15} aria-hidden="true"/>
+        </button>
+      })}
     </div>
     {!targets.length && (data || !error) && <div className="hunt-empty" role="status"><Telescope size={34}/>
       {!data ? '正在读取狩猎记录…' : !data.total && !version && !term && !source && !onlyStars && stage === '全部' ? '所选服务器近 7 天没有可计算的狩猎记录，请切换服务器或稍后刷新。'
         : <>{onlyStars && !stars.size ? '点击狩猎怪旁的星标，在此设备收藏分线。' : '没有符合条件的狩猎怪。'}<button onClick={clearFilters}>清除筛选</button></>}
     </div>}
     {!!targets.length && offset !== undefined && <Rows targets={targets} offset={offset} visible={visible}
-      descending={descending} expanded={expanded} setExpanded={setExpanded} stars={stars} toggleStar={toggleStar}/>}
+      progressOrder={sort.column === 'progress' ? (sort.descending ? 1 : -1) : 0}
+      expanded={expanded} setExpanded={setExpanded} stars={stars} toggleStar={toggleStar}/>}
     <div className="hunt-note">本地时间 · 倒计时为小时:分钟<span>近 7 天狩猎记录 · 同分线取所选来源最新上报</span></div>
   </section>
 }
@@ -400,8 +414,8 @@ type HuntTarget = {
 }
 type Actions = { setExpanded: (id: string) => void; toggleStar: (id: string) => void }
 
-function Rows({ targets, offset, visible, descending, expanded, setExpanded, stars, toggleStar }: Actions & {
-  targets: HuntTarget[]; offset: number; visible: boolean; descending: boolean; expanded: string; stars: Set<string>
+function Rows({ targets, offset, visible, progressOrder, expanded, setExpanded, stars, toggleStar }: Actions & {
+  targets: HuntTarget[]; offset: number; visible: boolean; progressOrder: number; expanded: string; stars: Set<string>
 }) {
   const [, tick] = useState(0)
   useEffect(() => {
@@ -416,7 +430,7 @@ function Rows({ targets, offset, visible, descending, expanded, setExpanded, sta
     const progress = cooling ? (now - base) / (spawn - base) : (now - spawn) / (pop - spawn)
     return { row, cooling, progress }
   })
-  rows.sort((a, b) => (descending ? 1 : -1) * (Number(a.cooling) - Number(b.cooling) ||
+  if (progressOrder) rows.sort((a, b) => progressOrder * (Number(a.cooling) - Number(b.cooling) ||
     b.progress - a.progress || a.row.report.pop - b.row.report.pop))
   return rows.map(({ row, cooling, progress }) =>
     <Row key={row.id} row={row} open={expanded === row.id} starred={stars.has(row.id)}

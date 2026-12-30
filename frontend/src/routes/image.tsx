@@ -1,10 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Camera, ChevronLeft, ChevronRight, Clock, ExternalLink, Images, RefreshCw, Shuffle, Trash2, Upload, X } from 'lucide-react'
 import { LoginRequired } from '../components/login-required'
+import { Button, IconButton } from '../components/ui/button'
+import { Checkbox } from '../components/ui/checkbox'
+import { useConfirm } from '../components/ui/confirm'
+import { Input } from '../components/ui/field'
+import { SearchField } from '../components/ui/search-field'
+import { ToggleGroup } from '../components/ui/toggle-group'
 import './image.css'
 
 type Photo = { id: number; category: string; url: string; mine: boolean; can_delete: boolean; width?: number | null; height?: number | null }
-type Sort = 'random' | 'latest'
+const sorts = ['random', 'latest'] as const
+type Sort = typeof sorts[number]
 type Cursor = string | number
 type Page = { items: Photo[]; next: Cursor | null; upload: boolean }
 const api = '/api/image'
@@ -99,11 +106,28 @@ function PhotoGrid({ items, open }: { items: Photo[]; open: (index: number) => v
   useLayoutEffect(() => { append.current!(items) }, [items])
 
   return <div className="ig-grid" ref={grid}>
-    {items.map((item, i) => <button key={item.id} onClick={() => open(i)}>
+    {items.map((item, i) => <button key={item.id} type="button" onClick={() => open(i)}>
       <Picture photo={item} queued /><span>{item.category}</span>
     </button>)}
     <div ref={frontier} className="ig-frontier" />
   </div>
+}
+
+function RemovePhoto({ photo, busy, remove }: { photo: Photo; busy: boolean; remove: () => void }) {
+  const [confirm, confirmation] = useConfirm()
+  async function ask() {
+    if (await confirm({
+      title: '从本站图库移除这张图片？',
+      description: '所有人都将无法在图库中看到它，图床原图不会被删除。',
+      action: '移除',
+    })) remove()
+  }
+  return <>
+    <Button variant="destructive" disabled={busy} onClick={ask}>
+      <Trash2 size={16} />{photo.mine ? '移除' : '管理员移除'}
+    </Button>
+    {confirmation}
+  </>
 }
 
 export default function ImageGallery() {
@@ -234,61 +258,70 @@ export default function ImageGallery() {
 
   if (locked) return <LoginRequired returnTo="/image/" />
   return <section className="wrap panel ig">
-      <div className="ig-toolbar">
-        <h2><Images /> 水獭相册</h2>
-        <button aria-pressed={mine} onClick={() => { setMine(!mine); reset() }}>我的上传</button>
-        {page?.upload && <button className="ig-primary" onClick={() => open(null)}><Upload size={16} />上传图片</button>}
+    <div className="ig-toolbar">
+      <h2><Images size={20} />水獭相册</h2>
+      <Button aria-pressed={mine} onClick={() => { setMine(!mine); reset() }}>我的上传</Button>
+      {page?.upload && <Button variant="primary" onClick={() => open(null)}><Upload size={16} />上传图片</Button>}
+    </div>
+    <form className="ig-search" role="search" onSubmit={event => { event.preventDefault(); search(draft.trim()) }}>
+      <div className="ig-order">
+        <ToggleGroup label="图片排序" options={sorts} value={sort} onChange={chooseSort}>
+          {value => value === 'random' ? <><Shuffle size={16} />随机</> : <><Clock size={16} />最新</>}
+        </ToggleGroup>
+        <Button variant="ghost" title={sort === 'random' ? '换一轮随机图片' : '刷新最新图片'} onClick={reset}>
+          <RefreshCw size={16} />刷新
+        </Button>
       </div>
-      <form className="ig-search" role="search" onSubmit={event => { event.preventDefault(); search(draft.trim()) }}>
-        <div className="ig-order">
-          <div className="ig-sort" role="group" aria-label="图片排序">
-            <button type="button" aria-pressed={sort === 'random'} onClick={() => chooseSort('random')}><Shuffle size={16} />随机</button>
-            <button type="button" aria-pressed={sort === 'latest'} onClick={() => chooseSort('latest')}><Clock size={16} />最新</button>
-          </div>
-          <button type="button" title={sort === 'random' ? '换一轮随机图片' : '刷新最新图片'} onClick={reset}><RefreshCw size={16} />刷新</button>
-        </div>
-        <input type="search" aria-label="按分类关键词搜索图片" placeholder={exact ? '输入完整分类名称' : '输入分类关键词'} maxLength={32}
-          value={draft} onChange={event => {
-            const value = event.target.value
-            if (!value && term) search('')
-            else setDraft(value)
-          }} />
-        <label><input type="checkbox" checked={exact} onChange={e => search(draft.trim(), e.target.checked)} />精确分类</label>
-        <button className="ig-primary">搜索</button>
-        {(term || draft) && <button type="button" onClick={() => search('', false)}>清空</button>}
-      </form>
-      {page && <>
-        {term && <p role="status">{exact ? '精确分类' : '搜索结果'}：{term}</p>}
-        {page.items.length ? <PhotoGrid items={page.items} open={open} /> :
-          <div className="ig-empty"><Camera size={42} /><p>{term ? '没有匹配的图片' : mine ? '还没有符合条件的上传' : '这里还没有图片'}</p></div>}
-      </>}
-      <div className="ig-foot" role="status">{loading ? '正在加载…' : error ? <>{error} <button onClick={() => reload(n => n + 1)}>重试</button></> :
-        page && page.next !== null ? <button onClick={() => setCursor(page.next!)}>加载更多</button> : !!page?.items.length && '已全部加载'}</div>
-    <dialog ref={dialog} aria-label={photo ? '图片预览' : '上传图片'} onCancel={e => { if (busy) e.preventDefault() }}
-      onClose={() => { setIndex(null); dialog.current?.querySelector('form')?.reset() }}>
-      <div className="ig-toolbar"><h2>{photo?.category || '上传图片'}</h2><button disabled={busy} aria-label="关闭" onClick={() => dialog.current?.close()}><X /></button></div>
+      <SearchField label="按分类关键词搜索图片" placeholder={exact ? '输入完整分类名称' : '输入分类关键词'}
+        inputProps={{ type: 'search', maxLength: 32 }} value={draft} onClear={() => search('', false)}
+        onChange={value => {
+          if (!value && term) search('')
+          else setDraft(value)
+        }} />
+      <Checkbox checked={exact} onChange={e => search(draft.trim(), e.target.checked)}>精确分类</Checkbox>
+      <Button type="submit" variant="primary">搜索</Button>
+    </form>
+    {page && <>
+      {term && <p role="status">{exact ? '精确分类' : '搜索结果'}：{term}</p>}
+      {page.items.length ? <PhotoGrid items={page.items} open={open} /> :
+        <div className="ig-empty"><Camera size={42} /><p>{term ? '没有匹配的图片' : mine ? '还没有符合条件的上传' : '这里还没有图片'}</p></div>}
+    </>}
+    <div className="ig-foot" role="status">{loading ? '正在加载…' : error ? <>
+      <span>{error}</span><Button onClick={() => reload(n => n + 1)}>重试</Button>
+    </> : page && page.next !== null ? <Button onClick={() => setCursor(page.next!)}>加载更多</Button> : !!page?.items.length && '已全部加载'}</div>
+    <dialog className="ig-dialog" ref={dialog} aria-label={photo ? '图片预览' : '上传图片'} onCancel={e => { if (busy) e.preventDefault() }}
+      onClose={event => {
+        if (event.target !== event.currentTarget) return
+        setIndex(null)
+        event.currentTarget.querySelector('form')?.reset()
+      }}>
+      <div className="ig-toolbar">
+        <h2>{photo?.category || '上传图片'}</h2>
+        <IconButton disabled={busy} aria-label="关闭" onClick={() => dialog.current?.close()}><X size={18} /></IconButton>
+      </div>
       {photo && index !== null && page ? <>
         <Picture key={photo.id} photo={photo} />
         <div className="ig-actions">
-          <button aria-label="上一张" disabled={busy || !index} onClick={() => open(index - 1)}><ChevronLeft /></button>
-          <button aria-label="下一张" disabled={busy || index === page.items.length - 1} onClick={() => open(index + 1)}><ChevronRight /></button>
-          <button disabled={busy} onClick={() => {
+          <div className="ig-step">
+            <IconButton aria-label="上一张" disabled={busy || !index} onClick={() => open(index - 1)}><ChevronLeft size={18} /></IconButton>
+            <IconButton aria-label="下一张" disabled={busy || index === page.items.length - 1} onClick={() => open(index + 1)}><ChevronRight size={18} /></IconButton>
+          </div>
+          <Button disabled={busy} onClick={() => {
             dialog.current?.close()
             search(photo.category, true)
-          }}>查看同分类</button>
-          <a href={photo.url} target="_blank" rel="noreferrer"><ExternalLink size={16} />查看原图</a>
-          {photo.can_delete && <button disabled={busy} onClick={() => {
-            if (confirm('从本站图库移除这张图片？所有人都将无法在图库中看到它，图床原图不会被删除。')) void change(`${api}/${photo.id}`, { method: 'DELETE' })
-          }}><Trash2 size={16} />{photo.mine ? '移除' : '管理员移除'}</button>}
+          }}>查看同分类</Button>
+          <a className="ig-original" href={photo.url} target="_blank" rel="noreferrer"><ExternalLink size={16} />查看原图</a>
+          {photo.can_delete && <RemovePhoto key={photo.id} photo={photo} busy={busy}
+            remove={() => void change(`${api}/${photo.id}`, { method: 'DELETE' })} />}
         </div>
-      </> : <form key={`${revision}:${category}`} onSubmit={upload}>
-        <label>选择静态图片<input name="file" type="file" required accept="image/png,image/jpeg,image/webp" /></label>
-        <small>JPG、PNG 或 WebP · 最大 8 MiB / 1600 万像素</small>
-        <label>分类名称<input name="category" type="text" required maxLength={32} defaultValue={category}
+      </> : <form className="ig-upload" key={`${revision}:${category}`} onSubmit={upload}>
+        <label>选择静态图片<Input name="file" type="file" required accept="image/png,image/jpeg,image/webp" aria-describedby="ig-formats" /></label>
+        <small id="ig-formats">JPG、PNG 或 WebP · 最大 8 MiB / 1600 万像素</small>
+        <label>分类名称<Input name="category" type="text" required maxLength={32} defaultValue={category}
           placeholder="输入已有分类或新建分类" /></label>
-        <p>图片会去除元数据并转换为 WebP 上传至 S.EE。任何人都可通过公开外链访问，移出图库也不会删除外链。请勿上传私人资料。</p>
-        <label><input name="public" type="checkbox" required /> 我有权分享并同意公开此图片</label>
-        <button className="ig-primary" disabled={busy || !page?.upload}>{busy ? '正在上传…' : '确认上传'}</button>
+        <p id="ig-privacy">图片会去除元数据并转换为 WebP 上传至 S.EE。任何人都可通过公开外链访问，移出图库也不会删除外链。请勿上传私人资料。</p>
+        <Checkbox name="public" required aria-describedby="ig-privacy">我有权分享并同意公开此图片</Checkbox>
+        <Button type="submit" variant="primary" disabled={busy || !page?.upload}>{busy ? '正在上传…' : '确认上传'}</Button>
       </form>}
       {modalError && <p role="alert">{modalError}</p>}
     </dialog>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { LoginRequired } from '../components/login-required'
+import { Button } from '../components/ui/button'
 import { Choice } from '../components/ui/select'
 import { GroupSubscriptions, type Batch, type Catalog, type OptIns } from './group-subscriptions'
 import './account-groups.css'
@@ -23,6 +24,10 @@ const denied: Record<number, string> = {
   403: '当前账号没有群管理权限。',
   404: '该群已不可管理，请重新核验。',
   503: '暂时无法通过官方接口核验群主身份。为保护群资料，核验恢复前无法查看或修改群设置。',
+}
+
+function groupLabel(group: Group) {
+  return `#${group.id} · 群主 · ${group.group_name?.trim() || '群记录'}`
 }
 
 function GroupCard({ group }: { group: Group }) {
@@ -130,14 +135,17 @@ export default function GroupPage() {
   const group = directory?.groups.find(g => g.id === selected) ?? directory?.groups[0]
   return <section className="wrap panel group-center" aria-label="群管理">
     <div className="group-bar"><h2>我的群聊</h2><Link to="/account/">返回个人中心</Link></div>
-    {error ? <><p role="alert">{error}</p><button className="group-action" onClick={refresh}>重新检查</button></> :
+    {error ? <><p role="alert">{error}</p><Button onClick={refresh}>重新检查</Button></> :
       !directory ? <p role="status">正在核验群管理权限…</p> : !group ?
         <p role="status">当前账号没有已核验的群主记录。仅加入群聊或绑定机器人身份不能获得管理权限。</p> : <>
-          {directory.partial && <p role="status">部分群聊暂时无法核验，仅显示核验通过的群聊。请稍后刷新重试。</p>}
-          <div className="group-bar"><Choice label="选择群聊" value={group.id} onChange={setSelected} disabled={busy}
-            options={directory.groups.map(g => ({ value: g.id, label: `${g.group_name?.trim() || '群记录'} #${g.id} · 群主` }))}/></div>
+          {directory.partial && <p className="group-warning" role="status">部分群聊暂时无法核验，仅显示核验通过的群聊。请稍后刷新重试。</p>}
+          <div className="group-switch">
+            <Choice label="选择群聊" value={group.id} onChange={setSelected} disabled={busy}
+              options={directory.groups.map(g => ({ value: g.id, label: groupLabel(g) }))}/>
+            <span>订阅只影响当前 QQ 群，不会更改网页通知。</span>
+          </div>
           <GroupCard group={group}/>
-          <GroupSubscriptions key={group.id} group={group} directory={directory} busy={busy}
+          <GroupSubscriptions key={group.id} group={group} groupLabel={groupLabel(group)} directory={directory} busy={busy}
             save={request => save(group.id, request)}/>
         </>}
   </section>

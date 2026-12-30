@@ -1,0 +1,36 @@
+[data-slot=button] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--ui-height);
+  padding: 3px 12px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+  color: inherit;
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color var(--ui-fast), border-color var(--ui-fast), color var(--ui-fast);
+}
+[data-slot=button] > svg { flex: none; }
+[data-slot=button][data-variant=ghost] {
+  padding-inline: 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+}
+[data-slot=button][data-icon-only] { flex: none; width: var(--ui-height); padding: 0; }
+[data-slot=button]:not(:disabled):hover { border-color: var(--accent); background: var(--ui-subtle); }
+[data-slot=button][data-variant=ghost]:not(:disabled):hover { border-color: transparent; }
+[data-slot=button][aria-pressed=true] { color: var(--accent); background: var(--ui-selected); border-color: currentColor; }
+[data-slot=button][data-variant=primary] { color: var(--ui-on-accent); background: var(--accent); border-color: transparent; }
+[data-slot=button][data-variant=primary]:not(:disabled):hover { background: color-mix(in srgb, var(--accent) 88%, light-dark(black, white)); }
+[data-slot=button][data-variant=destructive] { border-color: var(--ui-danger); color: var(--ui-danger); }
+[data-slot=button][data-variant=destructive]:not(:disabled):hover { background: var(--ui-danger); color: var(--ui-on-accent); }
+[data-slot=button]:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+[data-slot=button]:disabled { opacity: .55; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  [data-slot=button] { transition: none; }
+}

@@ -1,4 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Button } from '../components/ui/button'
+import { Checkbox } from '../components/ui/checkbox'
+import { SearchField } from '../components/ui/search-field'
 import { Choice } from '../components/ui/select'
 import { HuntWorlds, type World } from './huntWorlds'
 
@@ -17,7 +20,10 @@ export type Catalog = {
   fate_worlds: World[]; fate_catalog: Fate[]
 }
 
-type Props = { group: OptIns; directory: Catalog; busy: boolean; save: (batch: Batch) => Promise<string> }
+type Props = {
+  group: OptIns; groupLabel: string; directory: Catalog; busy: boolean
+  save: (batch: Batch) => Promise<string>
+}
 
 function scopes(group: OptIns, directory: Catalog): Scope[] {
   const hunt = new Map<string, Target>()
@@ -69,11 +75,14 @@ function title(target: Target) {
 type Draft = { scope: Scope; initial: Target[]; remove: boolean }
 const versionKey = 'group-fate-version'
 
-function Editor({ draft, busy, save, close }: {
-  draft: Draft; busy: boolean; save: Props['save']; close: () => void
+function Editor({ draft, groupLabel, busy, save, close }: {
+  draft: Draft; groupLabel: string; busy: boolean; save: Props['save']; close: () => void
 }) {
   const { scope: { kind, worlds, targets }, initial } = draft
   const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const scroll = useRef(0)
   const [review, setReview] = useState(draft.remove)
   const [error, setError] = useState('')
   const [subscriptions, setSubscriptions] = useState(() => new Map(targets.map(t =>
@@ -92,16 +101,18 @@ function Editor({ draft, busy, save, close }: {
       return saved && versions.includes(saved) ? saved : ''
     } catch { return '' }
   })
+  const search = query.trim().toLowerCase()
   const visible = targets.filter(t => {
     if (version && t.stages[0]?.version !== version) return false
+    if (!search) return true
     const text = [t.label, ...t.stages.flatMap(s => [s.name, s.zone])].join(' ')
-    return text.toLowerCase().includes(query.trim().toLowerCase())
+    return text.toLowerCase().includes(search)
   })
   function count(target: Target) {
     const selected = subscriptions.get(target.id)!
     return ids.reduce((n, id) => n + Number(selected.has(id)), 0)
   }
-  const all = visible.length > 0 && visible.every(t => count(t) === ids.length)
+  const all = ids.length > 0 && visible.length > 0 && visible.every(t => count(t) === ids.length)
   function toggle(items: Target[], checked: boolean) {
     const next = new Map(subscriptions)
     for (const t of items) {
@@ -133,100 +144,114 @@ function Editor({ draft, busy, save, close }: {
     node.showModal()
     return () => node.close()
   }, [])
-  useEffect(() => {
-    dialog.current?.querySelector('h3')?.focus()
+  useLayoutEffect(() => {
+    heading.current?.focus()
+    if (list.current) list.current.scrollTop = scroll.current
   }, [review])
-  return <dialog ref={dialog} className="group-editor" aria-labelledby="group-editor-heading"
+  return <dialog ref={dialog} className="group-editor" aria-labelledby="group-editor-heading" aria-describedby="group-destination"
     onCancel={event => {
       if (event.target !== event.currentTarget) return
       event.preventDefault()
       if (!busy) close()
     }}>
-    <h3 id="group-editor-heading" tabIndex={-1}>{review ? '确认变更' : '批量管理'} · {kind === 'hunt' ? '狩猎' : '特殊 FATE'}</h3>
-    {review ? <div className="group-review">
+    <header>
+      <h3 ref={heading} id="group-editor-heading" tabIndex={-1}>{review ? '确认变更' : '批量管理'} · {kind === 'hunt' ? '狩猎' : '特殊 FATE'}</h3>
+      <p id="group-destination"><bdi>{groupLabel}</bdi></p>
+    </header>
+    {review ? <div className="group-review" role="group" aria-label="订阅变更" tabIndex={0}>
       {changes.map(({ target, previous_world_ids, world_ids }) => <div key={target.id}>
         <strong>{title(target)}</strong>
         <p>原订阅：{worldNames(worlds, previous_world_ids) || '未订阅'}</p>
         <div>保存后：{worldNames(worlds, world_ids) || '取消订阅'}</div>
       </div>)}
-    </div> : <>
+    </div> : <div className="group-edit-body">
       <div className="group-settings">
-        <div className="group-field">服务器
-          <HuntWorlds variant="field" worlds={worlds} ids={ids} busy={false} onChange={setIds}/>
-        </div>
-      </div>
-      {kind === 'fate' && <>
-        <div className="group-filter">
+        <HuntWorlds variant="field" worlds={worlds} ids={ids} busy={busy} onChange={setIds}/>
+        {kind === 'fate' && <>
           <Choice label="版本" value={version} onChange={value => {
             setVersion(value)
             try { localStorage.setItem(versionKey, value) } catch { /* Storage unavailable. */ }
           }} options={[{ value: '', label: '全部版本' }, ...versions.map(value => ({ value, label: value }))]}/>
-          <input type="search" value={query} onChange={e => setQuery(e.target.value)}
-            aria-label="搜索特殊 FATE" placeholder="昵称、全名或地区"/>
-        </div>
-      </>}
-      <div className="group-select-all"><button disabled={!visible.length || !ids.length} onClick={() => toggle(visible, !all)}>
-        {all ? '取消全选当前结果' : '全选当前结果'}</button>
-        <span role="status">{ids.length ? `已选 ${ids.length} 服` : '无可用服务器'}</span>
+          <SearchField label="搜索特殊 FATE" placeholder="昵称、全名或地区" value={query} onChange={setQuery}
+            shortcut={false} inputProps={{ type: 'search', maxLength: undefined }}/>
+        </>}
       </div>
-      <div className="group-targets" role="group" aria-label="选择目标">
+      <div className="group-select-all">
+        <Button variant="ghost" disabled={!visible.length || !ids.length} onClick={() => toggle(visible, !all)}>
+          {all ? '取消全选当前结果' : '全选当前结果'}</Button>
+        <span role="status">{ids.length ? `已选 ${ids.length} 服` : '无可用服务器'} · {visible.length} 项</span>
+      </div>
+      <div ref={list} className="group-targets" role="group" aria-label="选择目标">
         {visible.map(t => {
           const n = count(t)
-          return <label key={t.id} className="group-target">
-          <input type="checkbox" disabled={!ids.length} checked={n > 0 && n === ids.length}
-            ref={node => { if (node) node.indeterminate = n > 0 && n < ids.length }}
-            onChange={e => toggle([t], e.target.checked)}/>
-          {kind === 'fate' && <span className="group-version">{t.stages[0]?.version ?? '—'}</span>}
-          <span><strong>{t.label}</strong>
-            {t.stages.length > 0 && <small>{[...new Set(t.stages.map(s => s.zone))].join('、')}</small>}
-            {n > 0 && n < ids.length && <small>已选服务器中 {n} / {ids.length} 服订阅</small>}
-          </span>
-          {kind === 'fate' && <span className="group-stages">{[...new Map(t.stages.map(s => [s.name, s])).values()].map(s =>
-            <span key={s.name}>{s.final ? '' : '前置 · '}{s.name}</span>)}</span>}
-          </label>
+          const mixed = n > 0 && n < ids.length
+          return <Checkbox key={t.id} disabled={!ids.length} checked={n > 0 && n === ids.length}
+            indeterminate={mixed} onChange={e => toggle([t], e.currentTarget.checked)}>
+            {kind === 'fate' && <span className="group-version">{t.stages[0]?.version ?? '—'}</span>}
+            <span><strong>{t.label}</strong>
+              {t.stages.length > 0 && <small>{[...new Set(t.stages.map(s => s.zone))].join('、')}</small>}
+              {mixed && <small>已选服务器中 {n} / {ids.length} 服订阅</small>}
+            </span>
+            {kind === 'fate' && <span className="group-stages">{[...new Map(t.stages.map(s => [s.name, s])).values()].map(s =>
+              <span key={s.name}>{s.final ? '' : '前置 · '}{s.name}</span>)}</span>}
+          </Checkbox>
         })}
         {!visible.length && <p>没有匹配的目标，请调整筛选。</p>}
       </div>
-    </>}
+    </div>}
     {oversized && <p role="alert">新增后每项最多 64 服。已有超限订阅仍可减少或移除。</p>}
     {error && <p role="alert">{error}</p>}
     <footer>
-      <button className="group-action" disabled={busy} onClick={close}>取消</button>
+      <Button variant="ghost" disabled={busy} onClick={close}>取消</Button>
       {review ? <>
-        {!draft.remove && <button className="group-action" disabled={busy} onClick={() => { setError(''); setReview(false) }}>返回修改</button>}
-        <button className="group-action primary-save" disabled={busy} onClick={submit}>{busy ? '保存中…' : '确认保存'}</button>
-      </> : <button className="group-action primary-save" disabled={oversized || !changes.length || !ids.length}
-        onClick={() => setReview(true)}>{changes.length ? `核对 ${changes.length} 项变更` : '暂无变更'}</button>}
+        {!draft.remove && <Button disabled={busy} onClick={() => { setError(''); setReview(false) }}>返回修改</Button>}
+        <Button variant={draft.remove ? 'destructive' : 'primary'} disabled={busy} onClick={submit}>{busy ? '保存中…' : '确认保存'}</Button>
+      </> : <Button variant="primary" disabled={oversized || !changes.length || !ids.length}
+        onClick={() => {
+          scroll.current = list.current!.scrollTop
+          setReview(true)
+        }}>{changes.length ? `核对 ${changes.length} 项变更` : '暂无变更'}</Button>}
     </footer>
   </dialog>
 }
 
-export function GroupSubscriptions({ group, directory, busy, save }: Props) {
+export function GroupSubscriptions({ group, groupLabel, directory, busy, save }: Props) {
   const [draft, setDraft] = useState<Draft>()
   const [notice, setNotice] = useState('')
-  function open(scope: Scope, initial: Target[], remove = false) {
+  const opener = useRef<{ button: HTMLButtonElement; kind: Scope['kind'] }>(null)
+  const managers = useRef<Partial<Record<Scope['kind'], HTMLButtonElement | null>>>({})
+  useLayoutEffect(() => {
+    if (draft || !opener.current) return
+    // A saved change may regroup subscriptions and remove the original row.
+    const { button, kind } = opener.current
+    const target = button.isConnected ? button : managers.current[kind]
+    target?.focus()
+    opener.current = null
+  }, [draft])
+  function open(button: HTMLButtonElement, scope: Scope, initial: Target[], remove = false) {
+    opener.current = { button, kind: scope.kind }
     setNotice('')
     setDraft({ scope, initial, remove })
   }
   return <>
-    {notice && <p role="status">{notice}</p>}
+    {notice && <p className="group-notice" role="status">{notice}</p>}
     {scopes(group, directory).map(scope => {
       const rows = aggregate(scope.targets)
       const label = scope.kind === 'hunt' ? '狩猎' : '特殊 FATE'
       return <section className="group-section" key={label} aria-label={`${label}订阅`}>
         <div className="group-bar"><h3>{label}订阅</h3>
-          <button className="group-action" disabled={busy || !scope.targets.length}
-            onClick={() => open(scope, [])}>批量管理</button></div>
+          <Button ref={node => { managers.current[scope.kind] = node }} disabled={busy || !scope.targets.length}
+            onClick={e => open(e.currentTarget, scope, [])}>批量管理</Button></div>
         {!rows.length && <p>这个群尚未开启{label}订阅。</p>}
         {rows.map(([key, items]) => <div className="group-sub" key={key}>
           <div className="group-summary"><strong>{items.map(title).join('、')}</strong>
             <p>{worldNames(scope.worlds, items[0].ids)}</p></div>
-          <button className="group-action" disabled={busy} onClick={() => open(scope, items)}>修改</button>
-          <button className="group-action" disabled={busy} onClick={() => open(scope, items, true)}>移除</button>
+          <Button onClick={e => open(e.currentTarget, scope, items)} disabled={busy}>修改</Button>
+          <Button variant="destructive" onClick={e => open(e.currentTarget, scope, items, true)} disabled={busy}>移除</Button>
         </div>)}
       </section>
     })}
-    {draft && <Editor draft={draft} busy={busy} close={() => setDraft(undefined)} save={async batch => {
+    {draft && <Editor draft={draft} groupLabel={groupLabel} busy={busy} close={() => setDraft(undefined)} save={async batch => {
       const result = await save(batch)
       if (!result) setNotice('群订阅已保存。')
       return result

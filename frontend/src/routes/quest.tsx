@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Crosshair, Download, ExternalLink, Minus, Plus, Search, X } from 'lucide-react'
+import { Crosshair, Download, ExternalLink, Minus, Plus, X } from 'lucide-react'
+import { Button, IconButton } from '../components/ui/button'
+import { Pagination } from '../components/ui/pagination'
+import { SearchField } from '../components/ui/search-field'
 import { Choice } from '../components/ui/select'
+import { ToggleGroup } from '../components/ui/toggle-group'
 import { layout, type Direction, type Graph, type Quest } from './questGraph'
 import './quest.css'
 
@@ -11,7 +15,9 @@ const wikiUrl = (q: Quest) => `https://ff14.huijiwiki.com/wiki/任务:${encodeUR
 
 type Results = { items: (Quest & { prerequisites: string[] })[]; total: number }
 type Pair = { start?: Quest; end?: Quest }
-const filters = { all: '全部', main: '主线', side: '支线' }
+const filters: Record<string, string> = { all: '全部', main: '主线', side: '支线' }
+const kinds = Object.keys(filters)
+const modes = ['single', 'path']
 
 function useQuestRequest<T>(url: string, delay = 0) {
   const [result, setResult] = useState<{ url: string; data?: T; error?: string }>()
@@ -37,8 +43,8 @@ function useQuestRequest<T>(url: string, delay = 0) {
   return {
     data: current?.data,
     previous: result?.data,
-    error: current?.error && <div role="alert">{current.error}　
-      <button onClick={() => { setResult(undefined); retry(n => n + 1) }}>重新加载</button>
+    error: current?.error && <div role="alert" className="qp-row">{current.error}
+      <Button onClick={() => { setResult(undefined); retry(n => n + 1) }}>重新加载</Button>
     </div>,
   }
 }
@@ -47,16 +53,14 @@ function QuestFilters({ filter, change, path = false }: {
   filter: string; change: (value: string) => void; path?: boolean
 }) {
   const label = path ? '整条路径的任务分类' : '任务分类'
-  return <div className="qp-row" role="group" aria-label={label}>
-    {path && <span>{label}</span>}
-    {Object.entries(filters).map(([key, name]) => <button key={key} aria-pressed={filter === key}
-      onClick={() => change(key)}>{name}</button>)}
-  </div>
+  return <ToggleGroup label={label} options={kinds} value={filter} onChange={change}>
+    {key => filters[key]}
+  </ToggleGroup>
 }
 
-function QuestPicker({ label, selected, onPick, onClear, filter, change }: {
+function QuestPicker({ label, selected, onPick, onClear, filter, change, shortcut }: {
   label?: string; selected?: Quest; onPick: (quest: Quest) => void; onClear?: () => void
-  filter: string; change?: (value: string) => void
+  filter: string; change?: (value: string) => void; shortcut?: boolean
 }) {
   const [query, search] = useState('')
   const [browse, setBrowse] = useState(false)
@@ -67,6 +71,7 @@ function QuestPicker({ label, selected, onPick, onClear, filter, change }: {
   useEffect(() => { paginate(1) }, [filter])
   const { data, error } = useQuestRequest<Results>(url, term ? 220 : 0)
   const placeholder = label ? `搜索${label}任务名或 ID` : '搜索任务名或 ID'
+  const pages = data ? Math.ceil(data.total / 6) : 0
 
   function reset() {
     search(''); setBrowse(false); paginate(1)
@@ -80,30 +85,34 @@ function QuestPicker({ label, selected, onPick, onClear, filter, change }: {
     {label && <div className="qp-choice"><b>{label}</b>
       {selected ? <>
         <strong>{title(selected)} <small>#{selected.id}</small></strong>
-        <button aria-label={`清除${label}`} onClick={() => { reset(); onClear?.() }}><X size={16}/>清除</button>
+        <Button variant="ghost" aria-label={`清除${label}`} onClick={() => { reset(); onClear?.() }}><X size={16}/>清除</Button>
       </> : '请选择任务'}
     </div>}
-    <div className="qp-row">
-      <label className="qp-search"><Search size={19}/>
-        <input type="search" placeholder={placeholder} aria-label={placeholder} maxLength={128}
-          value={query} onChange={e => { search(e.target.value); paginate(1) }}
-          onFocus={() => { if (label && filter !== 'all') setBrowse(true) }}
-          onKeyDown={e => {
+    <div className="qp-row qp-search">
+      <SearchField label={placeholder} value={query} shortcut={shortcut}
+        onChange={value => { search(value); paginate(1) }}
+        inputProps={{
+          type: 'search', maxLength: 128,
+          onFocus: () => { if (label && filter !== 'all') setBrowse(true) },
+          onKeyDown: e => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing && data?.total === 1) choose(data.items[0])
-          }}/>
-      </label>
+          },
+        }}/>
       {change && <QuestFilters filter={filter} change={key => { change(key); setBrowse(true); paginate(1) }}/>}
     </div>
-    {url && <section className="qp-list">
+    {url && <section className="qp-list" aria-label={`${label ?? '任务'}搜索结果`}>
       <div className="qp-row">
         {error || <strong role="status">{!data ? '正在查询…' : data.total ? `${data.total} 个任务` : '没有匹配的任务，请换个关键词或分类'}</strong>}
-        {page > 1 && <button onClick={() => paginate(page - 1)}>上一页</button>}
-        {data && page * 6 < data.total && <button onClick={() => paginate(page + 1)}>下一页</button>}
-        <button onClick={reset}>收起</button>
+        <Button variant="ghost" onClick={reset}>收起</Button>
+        {pages > 1 && page <= pages
+          ? <Pagination label={`${label ?? '任务'}搜索分页`} page={page} pages={pages} onChange={paginate}/>
+          : page > 1 && <Button variant="ghost" onClick={() => paginate(page - 1)}>上一页</Button>}
       </div>
-      <div>{data?.items.map(q => <button key={q.id} onClick={() => choose(q)}>{title(q)}
-        <small>{kind(q)} #{q.id} · 前置：{q.prerequisites.join('、') || '无'}</small>
-      </button>)}</div>
+      {!!data?.items.length && <div className="qp-results">{data.items.map(q =>
+        <Button key={q.id} variant="ghost" onClick={() => choose(q)}>{title(q)}
+          <small>{kind(q)} #{q.id} · 前置：{q.prerequisites.join('、') || '无'}</small>
+        </Button>
+      )}</div>}
     </section>}
   </div>
 }
@@ -250,26 +259,24 @@ export default function QuestPage() {
   }
   return <div className="wrap panel quest-page">
     <div className="qp-row qp-modes">
-      <button aria-pressed={!pair} onClick={() => setPair(null)}>单任务展开</button>
-      <button aria-pressed={!!pair} onClick={() => { if (!pair) setPair({ start: root }) }}>从 A 到 B</button>
+      <ToggleGroup label="查询方式" options={modes} value={pair ? 'path' : 'single'}
+        onChange={mode => setPair(mode === 'single' ? null : pair ?? { start: root })}>
+        {mode => mode === 'single' ? '单任务展开' : '从 A 到 B'}
+      </ToggleGroup>
+      {pair ? <div className="qp-row">整条路径的任务分类<QuestFilters filter={filter} change={change} path/></div>
+        : <div className="qp-row">
+          <Choice label="流程方向" value={direction} onChange={v => setDirection(v as Direction)}
+            options={[{ value:'both', label:'前置与后续' }, { value:'pre', label:'仅前置' }, { value:'next', label:'仅后续' }]}/>
+          深度 <Choice label="深度" value={String(depth)} onChange={v => setDepth(Number(v))}
+            options={['1','2','3','4','5','6','8','10'].map(value => ({ value, label:value }))}/>
+        </div>}
     </div>
-    {pair ? <>
-      <QuestFilters filter={filter} change={change} path/>
-      <div className="qp-pair">
-        <QuestPicker filter={filter} label="起点 A" selected={pair.start}
-          onClear={() => setPair({ end: pair.end })} onPick={start => setPair({ ...pair, start })}/>
-        <QuestPicker filter={filter} label="终点 B" selected={pair.end}
-          onClear={() => setPair({ start: pair.start })} onPick={end => setPair({ ...pair, end })}/>
-      </div>
-    </> : <>
-      <QuestPicker filter={filter} change={change} onPick={choose}/>
-      <div className="qp-row qp-options">
-        <Choice label="流程方向" value={direction} onChange={v => setDirection(v as Direction)}
-          options={[{ value:'both', label:'前置与后续' }, { value:'pre', label:'仅前置' }, { value:'next', label:'仅后续' }]}/>
-        深度 <Choice label="深度" value={String(depth)} onChange={v => setDepth(Number(v))}
-          options={['1','2','3','4','5','6','8','10'].map(value => ({ value, label:value }))}/>
-      </div>
-    </>}
+    {pair ? <div className="qp-pair">
+      <QuestPicker filter={filter} label="起点 A" selected={pair.start} shortcut={!pair.start || !!pair.end}
+        onClear={() => setPair({ end: pair.end })} onPick={start => setPair({ ...pair, start })}/>
+      <QuestPicker filter={filter} label="终点 B" selected={pair.end} shortcut={!!pair.start && !pair.end}
+        onClear={() => setPair({ start: pair.start })} onPick={end => setPair({ ...pair, end })}/>
+    </div> : <QuestPicker filter={filter} change={change} onPick={choose}/>}
     {!url ? <div role="status">选好起点和终点后，自动显示从 A 到 B 的任务流程。</div>
       : error || (!data ? <div role="status">正在展开任务卷轴…</div>
         : !root || !drawing ? <div role="status">当前筛选下未找到从 A 到 B 的前置关系，请核对任务和分类。</div>
@@ -285,11 +292,14 @@ export default function QuestPage() {
       <progress aria-label="版本主线进度" value={progress.percentage} max={100}/>
     </div>}
     <div className="qp-row qp-controls">
-      <button aria-label="缩小" disabled={zoom <= .3} onClick={() => scale(Math.max(.3, zoom - .1))}><Minus size={17}/></button>{Math.round(zoom * 100)}%
-      <button aria-label="放大" disabled={zoom >= 2} onClick={() => scale(Math.min(2, zoom + .1))}><Plus size={17}/></button>
-      <button onClick={() => locate(root.id)}><Crosshair size={17}/>{pair ? '定位起点' : '定位当前任务'}</button>
-      {pair?.end && <button onClick={() => locate(pair.end!.id)}><Crosshair size={17}/>定位终点</button>}
-      <button onClick={download}><Download size={16}/>导出 SVG</button>
+      <div className="qp-row qp-zoom" role="group" aria-label="缩放">
+        <IconButton variant="outline" aria-label="缩小" disabled={zoom <= .3} onClick={() => scale(Math.max(.3, zoom - .1))}><Minus size={16}/></IconButton>
+        <span>{Math.round(zoom * 100)}%</span>
+        <IconButton variant="outline" aria-label="放大" disabled={zoom >= 2} onClick={() => scale(Math.min(2, zoom + .1))}><Plus size={16}/></IconButton>
+      </div>
+      <Button onClick={() => locate(root.id)}><Crosshair size={16}/>{pair ? '定位起点' : '定位当前任务'}</Button>
+      {pair?.end && <Button onClick={() => locate(pair.end!.id)}><Crosshair size={16}/>定位终点</Button>}
+      <Button variant="ghost" onClick={download}><Download size={16}/>导出 SVG</Button>
     </div>
     <div ref={view} className="qp-map" aria-busy={!current} onScroll={() => {
       if (!svg.current?.querySelector(':focus-visible') && !tooltip.current?.matches(':focus-within')) showTip(undefined)

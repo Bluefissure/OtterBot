@@ -1,9 +1,13 @@
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useMatch, useSearchParams } from 'react-router'
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react'
-import { ArrowUpRight, BookOpen, Coffee, Compass, Map, MessagesSquare, Moon, Search, Sparkles, Sun, X } from 'lucide-react'
+import { ArrowUpRight, BookOpen, Coffee, Compass, Map, MessagesSquare, Moon, Sparkles, Sun } from 'lucide-react'
 import './style.css'
 import { AppStatus, restorePage, UpdateProvider } from './pwa'
+import { ClockEntry } from './routes/ClockEntry'
+import { IconButton } from './components/ui/button'
+import { SearchField } from './components/ui/search-field'
+import { ToggleGroup } from './components/ui/toggle-group'
 
 function lazyPage(load: () => Promise<{ default: ComponentType }>) {
   return lazy(async () => {
@@ -70,14 +74,16 @@ function Header() {
   return <header><div className="wrap bar">
     <Link className="brand" to="/tata/"><img src="/tata.webp" alt="" />OtterBot<Sparkles size={16} /></Link>
     <nav className="primary" aria-label="主导航">
-      {pages.slice(0, 5).map(({ id, title }) => <NavLink key={id} to={`/${id}/`}>{title}</NavLink>)}
+      {pages.slice(0, 5).map(({ id, title }) => id === 'hunt'
+        ? <ClockEntry key={id} title={title}/>
+        : <NavLink key={id} to={`/${id}/`}>{title}</NavLink>)}
     </nav>
     <div className="actions">
-      <button className="theme" aria-label="深色模式" aria-pressed={dark} title={dark ? '切换浅色模式' : '切换深色模式'} onClick={toggleTheme}>
+      <IconButton className="theme" aria-label="深色模式" aria-pressed={dark} title={dark ? '切换浅色模式' : '切换深色模式'} onClick={toggleTheme}>
         {dark ? <Sun size={21} /> : <Moon size={21} />}
-      </button>
+      </IconButton>
       <NavLink className="developers" to="/developer/">开发者中心</NavLink>
-      <NavLink className="login" to="/account/">个人中心</NavLink>
+      <NavLink className="login" data-slot="button" data-variant="primary" to="/account/">个人中心</NavLink>
     </div>
   </div></header>
 }
@@ -96,13 +102,11 @@ function Friends() {
     setParams(next, { replace: true })
   }
   return <section className="wrap panel friends" aria-label="站点目录">
-      <div className="tools">
-        <div className="filters">{categories.map(item =>
-          <button key={item} aria-pressed={category === item} onClick={() => filter('category', item === '全部' ? '' : item)}>{item}</button>
-        )}</div>
-        <label className="search"><Search size={18} /><input ref={search} aria-label="搜索站点" placeholder="搜索站点名称或网址" value={query} onChange={e => filter('q', e.target.value)} />
-          {query && <button aria-label="清空搜索" onClick={() => { filter('q', ''); search.current?.focus() }}><X size={16} /></button>}
-        </label>
+      <div className="friends-tools">
+        <ToggleGroup label="站点分类" options={categories} value={category}
+          onChange={item => filter('category', item === '全部' ? '' : item)}>{item => item}</ToggleGroup>
+        <SearchField label="搜索站点" inputRef={search} placeholder="搜索站点名称或网址"
+          value={query} onChange={value => filter('q', value)}/>
       </div>
       <div className="grid">{sites.map(({ name, url, category, icon: Icon, color }) =>
         <a className="site" href={url} key={url} target="_blank" rel="noopener noreferrer">
@@ -153,13 +157,14 @@ const resumeRoutes = [...pages.map(({ id }) => `/${id}/`), '/account/groups/', '
 restorePage(resumeRoutes)
 
 function App() {
-  return <BrowserRouter><Header /><AppStatus routes={resumeRoutes} /><main><Routes>
+  const page = useMatch('/:page')?.params.page
+  return <><Header /><AppStatus routes={resumeRoutes} /><main data-page={page}><Routes>
     <Route path="/" element={<Navigate to="/tata/" replace />} />
     {pages.map(page => <Route key={page.id} path={`/${page.id}/`} element={<PageLayout {...page} />} />)}
     <Route path="/account/groups/" element={<PageLayout {...groups} />} />
     <Route path="/admin/" element={<PageLayout {...admin} />} />
     <Route path="*" element={<p>未找到页面。<Link to="/links/">返回友情链接</Link></p>} />
-  </Routes><HuntSession /></main></BrowserRouter>
+  </Routes><HuntSession /></main></>
 }
 
-createRoot(document.getElementById('root')!).render(<UpdateProvider><App /></UpdateProvider>)
+createRoot(document.getElementById('root')!).render(<UpdateProvider><BrowserRouter><App /></BrowserRouter></UpdateProvider>)

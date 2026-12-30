@@ -1,0 +1,64 @@
+/* Keep the site header and global status colours independent of page controls. */
+main[data-page] { --ui-focus: var(--accent); }
+main:is([data-page=quest], [data-page=hunt], [data-page=fate], [data-page=image], [data-page=account], [data-page=developer]) {
+  --ui-subtle: var(--ui-selected);
+}
+
+main[data-page=tata] {
+  --accent: #096e9c;
+  --ui-selected: #eaf7ff;
+  --ui-subtle: #f5f9fb;
+}
+[data-theme=dark] main[data-page=tata] {
+  --accent: #81d7ff;
+  --ui-selected: #1b3a55;
+  --ui-subtle: #172536;
+}
+
+main[data-page=quest] {
+  --accent: #23644d;
+  --ui-selected: #edf7ee;
+  --line: #c4decd;
+}
+[data-theme=dark] main[data-page=quest] {
+  --accent: #a3e7bf;
+  --ui-selected: #203e36;
+  --ui-surface: #172e2b;
+  --line: #406253;
+}
+
+main:is([data-page=hunt], [data-page=fate]) {
+  --accent: #a64c18;
+  --ui-selected: #fff8ec;
+}
+[data-theme=dark] main:is([data-page=hunt], [data-page=fate]) {
+  --accent: #ffbe78;
+  --ui-selected: #302f35;
+}
+
+main[data-page=image] {
+  --accent: #5947a5;
+  --ui-selected: #f0edff;
+}
+[data-theme=dark] main[data-page=image] {
+  --accent: #c4baff;
+  --ui-selected: #343457;
+}
+
+main[data-page=account] {
+  --accent: #6948ae;
+  --ui-selected: #f4efff;
+}
+[data-theme=dark] main[data-page=account] {
+  --accent: #d1b9ff;
+  --ui-selected: #322f50;
+}
+
+main[data-page=developer] {
+  --accent: #425ba5;
+  --ui-selected: #eff4ff;
+}
+[data-theme=dark] main[data-page=developer] {
+  --accent: #aecbff;
+  --ui-selected: #263956;
+}

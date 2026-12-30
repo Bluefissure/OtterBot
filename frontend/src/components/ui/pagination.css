@@ -1,0 +1,9 @@
+[data-slot=pagination] {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+  gap: clamp(4px, 2vw, 16px); font-size: var(--ui-label); font-variant-numeric: tabular-nums;
+}
+[data-slot=pagination] > span { color: var(--muted); white-space: nowrap; }
+[data-slot=pagination] > button { white-space: nowrap; }
+@media (max-width: 390px) {
+  [data-slot=pagination] > button { gap: 2px; }
+}

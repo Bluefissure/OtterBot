@@ -1,0 +1,31 @@
+.ui-navigation-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: clamp(24px, 3vw, 40px);
+  padding-inline: var(--navigation-inset, 16px);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.ui-navigation-tabs a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: clamp(52px, 5vw, 60px);
+  font-size: clamp(16px, 1.5vw, 18px);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--muted);
+  transition: color var(--ui-fast);
+}
+.ui-navigation-tabs a:focus-visible { outline-offset: -3px; border-radius: var(--ui-radius-sm); }
+.ui-navigation-tabs a:is(:hover, [aria-current]) { color: var(--accent); }
+.ui-navigation-tabs a[aria-current]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: currentColor;
+}

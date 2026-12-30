@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { RefreshCw } from 'lucide-react'
+import { Button } from './components/ui/button'
 import './pwa.css'
 
 const standalone = window.matchMedia('(display-mode: standalone)').matches ||
@@ -69,7 +70,7 @@ export function UpdateButton() {
     setStatus(await check())
   }
   return <div className="acct-update">
-    <button type="button" disabled={checking} onClick={manual}><RefreshCw size={15}/>检查更新</button>
+    <Button variant="ghost" disabled={checking} onClick={manual}><RefreshCw size={15} aria-hidden="true"/>检查更新</Button>
     <span role="status">{checking ? '正在检查…' : update ? '' : status}</span>
   </div>
 }
@@ -219,7 +220,7 @@ export function AppStatus({ routes }: { routes: readonly string[] }) {
   }
 
   return <div className="app-status" role="status">
-    {network ? <span>{network}</span> : update && <><span>有新版本</span><button onClick={upgrade}>刷新更新</button>
-      <button onClick={dismiss}>稍后</button></>}
+    {network ? <span>{network}</span> : update && <><span>有新版本</span><Button variant="ghost" onClick={upgrade}>刷新更新</Button>
+      <Button variant="ghost" onClick={dismiss}>稍后</Button></>}
   </div>
 }

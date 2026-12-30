@@ -1,0 +1,27 @@
+[data-slot=search-field] {
+  display: flex; align-items: center; min-width: 0; min-height: var(--ui-height); padding-inline: 10px;
+  border: 1px solid var(--field-line); border-radius: var(--ui-radius); background: var(--ui-surface); font-size: 14px;
+}
+[data-slot=search-field]:hover, [data-slot=search-field]:focus-within { border-color: var(--accent); }
+[data-slot=search-field]:focus-within { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+[data-slot=search-field] label { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; cursor: text; }
+[data-slot=search-field] label svg { flex: none; color: var(--muted); }
+[data-slot=search-field] input { min-width: 0; flex: 1; height: calc(var(--ui-height) - 2px); outline: none; }
+[data-slot=search-field] input::-webkit-search-cancel-button { display: none; }
+[data-slot=search-field] kbd {
+  padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--ui-subtle); color: var(--muted); font: inherit;
+}
+[data-slot=search-field] button {
+  display: grid; place-items: center; flex: 0 0 var(--ui-height); height: var(--ui-height); margin: -1px -10px -1px 0;
+  border-radius: var(--ui-radius); color: var(--muted);
+}
+[data-slot=search-field] button:hover { color: var(--accent); background: var(--ui-subtle); }
+[data-slot=search-field] button:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -3px; }
+@media (max-width: 640px) {
+  [data-slot=search-field] input { font-size: 16px; }
+  [data-slot=search-field] input::placeholder { font-size: 13px; }
+  [data-slot=search-field] kbd { display: none; }
+}
+@media (max-width: 390px) {
+  [data-slot=search-field] label svg { display: none; }
+}

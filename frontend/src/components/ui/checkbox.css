@@ -1,0 +1,17 @@
+[data-slot=checkbox] {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: var(--ui-height);
+  cursor: pointer;
+}
+[data-slot=checkbox] > input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: inherit;
+}
+[data-slot=checkbox] > input:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 3px; }
+[data-slot=checkbox]:has(> input:disabled) { opacity: .55; cursor: not-allowed; }

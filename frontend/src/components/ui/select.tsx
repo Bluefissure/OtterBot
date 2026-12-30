@@ -22,9 +22,9 @@ export function Choice({ label, options, value, defaultValue, onChange, disabled
   const [local, setLocal] = useState(defaultValue ?? options[0]?.value ?? '')
   const current = value ?? local
   const trigger = useRef<HTMLButtonElement>(null)
-  const [portal, setPortal] = useState<HTMLDialogElement | null>(null)
+  const [portal, setPortal] = useState<HTMLElement | null>(null)
   return <Select.Root value={encode(current)} disabled={disabled || !options.length}
-    onOpenChange={open => { if (open) setPortal(trigger.current?.closest('dialog') ?? null) }}
+    onOpenChange={open => { if (open) setPortal(trigger.current?.closest<HTMLElement>('dialog, main') ?? null) }}
     onValueChange={raw => {
       const next = raw.slice(5)
       if (value === undefined) setLocal(next)

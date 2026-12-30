@@ -1,65 +1,77 @@
-.ig {
-  --iris: #5947a5;
-  --tint: #f0edff;
-  --paper: #fff;
-  padding: clamp(16px, 3vw, 38px);
-  background: var(--paper);
+.ig { padding: clamp(16px, 3vw, 32px); }
+.ig [data-slot=button][data-variant=primary] { background: linear-gradient(115deg, #6550b8, #4169bd); color: white; }
+.ig [data-slot=button][data-variant=primary]:enabled:hover { filter: brightness(1.08); }
+.ig-toolbar, .ig-toolbar h2, .ig-order, .ig-actions, .ig-step, .ig-foot {
+  display: flex; align-items: center; gap: 8px; font-size: var(--ui-label);
 }
-[data-theme=dark] .ig { --iris: #c4baff; --tint: #343457; --paper: #1c2b3c; }
-.ig :is(button, a) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 9px 15px; border-radius: 14px; cursor: pointer; color: var(--iris); }
-.ig :is(button, a):hover, .ig [aria-pressed=true] { background: var(--tint); }
-.ig .ig-primary, .ig .ig-primary:hover { background: linear-gradient(115deg,#6550b8,#4169bd); color: white; font-weight: 600; }
-.ig .ig-primary:hover { filter: brightness(1.1); }
-.ig button:disabled { opacity: .45; cursor: default; }
-.ig-toolbar, .ig-actions, .ig h2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ig h2 { margin: 0 auto 0 0; font-size: 21px; overflow-wrap: anywhere; }
-.ig-grid { --gap: 16px; position: relative; column-gap: var(--gap); }
+.ig-toolbar { flex-wrap: wrap; }
+.ig-toolbar h2 { min-width: 0; margin: 0 auto 0 0; font-size: 20px; overflow-wrap: anywhere; }
+.ig-toolbar h2 svg, .ig-empty svg { color: var(--accent); }
+.ig-search {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center;
+  gap: 16px; margin: 16px 0 20px; font-size: var(--ui-label);
+}
+.ig > p[role=status] { overflow-wrap: anywhere; }
+
+.ig-grid { position: relative; column-gap: 16px; }
 .ig-frontier, .ig-grid button { position: absolute; top: var(--frontier, 0); left: 0; height: 1px; }
 .ig-frontier { width: 100%; pointer-events: none; }
-.ig-grid button { visibility: hidden; display: block; overflow: hidden; padding: 0; width: var(--card-width); background: var(--tint); }
-.ig-grid img { width: 100%; display: block; height: 100%; object-fit: contain; }
-.ig-grid .ig-broken { padding: 0; }
+.ig-grid button {
+  visibility: hidden; display: block; overflow: hidden; width: var(--card-width);
+  border-radius: var(--ui-radius-lg); background: var(--ui-subtle);
+}
+.ig-grid img { width: 100%; display: block; height: 100%; object-fit: contain; transition: filter var(--ui-fast); }
 .ig-grid button:hover img { filter: brightness(.86); }
-.ig-grid button span:last-child { position: absolute; bottom: 10px; left: 10px; max-width: 85%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding: 3px 10px; background: #201941b8; color: white; border-radius: 10px; font-size: 13px; }
-.ig-foot, .ig-empty, .ig-broken { text-align: center; color: var(--muted); display: block; padding: 18px 0; }
-.ig-empty, .ig-broken { padding: 56px 0; }
-.ig-empty svg { color: var(--iris); }
-.ig dialog {
-  color: inherit; background: var(--paper); border: none; border-radius: 22px; padding: 22px;
-  max-width: min(94vw, 1050px, var(--safe-width)); max-height: min(92dvh, var(--safe-height));
+.ig-grid button span:last-child {
+  position: absolute; bottom: 8px; left: 8px; max-width: calc(100% - 16px); white-space: nowrap;
+  text-overflow: ellipsis; overflow: hidden; padding: 3px 8px; background: #0a1d32c2; color: white;
+  border-radius: var(--ui-radius); font-size: 13px;
 }
-.ig dialog::backdrop { background: #100c31b8; }
-.ig dialog img { display: block; margin: 14px auto; max-height: 67dvh; max-width: 100%; }
-.ig-actions { justify-content: center; }
-.ig form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; width: min(430px, 77vw); max-width: 100%; margin-top: 16px; }
-.ig form p, .ig small { margin: 0; color: var(--muted); font-size: 14px; }
-.ig input:not([type=checkbox]) { display: block; padding: 10px; margin-top: 6px; border-radius: 10px; background: var(--tint); width: 100%; }
-.ig input[type=checkbox] { accent-color: var(--iris); }
-.ig .ig-search { width: 100%; grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 6px; margin-bottom: 18px; }
-.ig-order, .ig-sort { display: flex; align-items: center; gap: 6px; }
-.ig-order { margin-right: 8px; }
-.ig-sort { padding: 4px; border-radius: 14px; background: var(--tint); }
-.ig-sort button { padding-block: 5px; border-radius: 10px; font-weight: 600; }
-.ig-sort button:hover { color: inherit; }
-.ig-sort button[aria-pressed=true] { background: var(--iris); color: var(--paper); }
-.ig-search label { display: flex; align-items: center; gap: 5px; padding: 0 8px; cursor: pointer; color: var(--iris); font-size: 14px; }
-.ig .ig-search input[type=search] { min-width: 0; margin: 0; color: inherit; }
-.ig .ig-search button { padding-inline: 10px; }
-.ig p[role=status] { overflow-wrap: anywhere; }
-.ig [role=alert] { color: var(--iris); }
-@media(max-width: 860px) {
-  .ig .ig-search { grid-template-columns: minmax(0, 1fr) auto auto auto; }
-  .ig-order { grid-column: 1 / -1; justify-content: space-between; margin: 0 0 6px; }
+.ig-foot { flex-wrap: wrap; justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
+.ig-foot:not(:empty) { margin-top: 20px; }
+.ig-foot span, .ig-dialog [role=alert] { color: var(--ui-danger); }
+.ig-empty, .ig-broken { display: block; text-align: center; color: var(--muted); padding: 56px 0; }
+.ig-grid .ig-broken { font-size: 13px; padding: 0 8px 28px; }
+
+.ig-dialog {
+  color: var(--ui-text); background: var(--ui-surface); border: none; border-radius: 20px;
+  padding: 24px; max-width: min(94vw, 1050px, var(--safe-width)); max-height: min(92dvh, var(--safe-height));
+  overflow-wrap: anywhere; overscroll-behavior: contain;
 }
-@media(max-width: 620px) {
-  .ig .ig-search { grid-template-columns: 1fr auto auto; }
-  .ig .ig-search input[type=search] { grid-column: 1 / -1; }
-  .ig-grid { --gap: 10px; }
+.ig-dialog::backdrop { background: #100c31b8; }
+.ig-dialog .ig-toolbar { flex-wrap: nowrap; }
+.ig-dialog > img { display: block; margin: 16px auto; max-height: 67dvh; max-width: 100%; }
+.ig-actions { flex-wrap: wrap; justify-content: center; }
+.ig-original {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--ui-height);
+  padding: 4px 8px; border-radius: var(--ui-radius); color: var(--accent); font-weight: 550;
+  transition: background-color var(--ui-fast);
+}
+.ig-original:hover { background: var(--ui-subtle); }
+.ig-upload {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 16px;
+  width: 430px; max-width: 100%; font-size: var(--ui-label);
+}
+.ig-upload [data-slot=input] { display: block; margin-top: 4px; }
+.ig-upload small { margin-top: -8px; font-size: 13px; color: var(--muted); }
+.ig-upload p { margin: 0; color: var(--muted); }
+.ig-dialog [role=alert] { margin: 12px 0 0; font-size: var(--ui-label); }
+
+@media (max-width: 860px) {
+  .ig-search { grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; }
+  .ig-order { grid-column: 1 / -1; justify-content: space-between; }
+}
+@media (max-width: 600px) {
   .ig-toolbar h2 { font-size: 18px; }
-  .ig-toolbar button, .ig-actions button { padding: 8px; font-size: 14px; }
-  .ig dialog { padding: 14px; }
+  .ig-search { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin: 12px 0 16px; }
+  .ig-search [data-slot=search-field] { grid-column: 1 / -1; }
+  .ig-grid { column-gap: 8px; }
+  .ig-dialog { padding: 16px; }
+  .ig-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ig-step { justify-content: space-evenly; }
+  .ig-dialog > img { max-height: min(60dvh, max(140px, 100dvh - 256px)); }
 }
-@media(max-width: 360px) {
-  .ig > .ig-toolbar h2 svg { display: none; }
-  .ig > .ig-toolbar button { padding-inline: 6px; }
+@media (max-width: 375px) {
+  .ig > .ig-toolbar h2 { width: 100%; }
+  .ig > .ig-toolbar button { flex: auto; }
 }

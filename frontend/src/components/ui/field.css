@@ -1,0 +1,19 @@
+:is([data-slot=input], [data-slot=textarea]) {
+  width: 100%; min-width: 0; min-height: var(--ui-height);
+  padding: 6px 10px; border: 1px solid var(--field-line); border-radius: var(--ui-radius);
+  font: inherit; font-size: var(--ui-label); line-height: 1.5; font-weight: 400;
+  color: var(--ui-text); background: var(--ui-surface);
+  transition: border-color var(--ui-fast);
+}
+[data-slot=textarea] { resize: vertical; }
+:is([data-slot=input], [data-slot=textarea]):enabled:hover { border-color: var(--accent); }
+:is([data-slot=input], [data-slot=textarea]):focus { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+:is([data-slot=input], [data-slot=textarea]):disabled { background: var(--ui-subtle); color: var(--muted); cursor: not-allowed; }
+:is([data-slot=input], [data-slot=textarea]):is([aria-invalid=true], :user-invalid) { border-color: var(--ui-danger); }
+[data-slot=input]::file-selector-button {
+  font: inherit; margin-right: 10px; padding: 3px 8px; border: 0; border-radius: var(--ui-radius-sm);
+  color: var(--accent); background: var(--ui-selected); cursor: pointer;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  :is([data-slot=input], [data-slot=textarea]) { font-size: 16px; }
+}

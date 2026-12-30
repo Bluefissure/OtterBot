@@ -1,0 +1,9 @@
+[data-slot=confirm] {
+  width: min(420px, 91vw, var(--safe-width)); max-height: var(--safe-height); margin: auto;
+  padding: clamp(16px, 4vw, 24px); border-radius: 16px; border: 1px solid var(--line);
+  background: var(--ui-surface); color: var(--ui-text); overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+[data-slot=confirm]::backdrop { background: #0a1d3270; }
+[data-slot=confirm] h2 { margin: 0; font-size: 18px; }
+[data-slot=confirm] p { margin: 8px 0 20px; font-size: 15px; color: var(--muted); }
+[data-slot=confirm] > div { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; font-size: var(--ui-label); }
